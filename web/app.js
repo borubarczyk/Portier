@@ -54,7 +54,7 @@ app.showLogin = async () => {
     e.preventDefault()
     const r = await fetch('api/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) }).catch(() => null)
     if (r?.ok) { const { need } = await r.json(); if (need !== 'code') return start(); codeL.hidden = false; err.hidden = true; code.required = true; code.focus(); return }
-    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
+    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę, a po wielu złych kodach godzinę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
     err.hidden = false; code.value = ''
   }
   gate(f)

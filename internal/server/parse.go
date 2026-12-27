@@ -55,11 +55,11 @@ var (
 )
 
 func cleanIP(s string) string {
-	s = strings.Trim(strings.TrimSpace(s), "[]\"'")
+	s = strings.Trim(strings.TrimSpace(s), "\"'")
 	if ap, err := netip.ParseAddrPort(s); err == nil {
 		return ap.Addr().Unmap().WithZone("").String()
 	}
-	a, err := netip.ParseAddr(s)
+	a, err := netip.ParseAddr(strings.Trim(s, "[]\"'"))
 	if err != nil || a.IsUnspecified() {
 		return ""
 	}

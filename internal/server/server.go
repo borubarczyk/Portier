@@ -121,6 +121,7 @@ func Run(demo bool) error {
 	if demo {
 		st.lists.demo(time.Now())
 		demoWeeks(st, time.Now())
+		s.auth.demoAudit(time.Now())
 		go runDemo(ctx, st, book)
 		go st.net.demo(ctx)
 		if err := s.certs.demoData(time.Now()); err != nil {
@@ -177,7 +178,7 @@ func Run(demo bool) error {
 		}
 	}()
 	addr := env("PORTIER_LISTEN", ":8099")
-	srv := &http.Server{Addr: addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 	go func() {
 		<-ctx.Done()
 		srv.Close()
@@ -250,7 +251,14 @@ func (s *Server) routes() http.Handler {
 				fmt.Fprint(w, `{"error":"Nie masz do tego uprawnień"}`)
 				return
 			}
+			change := ""
+			if r.Method != "GET" && r.Method != "HEAD" {
+				change = describe(pat, r)
+			}
 			v, err := f(r, ses)
+			if err == nil && change != "" {
+				s.auth.audit(ses.Name, s.auth.ip(r), auditChange, change)
+			}
 			reply(w, v, err)
 		})
 	}
@@ -404,6 +412,7 @@ func (s *Server) routes() http.Handler {
 	})
 	anyone("POST /api/logout", func(r *http.Request, x *Session) (any, error) {
 		_, err := s.st.db.Exec(`DELETE FROM sessions WHERE id=?`, x.key)
+		s.auth.audit(x.Name, s.auth.ip(r), auditIn, "Wylogowanie")
 		return "ok", err
 	})
 	anyone("POST /api/mfa/start", func(r *http.Request, x *Session) (any, error) { return s.auth.mfaStart(x) })
@@ -587,17 +596,25 @@ func (s *Server) routes() http.Handler {
 		}
 		return nil, fmt.Errorf("nieznana operacja")
 	})
+	admin("GET /api/security", func(r *http.Request, _ *Session) (any, error) { return s.securityView(r), nil })
+	admin("POST /api/security", func(r *http.Request, x *Session) (any, error) {
+		var c SecurityCfg
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		return "ok", s.auth.saveSecurity(r, x, c)
+	})
+	admin("GET /api/sessions", func(_ *http.Request, x *Session) (any, error) { return s.sessionList(x) })
+	admin("DELETE /api/sessions", func(r *http.Request, x *Session) (any, error) { return "ok", s.dropSessions(r, x) })
+	admin("GET /api/audit", func(*http.Request, *Session) (any, error) { return s.auditList() })
+	admin("GET /api/start", func(*http.Request, *Session) (any, error) { return s.startView(), nil })
+	admin("POST /api/start", func(r *http.Request, _ *Session) (any, error) { return "ok", s.saveStart(r) })
+	admin("GET /api/hints", func(r *http.Request, _ *Session) (any, error) { return s.hints(r), nil })
 	m.HandleFunc("GET /api/stream", s.stream)
 
 	// odrzuca zmiany wysyłane przez cudze strony (CSRF); agenci nie są przeglądarkami i przechodzą
 	safe := http.NewCrossOriginProtection().Handler(m)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		safe.ServeHTTP(w, r)
-	})
+	return s.auth.protect(safe)
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
@@ -622,6 +639,9 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	// agent z tej samej maszyny nie wychodzi do sieci, więc nie ma czego podsłuchać
+	o := s.auth.sec.get().from(r)
+	p.Plain = !o.claimed && !o.peer.IsLoopback() && !isGateway(o.peer)
 	if err := s.st.Ingest(&p); err != nil {
 		log.Println("ingest:", err)
 		w.WriteHeader(500)
@@ -728,6 +748,7 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, errors.New("kopia się nie udała, szczegóły są w logach serwera"))
 		return
 	}
+	s.auth.audit(x.Name, s.auth.ip(r), auditChange, map[bool]string{true: "Pobrano pełną kopię z historią", false: "Pobrano kopię ustawień"}[full])
 	kind := "ustawienia"
 	if full {
 		kind = "calosc"

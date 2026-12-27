@@ -42,6 +42,9 @@ func newCSRig(t *testing.T) *csRig {
 		if _, err := st.db.Exec(`INSERT INTO sessions VALUES(?,?,?,0,0,?)`, sessionKey(id), "konto-"+id, role, time.Now().Add(time.Hour).UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := st.db.Exec(`INSERT INTO session_info VALUES(?,0,?,'','',0)`, sessionKey(id), time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return g
 }

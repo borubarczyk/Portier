@@ -127,7 +127,7 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31"}, {MAC: "00:16:6c:aa:10:03", IP: "192.168.1.57", How: "Wi-Fi"}}, "UniFi", now)
 	st.demoConns(now)
 	st.demoPorts(now)
-	conns := []Conn{{Dir: "in", Proc: "sshd", Container: "", IP: "192.168.1.20", Port: 22, Open: 1}, {Dir: "out", Proc: "Plex Media Serv", Container: "plex", IP: "192.0.2.15", Port: 443, Open: 3}, {Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.10", Port: 443, Open: 4}, {Dir: "out", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "203.0.113.77", Port: 51413, Open: 2}}
+	conns := []Conn{{Dir: "in", Proc: "sshd", Container: "", IP: "192.168.1.20", Port: 22, Open: 1}, {Dir: "out", Proc: "Plex Media Serv", Container: "plex", IP: "192.0.2.15", Port: 443, Open: 3}, {Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.10", Port: 443, Open: 4}, {Dir: "in", Proc: "AdGuardHome", Container: "adguardhome", IP: "192.168.1.20", Port: 3000, Open: 1}, {Dir: "out", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "203.0.113.77", Port: 51413, Open: 2}}
 	vnc := []Conn{{Dir: "in", Proc: "winvnc", Container: "", IP: "198.51.100.91", Port: 5900, Open: 1}}
 	conns = append(conns, Conn{Dir: "in", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "192.168.1.20", Port: 8080, Open: 1})
 	demoPanels(st, now)

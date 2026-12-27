@@ -49,6 +49,7 @@ type Payload struct {
 	HasPorts bool       `json:"has_ports,omitempty"`
 	PortsErr string     `json:"ports_err,omitempty"`
 	Shared   bool       `json:"-"` // przysłane ze wspólnym tokenem
+	Plain    bool       `json:"-"` // przysłane przez sieć bez szyfrowania
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

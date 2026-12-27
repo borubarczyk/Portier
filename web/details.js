@@ -57,6 +57,10 @@ const evTable = (id, l) => table(id, [
 const rows = (l, f, act) => h('ul', { class: 'kv' }, l.map(x => { const [a, b, m] = f(x); return h('li', {}, act ? h('button', { type: 'button', class: 'linkish', onclick: () => act(x) }, m || null, a) : h('span', {}, m || null, a), h('span', { class: 'num' }, b)) }))
 const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || `${nf.format(x.n)}×`
 
+// Szczegóły złożone z samych faktów: [nazwa, wartość, co otwiera].
+export const openFacts = (kind, key, title, sub, list, why, ...acts) => open(kind, key, async () => [h('div', { class: 'd-head' }, h('h1', {}, title), sub ? h('p', { class: 'soft' }, sub) : null, h('div', { class: 'acts' }, acts)),
+  part('Dane', facts(list.map(([n, v, act]) => fact(n, v, act ? { open: act } : {})))), part('Skąd to wiemy', chain(why.map(d => ({ d }))))])
+
 /* zdarzenie */
 export const openEvent = id => open('Zdarzenie', 'e' + id, async () => {
   const d = await api('event?id=' + id), e = d.event

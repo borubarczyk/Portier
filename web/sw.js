@@ -1,7 +1,7 @@
 // Aplikacja na telefonie: wygląd panelu otwiera się też bez sieci.
 // Danych z API nie zapisujemy na urządzeniu nigdy.
-const CACHE = 'portier-4'
-const SHELL = ['./', 'app.js', 'ui.js', 'filter.js', 'views.js', 'details.js', 'settings.js', 'forms.js', 'certs.js', 'charts.js', 'map.js', 'graph.js', 'net.js', 'ports.js', 'threats.js', 'raporty.js', 'blocks.js', 'app.css', 'icon.svg', 'world.json', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2']
+const CACHE = 'portier-5'
+const SHELL = ['./', 'app.js', 'ui.js', 'filter.js', 'views.js', 'details.js', 'settings.js', 'forms.js', 'certs.js', 'charts.js', 'map.js', 'graph.js', 'net.js', 'ports.js', 'threats.js', 'raporty.js', 'blocks.js', 'hint.js', 'start.js', 'security.js', 'app.css', 'icon.svg', 'world.json', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2']
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())))
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())))
 self.addEventListener('fetch', e => {

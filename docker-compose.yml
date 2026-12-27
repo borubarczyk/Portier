@@ -11,6 +11,10 @@ services:
       - "5514:5514/udp"
       - "5514:5514/tcp"
       - "2055:2055/udp"
+    # serwer nie potrzebuje żadnych uprawnień poza zapisem do ./data, także gdy katalog założył zwykły użytkownik
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
     volumes:
       - ./data:/data
       - aktualizacja:/aktualizacja

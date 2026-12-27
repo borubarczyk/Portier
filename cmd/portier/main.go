@@ -36,8 +36,10 @@ func main() {
 			log.Fatal("Użycie: portier reset LOGIN")
 		}
 		err = server.ResetAccount(os.Args[2])
+	case "reset-ochrona":
+		err = server.ResetProtection()
 	default:
-		fmt.Println("Użycie: portier server | agent | demo | reset LOGIN | restore KOPIA.zip")
+		fmt.Println("Użycie: portier server | agent | demo | reset LOGIN | reset-ochrona | restore KOPIA.zip")
 		os.Exit(2)
 	}
 	if err != nil {
