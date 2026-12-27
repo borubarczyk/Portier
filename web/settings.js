@@ -2,6 +2,7 @@
 import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT } from './ui.js'
 import { chain } from './details.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
+import { crowdsecPanel } from './blocks.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
 const short = v => v.length > 12 ? v.slice(0, 7) : v
@@ -45,7 +46,7 @@ const SECTIONS = {
   }],
   integracje: ['Integracje', true, async () => {
     const [ags, c] = await Promise.all([api('adguard'), api('config')])
-    return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
+    return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
   adresy: ['Książka adresowa', true, async () => {
     const book = await api('addresses')

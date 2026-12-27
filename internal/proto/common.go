@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,11 @@ func PrivateAddr(a netip.Addr) bool {
 		}
 	}
 	return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
+}
+
+// OverlapsLAN: sieć zahacza o publiczne zakresy z PORTIER_LAN.
+func OverlapsLAN(p netip.Prefix) bool {
+	return slices.ContainsFunc(ownLAN(), p.Overlaps)
 }
 
 // W IPv6 urządzenia domowe mają adresy publiczne, więc trzeba podać swój zakres.

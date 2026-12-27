@@ -527,6 +527,9 @@ func (s *Store) Flush(retention time.Duration) error {
 		return err
 	}
 	now := time.Now()
+	if _, err := tx.Exec(`DELETE FROM own_addrs WHERE last<?`, now.Add(-30*24*time.Hour).UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM conns WHERE last<?1 OR (last<?2 AND class='p2p') OR (last<?3 AND lan=1)`, cut, now.Add(-keepP2P).UnixMilli(), now.Add(-keepLAN).UnixMilli()); err != nil {
 		return err
 	}

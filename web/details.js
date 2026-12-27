@@ -3,6 +3,7 @@
 import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, codeChip, cap, tip, span } from './ui.js'
 import { F, FIELDS, addTerm, hash, params, valueLabel } from './filter.js'
 import { addrForm, ratingOf } from './forms.js'
+import { blockPart } from './blocks.js'
 
 const dr = $('#drawer'), shade = $('#shade')
 let stack = [], back = null, seq = 0
@@ -78,6 +79,7 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
   const again = () => { redraw(); app.reload() }
   return [h('div', { class: 'd-head' }, h('h1', {}, i.name || i.ip), h('p', { class: 'soft num' }, i.name ? i.ip : ''), h('div', { class: 'acts' }, btn('Pokaż tylko ten adres', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip)), btn('Wszystkie zdarzenia', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip, 'zdarzenia'), 'plain'))),
     h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ' + d.domain + '.') : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
+    admin() && !i.private ? blockPart(ip) : null,
     d.conns.length ? part('Połączenia', h('p', {}, d.conns.some(c => c.state === 'live') ? h('b', {}, 'Połączony teraz.') : `Teraz niepołączony. Ostatnio ${when(Math.max(...d.conns.map(c => c.last)))}.`, d.conns.some(c => c.login.state === 'ok') ? ' Ktoś zalogował się z tego adresu.' : ''), table('ipconn', connCols(true).filter((_, i) => [0, 2, 3, 5, 7].includes(i)), d.conns, c => openConn(c.id), 8)) : null,
     part('Z czego wynika ocena', h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` }), h('b', { style: 'left:20%' }), h('b', { style: 'left:60%' })), h('span', { class: 'num' }, `${i.score}/100`)),
       d.why.length ? h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Powód'), h('th', { class: 'r' }, 'Ile razy'), h('th', { class: 'r' }, 'Punkty'))), h('tbody', {}, d.why.map(x => h('tr', {}, h('td', {}, x.text), h('td', { class: 'r' }, nf.format(x.count)), h('td', { class: 'r' }, x.points.toLocaleString('pl-PL')))), h('tr', {}, h('td', {}, h('b', {}, 'Razem')), h('td', {}), h('td', { class: 'r' }, h('b', {}, `${Math.min(100, Math.round(sum))}`))))) : h('p', { class: 'soft' }, 'Nic podejrzanego, więc zero punktów.'),

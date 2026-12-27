@@ -16,7 +16,8 @@ import (
 // Parser zamienia surowe linie w zdarzenia. Pamięta krótko procesy sshd, żeby
 // jednej próby logowania nie policzyć dwa razy.
 type Parser struct {
-	sshSeen map[string]int64
+	sshSeen  map[string]int64
+	bouncers map[string]int64 // bouncery CrowdSec widziane w logach
 }
 
 func NewParser() *Parser { return &Parser{sshSeen: map[string]int64{}} }
@@ -143,7 +144,7 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 			return mk(&Event{Kind: "net", Service: "crowdsec", IP: ip, Outcome: "fail", Tag: "crowdsec", Text: "CrowdSec zablokował adres na " + m[3] + " za " + m[1]}, "CrowdSec")
 		}
 	}
-	if b.Source == "container" && strings.Contains(s, "/v1/") && strings.Contains(s, "bouncer") {
+	if b.Source == "container" && strings.Contains(s, "/v1/") && (p.noteBouncer(s, ts) || strings.Contains(s, "bouncer")) {
 		return nil, "CrowdSec (odpytywanie przez bouncery)"
 	}
 	body, ident, pid := s, "", ""

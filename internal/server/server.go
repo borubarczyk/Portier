@@ -50,6 +50,7 @@ type Server struct {
 	token    string
 	demo     bool
 	ntfy     *Ntfy
+	cs       *CrowdSec
 	updates  *Updates
 	mu       sync.Mutex
 	clients  map[chan []byte]bool
@@ -97,6 +98,14 @@ func Run(demo bool) error {
 	}
 	if s.ntfy, err = NewNtfy(st); err != nil {
 		return err
+	}
+	if s.cs, err = NewCrowdSec(st); err != nil {
+		return err
+	}
+	if demo {
+		if err := s.cs.runDemo(); err != nil {
+			return err
+		}
 	}
 	st.onLive = func(ev []*Event, al []*Alert) {
 		s.broadcast(map[string]any{"events": ev, "alerts": al})
@@ -216,7 +225,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /auth/callback", s.auth.oidcCallback)
 	m.HandleFunc("GET /dl/{f}", s.download)
 
-	type handler func(*http.Request, *Session) (any, error)
+	type handler = func(*http.Request, *Session) (any, error)
 	guard := func(pat string, allow func(*Session) bool, f handler) {
 		m.HandleFunc(pat, func(w http.ResponseWriter, r *http.Request) {
 			ses := s.auth.session(r)
@@ -386,7 +395,7 @@ func (s *Server) routes() http.Handler {
 	})
 	noDemo := errors.New("w trybie demo tego nie zmienisz")
 	admin("GET /api/config", func(r *http.Request, _ *Session) (any, error) {
-		out := map[string]any{"ntfy": s.ntfy.Info(), "unifi": map[string]any{"url": "", "from": ""}}
+		out := map[string]any{"ntfy": s.ntfy.Info(), "crowdsec": s.cs.Info(r.Context()), "unifi": map[string]any{"url": "", "from": ""}}
 		if s.unifi != nil {
 			out["unifi"] = s.unifi.Info()
 		}
@@ -427,6 +436,7 @@ func (s *Server) routes() http.Handler {
 		}
 		return "ok", s.ntfy.Delete()
 	})
+	s.blockRoutes(admin)
 	admin("GET /api/adguard", func(r *http.Request, _ *Session) (any, error) {
 		if s.adguards == nil {
 			return []agConfig{}, nil
@@ -563,6 +573,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
+	s.noteAgent(p.Agent, p.IPs, r)
 	w.Header().Set("X-Portier-Skip", skipHeader(s.st.skipFor(p.Agent)))
 	w.WriteHeader(204)
 }
