@@ -1,0 +1,179 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var tNow = time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+func parse1(p *Parser, src, line string) (*Event, string) {
+	return p.Parse("t", &Batch{Source: src, Name: "Kontener app"}, Line{S: line}, 3600, tNow)
+}
+
+func TestFormats(t *testing.T) {
+	for _, c := range []struct{ name, src, line, kind, ip, user, outcome, target, tag string }{
+		{"npm", "file", `[27/Dec/2026:08:17:00 +0100] - 200 200 - GET https immich.ebkk.pl "/api/assets" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to 192.168.1.5] "Mozilla" "-"`, "web", "203.0.113.9", "", "", "immich.ebkk.pl", ""},
+		{"npm atak", "file", `[27/Dec/2026:08:17:00 +0100] - - 404 - GET https a.pl "/.env" [Client 2001:db8::7] [Length 12] [Gzip -] [Sent-to x] "curl" "-"`, "web", "2001:db8::7", "", "", "a.pl", "secrets"},
+		{"npm logowanie", "file", `[27/Dec/2026:08:17:00 +0100] - 401 401 - POST https immich.ebkk.pl "/api/auth/login" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to x] "M" "-"`, "login", "203.0.113.9", "", "fail", "immich.ebkk.pl", ""},
+		{"combined", "file", `203.0.113.9 - jan [27/Dec/2026:08:17:00 +0100] "GET /a?x=%27%20or%201=1 HTTP/1.1" 200 5 "-" "Mozilla \"x\""`, "web", "203.0.113.9", "jan", "", "", "sqli"},
+		{"combined śmieci", "file", `203.0.113.9 - - [27/Dec/2026:08:17:00 +0100] "\x16\x03\x01" 400 157 "-" "-"`, "web", "203.0.113.9", "", "", "", ""},
+		{"caddy", "file", `{"level":"info","ts":1798360000.5,"request":{"remote_ip":"203.0.113.9","method":"GET","host":"x.pl","uri":"/","headers":{"User-Agent":["Moz"]}},"status":200}`, "web", "203.0.113.9", "", "", "x.pl", ""},
+		{"traefik", "file", `{"ClientHost":"203.0.113.9","RequestHost":"x.pl","RequestPath":"/wp-login.php","RequestMethod":"GET","DownstreamStatus":404,"StartUTC":"2026-12-27T10:00:00Z"}`, "web", "203.0.113.9", "", "", "x.pl", "wordpress"},
+		{"ssh ok", "auth", `Dec 27 08:17:00 srv sshd[12]: Accepted publickey for borys from 192.168.1.4 port 5022 ssh2: ED25519 SHA256:abc`, "login", "192.168.1.4", "borys", "ok", "", ""},
+		{"ssh fail", "auth", `2026-12-27T08:17:00.123456+01:00 srv sshd-session[13]: Failed password for root from 203.0.113.9 port 5022 ssh2`, "login", "203.0.113.9", "root", "fail", "", ""},
+		{"ssh podstęp", "auth", `Dec 27 08:17:00 srv sshd[14]: Invalid user x from 1.1.1.1 port 1 from 203.0.113.9 port 5022`, "login", "203.0.113.9", "x from 1.1.1.1 port 1", "fail", "", "no_user"},
+		{"sudo", "auth", `Dec 27 08:17:00 srv sudo:    borys : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/apt update`, "sudo", "", "borys", "ok", "root", ""},
+		{"rdp", "winevent", `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>21</EventID><TimeCreated SystemTime='2026-12-27T07:17:00.1234567Z'/><Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel></System><UserData><EventXML xmlns='Event_NS'><User>MARS\borys</User><SessionID>2</SessionID><Address>192.168.1.4</Address></EventXML></UserData></Event>`, "login", "192.168.1.4", `MARS\borys`, "ok", "", ""},
+		{"rdp fail", "winevent", `<Event xmlns='x'><System><EventID>4625</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>admin</Data><Data Name='TargetDomainName'></Data><Data Name='SubStatus'>0xc000006a</Data><Data Name='LogonType'>3</Data><Data Name='IpAddress'>203.0.113.9</Data></EventData></Event>`, "login", "203.0.113.9", "admin", "fail", "", "bad_password"},
+		{"win ssh", "winevent", `<Event xmlns='x'><System><EventID>4</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>OpenSSH/Operational</Channel></System><EventData><Data Name='process'>sshd</Data><Data Name='payload'>Accepted password for borys from 192.168.1.4 port 1 ssh2</Data></EventData></Event>`, "login", "192.168.1.4", "borys", "ok", "", ""},
+		{"unifi", "syslog", `<14>Dec 27 08:17:00 UDM CEF:0|Ubiquiti|UniFi Network|9.4.1|544|Admin Accessed UniFi Network|1|UNIFIcategory=System UNIFIsubCategory=Admin UNIFIadmin=Borys K src=192.168.1.4 msg=Borys K accessed UniFi Network.`, "login", "192.168.1.4", "Borys K", "ok", "UniFi Network", ""},
+		{"zapora", "syslog", `<4>Dec 27 08:17:00 UDM kernel: [WAN_LOCAL-D-30000] DESCR="block" IN=eth8 OUT= MAC=aa SRC=203.0.113.9 DST=192.168.1.1 LEN=40 PROTO=TCP SPT=1 DPT=23`, "net", "203.0.113.9", "", "fail", "192.168.1.1", "fw_block"},
+		{"keycloak", "container", `2026-12-27 07:17:00,1 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="x", clientId="outline", userId="null", ipAddress="203.0.113.9", error="invalid_user_credentials", username="borys"`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
+		{"nextcloud", "file", `{"reqId":"a","remoteAddr":"203.0.113.9","user":"--","message":"Login failed: 'borys' (Remote IP: 203.0.113.9)"}`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
+		{"guacamole", "container", `07:17:00.1 [http-nio] INFO  o.a.g.r.auth.AuthenticationService - User "borys" successfully authenticated from 192.168.1.4.`, "login", "192.168.1.4", "borys", "ok", "", "auto"},
+		{"vaultwarden", "container", `[ERROR] Username or password is incorrect. Try again. IP: 203.0.113.9. Username: a@b.pl.`, "login", "203.0.113.9", "a@b.pl", "fail", "", "auto"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, f := parse1(NewParser(), c.src, c.line)
+			if e == nil {
+				t.Fatalf("nic nie rozpoznano (format %q)", f)
+			}
+			got := []string{e.Kind, e.IP, e.User, e.Outcome, e.Target, e.Tag}
+			want := []string{c.kind, c.ip, c.user, c.outcome, c.target, c.tag}
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				t.Fatalf("\n jest %v\n ma   %v", got, want)
+			}
+			if e.Text == "" || e.Ts == 0 {
+				t.Fatal("brak opisu lub czasu")
+			}
+		})
+	}
+}
+
+func TestIgnored(t *testing.T) {
+	for _, l := range []string{"zwykła linia", "server started on 0.0.0.0:80", "GET http://10.0.0.1/ took 5ms", "auth module loaded successfully"} {
+		if e, _ := parse1(NewParser(), "container", l); e != nil {
+			t.Errorf("%q → %+v", l, e)
+		}
+	}
+}
+
+func TestSSHCountsOnce(t *testing.T) {
+	p, n := NewParser(), 0
+	for _, l := range []string{"Invalid user bob from 203.0.113.9 port 5", "Failed password for invalid user bob from 203.0.113.9 port 5 ssh2", "Connection closed by invalid user bob 203.0.113.9 port 5 [preauth]"} {
+		if e, _ := parse1(p, "auth", "Dec 27 08:17:00 srv sshd[77]: "+l); e != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("policzono %d razy", n)
+	}
+}
+
+func TestTimezone(t *testing.T) {
+	e, _ := parse1(NewParser(), "auth", "Dec 27 08:17:00 srv sshd[1]: Failed password for root from 203.0.113.9 port 5 ssh2")
+	if got := time.UnixMilli(e.Ts).UTC().Format("2006-01-02 15:04"); got != "2026-12-27 07:17" {
+		t.Fatal(got)
+	}
+}
+
+func testStore(t *testing.T) *Store {
+	d := t.TempDir()
+	b, err := OpenBook(filepath.Join(d, "a.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenStore(filepath.Join(d, "p.db"), b, &GeoDB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.db.Close() })
+	return s
+}
+
+func send(t *testing.T, s *Store, lines ...string) {
+	t.Helper()
+	b := Batch{Source: "auth", Name: "x"}
+	for _, l := range lines {
+		b.Lines = append(b.Lines, Line{S: time.Now().Format(time.RFC3339) + " srv sshd[" + randHex(3) + "]: " + l})
+	}
+	// pid musi być liczbą
+	for i := range b.Lines {
+		b.Lines[i].S = strings.Replace(b.Lines[i].S, "sshd["+b.Lines[i].S[strings.Index(b.Lines[i].S, "[")+1:strings.Index(b.Lines[i].S, "]")]+"]", "sshd", 1)
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlerts(t *testing.T) {
+	s := testStore(t)
+	for i := 0; i < 25; i++ {
+		send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	}
+	if v := s.IP("203.0.113.9"); v.Verdict != "attack" || v.LoginFail != 25 {
+		t.Fatalf("%+v", v)
+	}
+	send(t, s, "Accepted password for root from 203.0.113.9 port 5 ssh2", "Accepted password for bob from 203.0.113.50 port 5 ssh2")
+	a, err := s.Alerts()
+	if err != nil || len(a) != 2 || a[0].Sev != 3 || a[1].Sev != 2 {
+		t.Fatalf("%v %+v", err, a)
+	}
+	// zaufanie adresowi ucisza alarm i zmienia ocenę
+	if err := s.book.Put(Address{IP: "203.0.113.50", Name: "Dom", Trusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ = s.Alerts(); len(a) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	if v := s.IP("203.0.113.50"); v.Verdict != "known" || v.Name != "Dom" {
+		t.Fatalf("%+v", v)
+	}
+	if err := s.Flush(24 * time.Hour); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOutboundToAttacker(t *testing.T) {
+	s := testStore(t)
+	for i := 0; i < 25; i++ {
+		send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", HasConn: true, Conns: []Conn{{Dir: "out", Proc: "sh", IP: "203.0.113.9", Port: 4444, Open: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.Alerts()
+	if len(a) != 1 || !strings.Contains(a[0].Title, "serwer łączy się") {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestBook(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.yaml")
+	b, _ := OpenBook(p)
+	for _, a := range []Address{{IP: "192.168.1.0/24", Name: "LAN", Trusted: true}, {IP: "192.168.1.7", Name: "NAS"}} {
+		if err := b.Put(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.Put(Address{IP: "bzdura", Name: "x"}) == nil {
+		t.Fatal("przyjęto zły adres")
+	}
+	b, err := OpenBook(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, tr, _ := b.Find("192.168.1.7"); n != "NAS" || tr {
+		t.Fatal(n, tr)
+	}
+	if n, tr, _ := b.Find("192.168.1.9"); n != "LAN" || !tr {
+		t.Fatal(n, tr)
+	}
+	b.SetAuto("192.168.1.9", "Telefon")
+	if n, _, _ := b.Find("192.168.1.9"); n != "Telefon" {
+		t.Fatal(n)
+	}
+}

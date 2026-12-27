@@ -1,0 +1,410 @@
+// Portier: panel. Dane z logów piszą obcy ludzie, więc wszystko trafia do
+// strony przez textContent, nigdy przez innerHTML.
+const $ = s => document.querySelector(s)
+const NS = 'http://www.w3.org/2000/svg'
+function fill(el, attrs, kids) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else el.setAttribute(k, v === true ? '' : v)
+  }
+  for (const c of kids.flat(3)) if (c !== null && c !== undefined && c !== false) el.append(c)
+  return el
+}
+const h = (t, a, ...k) => fill(document.createElement(t), a, k)
+const s = (t, a, ...k) => fill(document.createElementNS(NS, t), a, k)
+
+const VERDICT = { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }
+const ORDER = { attack: 0, watch: 1, normal: 2, known: 3 }
+const color = v => `var(--${VERDICT[v] ? v : 'normal'})`
+// Kształt mówi to samo co kolor, żeby dało się odróżnić bez kolorów.
+function markPath(v, r) {
+  if (v === 'attack') return `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`
+  if (v === 'watch') return `M0 ${-r}L${r} ${r * .8}L${-r} ${r * .8}Z`
+  if (v === 'known') return `M${-r * .85} ${-r * .85}H${r * .85}V${r * .85}H${-r * .85}Z`
+  return `M${-r} 0A${r} ${r} 0 1 0 ${r} 0A${r} ${r} 0 1 0 ${-r} 0Z`
+}
+const mark = v => s('svg', { class: 'mk', viewBox: '-6 -6 12 12', 'aria-hidden': 'true' }, s('path', { d: markPath(v, 5.2), fill: color(v) }))
+const vlabel = v => h('span', { class: 'v' }, mark(v), VERDICT[v] || VERDICT.normal)
+
+const ICON = {
+  now: 'M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0M12 7.5V12l3 2', time: 'M4 7h9M7 12h13M4 17h7', people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M17.5 14.5c2.2.7 3.5 2.8 3.5 5.5',
+  key: 'M14.5 4a5.5 5.5 0 1 1-4.9 8L4 17.5V20h3v-2h2v-2h2l1.2-1.6M16 8.5h.01', link: 'M4 8h13l-3.5-3.5M20 16H7l3.5 3.5', plug: 'M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4',
+  close: 'M6 6l12 12M18 6L6 18', warn: 'M12 4L2.8 19.5h18.4zM12 10v4.5M12 17v.01'
+}
+const icon = n => s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICON[n] }))
+
+const regions = new Intl.DisplayNames(['pl'], { type: 'region' })
+const country = cc => { try { return cc && cc.length === 2 ? regions.of(cc) : '' } catch { return '' } }
+const nf = new Intl.NumberFormat('pl-PL')
+const place = g => g ? [g.city, country(g.cc)].filter(Boolean).join(', ') : ''
+const p2 = n => String(n).padStart(2, '0')
+const clock = t => { const d = new Date(t); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}` }
+function when(t) {
+  if (!t) return ''
+  const d = new Date(t), n = new Date(), a = (n - d) / 1000
+  if (a < 45) return 'przed chwilą'
+  if (a < 3600) return `${Math.max(1, Math.round(a / 60))} min temu`
+  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
+  if (d.toDateString() === n.toDateString()) return `dziś ${hm}`
+  if (d.toDateString() === new Date(n - 864e5).toDateString()) return `wczoraj ${hm}`
+  return `${d.getDate()}.${p2(d.getMonth() + 1)} ${hm}`
+}
+
+async function api(path, opt = {}) {
+  const r = await fetch('api/' + path, { ...opt, headers: opt.method ? { 'Content-Type': 'application/json' } : {} })
+  if (r.status === 401) { showLogin(); throw new Error('auth') }
+  const d = await r.json()
+  if (!r.ok) throw new Error(d.error || 'Coś poszło nie tak')
+  return d
+}
+let toastT
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3500) }
+const guard = f => async (...a) => { try { await f(...a) } catch (e) { if (e.message !== 'auth') toast(e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message) } }
+
+/* dymek */
+const tip = $('#tip')
+function tipOn(el, make) {
+  const show = (x, y) => {
+    tip.replaceChildren(...make()); tip.hidden = false
+    const b = tip.getBoundingClientRect()
+    tip.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, x + 14)) + 'px'
+    tip.style.top = (y + b.height + 22 > innerHeight ? y - b.height - 12 : y + 16) + 'px'
+  }
+  el.addEventListener('pointermove', e => show(e.clientX, e.clientY))
+  el.addEventListener('focus', () => { const b = el.getBoundingClientRect(); show(b.right, b.top) })
+  for (const n of ['pointerleave', 'blur']) el.addEventListener(n, () => tip.hidden = true)
+  return el
+}
+
+const VIEWS = [['teraz', 'Teraz', 'now', viewNow], ['os', 'Oś czasu', 'time', viewTime], ['adresy', 'Adresy', 'people', viewIPs], ['logowania', 'Logowania', 'key', viewLogins], ['polaczenia', 'Połączenia', 'link', viewConns], ['zrodla', 'Źródła', 'plug', viewSources]]
+const main = $('#main')
+let view = '', seq = 0, hrs = 24, onLive = null, liveTimer = 0
+
+function head(t, sub) { return h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, t), sub && h('p', {}, sub))) }
+const empty = t => h('p', { class: 'empty' }, t)
+
+const go = guard(async (fresh = true) => {
+  const id = location.hash.slice(1).split('/')[0]
+  const v = VIEWS.find(x => x[0] === id) || VIEWS[0]
+  const changed = view !== v[0]
+  view = v[0]
+  for (const a of document.querySelectorAll('nav a')) a.hash === '#' + view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
+  const my = ++seq
+  tip.hidden = true
+  if (changed) { onLive = null; if (fresh) scrollTo(0, 0) }
+  await v[3](() => my === seq)
+})
+const later = () => { if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = 0; if (!document.hidden && !main.contains(document.activeElement?.closest?.('input'))) go(false) }, 6000) }
+
+/* ---------- Teraz ---------- */
+let world, mapEl, home = null, pts = new Map()
+// odwzorowanie Millera, takie samo jak w world.json
+const X = lon => lon, Y = lat => -1.25 * Math.log(Math.tan(Math.PI / 4 + .4 * lat * Math.PI / 180)) * 180 / Math.PI
+async function buildMap() {
+  world ||= await (await fetch('world.json')).json()
+  const dots = s('g', {}), fx = s('g', {})
+  const svg = s('svg', { class: 'world', viewBox: '-170 -108 352 172', role: 'group', 'aria-label': 'Mapa adresów' },
+    s('path', { class: 'land', d: world.land }), s('path', { class: 'borders', d: world.borders }), fx, dots)
+  return { svg, dots, fx }
+}
+function drawDots() {
+  const k = innerWidth < 860 ? 1.5 : 1
+  const groups = new Map()
+  for (const p of pts.values()) {
+    const key = p.lat.toFixed(1) + '|' + p.lon.toFixed(1)
+    const g = groups.get(key) || { lat: p.lat, lon: p.lon, all: [] }
+    g.all.push(p); groups.set(key, g)
+  }
+  const gs = [...groups.values()]
+  for (const g of gs) { g.all.sort((a, b) => ORDER[a.v] - ORDER[b.v] || b.last - a.last); g.v = g.all[0].v }
+  gs.sort((a, b) => ORDER[b.v] - ORDER[a.v])
+  mapEl.dots.replaceChildren(...gs.map(g => {
+    const r = Math.min(4.2, 1.7 + Math.log2(g.all.length) * .55) * k, a = g.all[0]
+    return tipOn(s('path', {
+      class: 'dot', d: markPath(g.v, r), fill: color(g.v), 'stroke-width': .5 * k, transform: `translate(${X(g.lon)} ${Y(g.lat)})`,
+      tabindex: 0, role: 'button', 'aria-label': `${a.name || a.ip}, ${VERDICT[g.v]}`,
+      onclick: () => openIP(a.ip), onkeydown: e => e.key === 'Enter' && openIP(a.ip)
+    }), () => [h('b', {}, g.all.length > 1 ? `${a.name || a.ip} i ${g.all.length - 1} więcej` : a.name || a.ip), h('span', {}, [place(a), VERDICT[g.v]].filter(Boolean).join(' · '))])
+  }))
+}
+function fly(e) {
+  const p = pts.get(e.ip)
+  if (!p || !mapEl || mapEl.fx.childElementCount > 40 || document.hidden) return
+  const c = color(e.verdict), x = X(p.lon), y = Y(p.lat)
+  const add = el => { mapEl.fx.append(el); setTimeout(() => el.remove(), 1600) }
+  add(s('circle', { class: 'ring', cx: x, cy: y, r: 2, stroke: c }))
+  if (home) {
+    const hx = X(home[1]), hy = Y(home[0]), d = Math.hypot(hx - x, hy - y)
+    if (d > 2) add(s('path', { class: 'arc', pathLength: 1, 'stroke-dasharray': 1, stroke: c, d: `M${x} ${y}Q${(x + hx) / 2} ${(y + hy) / 2 - d * .28} ${hx} ${hy}` }))
+  }
+}
+const evName = e => e.name || e.ip || e.user || e.agent
+function evRow(e, isNew) {
+  const b = h('button', { class: 'ev', onclick: () => e.ip ? openIP(e.ip) : null },
+    mark(e.verdict), h('b', {}, evName(e), !e.name && e.cc ? h('span', { class: 'soft' }, ' ' + country(e.cc)) : null),
+    h('time', {}, new Date(e.ts).toDateString() === new Date().toDateString() ? clock(e.ts) : when(e.ts)),
+    h('span', { class: 'tx' }, e.text, e.times > 1 ? h('span', { class: 'x' }, ` ×${e.times}`) : null, e.agent ? ` · ${e.agent}` : ''))
+  return h('li', { class: isNew ? 'new' : '' }, b)
+}
+function merge(list) { // kolejne takie same zdarzenia w jednym wierszu
+  const out = []
+  for (const e of list) {
+    const l = out.slice(-6).find(x => x.ip === e.ip && x.text === e.text && x.agent === e.agent)
+    if (l) l.times++; else out.push({ ...e, times: 1 })
+  }
+  return out
+}
+function alertCard(a) {
+  return h('article', { class: `alert s${a.sev}` }, icon('warn'), h('h2', {}, a.title), h('p', {}, a.text),
+    h('div', { class: 'acts' }, h('span', { class: 'soft at' }, when(a.ts)),
+      a.ip && h('button', { class: 'btn', onclick: () => openIP(a.ip) }, 'Pokaż adres'),
+      h('button', { class: 'btn plain', onclick: guard(async () => { await api('ack?id=' + a.id, { method: 'POST' }); go(false) }) }, 'Sprawdzone')))
+}
+let feed = [], feedAll = true
+async function viewNow(ok) {
+  const [d, t] = await Promise.all([api('state?h=' + hrs), api('timeline?h=' + hrs)])
+  if (!mapEl) mapEl = await buildMap()
+  if (!ok()) return
+  home = d.home; pts = new Map(d.points.map(p => [p.ip, p])); feed = d.feed
+  const list = h('ul', { class: 'list' })
+  const paint = n => list.replaceChildren(...merge(feed.filter(e => feedAll || e.verdict === 'attack' || e.verdict === 'watch' || e.sev > 0)).slice(0, 70).map((e, i) => evRow(e, i < n)))
+  const flt = h('button', { class: 'btn plain', 'aria-pressed': String(!feedAll), onclick: () => { feedAll = !feedAll; flt.textContent = feedAll ? 'Tylko ważne' : 'Pokaż wszystko'; flt.setAttribute('aria-pressed', String(!feedAll)); paint(0) } }, feedAll ? 'Tylko ważne' : 'Pokaż wszystko')
+  const old = main.querySelector('.feed .list')?.scrollTop || 0
+  paint(0); drawDots()
+  main.replaceChildren(
+    h('section', { class: 'hero' }, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)),
+    d.alerts.length ? h('section', { class: 'alerts', 'aria-label': 'Do sprawdzenia' }, d.alerts.slice(0, 6).map(alertCard)) : '',
+    d.alerts.length > 6 ? h('p', { class: 'soft', style: 'margin:-6px 0 18px' }, `I jeszcze ${d.alerts.length - 6}. `, h('button', { class: 'btn', onclick: guard(async () => { await api('ack?id=all', { method: 'POST' }); go(false) }) }, 'Oznacz wszystkie jako sprawdzone')) : '',
+    h('div', { class: 'now' },
+      h('section', { class: 'panel map', 'aria-label': 'Mapa' }, mapEl.svg,
+        h('div', { class: 'legend' }, ['attack', 'watch', 'normal', 'known'].map(v => h('span', {}, mark(v), `${VERDICT[v]}: ${nf.format(d.counts[v] || 0)}`)), !d.geo && h('span', {}, 'Brak bazy geolokalizacji'))),
+      h('section', { class: 'panel feed' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Co się dzieje'), flt), feed.length ? list : empty('Jeszcze nic się nie wydarzyło.'))),
+    h('section', { class: 'panel lanes-now' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto i kiedy był'), h('a', { class: 'btn plain', href: '#os' }, 'Cała oś czasu')), lanes(t, 8)))
+  list.scrollTop = old
+  onLive = m => {
+    for (const e of m.events) { feed.unshift(e); fly(e) }
+    feed.length = Math.min(feed.length, 400)
+    if (m.events.length && list.isConnected && list.scrollTop < 30 && !list.matches(':focus-within')) paint(m.events.length > 5 ? 0 : 1)
+    if (m.alerts?.length) { clearTimeout(liveTimer); liveTimer = 0; go(false) } else later()
+  }
+}
+
+/* ---------- Oś czasu ---------- */
+function lanes(t, max) {
+  const ls = t.lanes.sort((a, b) => ORDER[a.info.verdict] - ORDER[b.info.verdict] || b.info.last - a.info.last)
+  if (!ls.length) return empty('W tym okresie nikt się nie pojawił.')
+  let pickd = ls.slice(0, max)
+  if (max < 20) { // na skrócie pokaż i groźnych, i swoich
+    const bad = ls.filter(l => ORDER[l.info.verdict] < 2).slice(0, max / 2)
+    pickd = [...bad, ...ls.filter(l => !bad.includes(l)).sort((a, b) => b.info.last - a.info.last)].slice(0, max)
+  }
+  const n = t.buckets, span = t.step * n, short = innerWidth < 860
+  const ticks = short ? 3 : 7
+  const fmt = x => { const d = new Date(x); return span > 2 * 864e5 ? `${d.getDate()}.${p2(d.getMonth() + 1)}` : `${p2(d.getHours())}:${p2(d.getMinutes())}` }
+  return h('div', { class: 'lanes' }, pickd.map(l => {
+    const top = Math.max(...l.cells.map(c => c[1]))
+    const svg = s('svg', { viewBox: `0 0 ${n} 30`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, l.cells.map(([b, c]) => {
+      const hh = 6 + 22 * Math.sqrt(c / top)
+      return s('rect', { x: b + .1, y: 15 - hh / 2, width: .8, height: hh, fill: color(l.info.verdict) })
+    }))
+    const by = new Map(l.cells.map(c => [c[0], c]))
+    const row = h('button', { class: 'lane', onclick: () => openIP(l.ip) },
+      h('span', { class: 'who' }, mark(l.info.verdict), h('b', {}, l.info.name || l.ip), h('small', {}, [VERDICT[l.info.verdict], l.info.name ? l.ip : place(l.info.geo)].filter(Boolean).join(' · '))), svg)
+    svg.addEventListener('pointermove', e => {
+      const r = svg.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / r.width * n)
+      const c = by.get(i) || by.get(i - 1) || by.get(i + 1)
+      if (!c) { tip.hidden = true; return }
+      const a = t.from + c[0] * t.step
+      tip.replaceChildren(h('b', {}, `Zdarzenia: ${nf.format(c[1])}`), h('span', {}, `${when(a)}${c[3] ? ` · logowania: ${c[3]}` : ''}`))
+      tip.hidden = false
+      const w = tip.offsetWidth
+      tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, e.clientX + 12)) + 'px'; tip.style.top = e.clientY + 16 + 'px'
+    })
+    svg.addEventListener('pointerleave', () => tip.hidden = true)
+    return row
+  }), h('div', { class: 'axis' }, h('i', {}), h('div', {}, Array.from({ length: ticks }, (_, i) => h('span', { style: `left:${i / (ticks - 1) * 100}%` }, i === ticks - 1 ? 'teraz' : fmt(t.from + span * i / (ticks - 1)))))))
+}
+let limit = 60
+async function viewTime(ok) {
+  const t = await api('timeline?h=' + hrs)
+  if (!ok()) return
+  main.replaceChildren(head('Oś czasu', 'Każdy wiersz to jeden adres. Im wyższa kreska, tym więcej działo się w tej chwili. Dotknij wiersza, żeby zobaczyć szczegóły.'),
+    h('section', { class: 'panel' }, lanes(t, limit)),
+    t.lanes.length > limit ? h('p', { style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: () => { limit += 100; go(false) } }, `Pokaż więcej (zostało ${t.lanes.length - limit})`)) : '')
+  onLive = later
+}
+
+/* ---------- Tabele ---------- */
+function table(cols, rows, cls = 'fold') {
+  return h('div', { class: 'scroll' }, h('table', { class: cls }, h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.r ? 'r' : '', scope: 'col' }, c.t)))),
+    h('tbody', {}, rows.map(r => h('tr', { 'data-ip': r.ip || null, onclick: r.ip ? () => openIP(r.ip) : null },
+      cols.map(c => { const v = c.f(r); return h('td', { class: [c.r ? 'r' : '', v === 0 || v === '0' ? 'zero' : ''].join(' '), 'data-l': c.l || null }, v) }))))))
+}
+const who = r => h('span', { class: 'cellname' }, h('button', { class: 'linkish' }, r.name || r.ip), h('small', { class: 'num' }, r.name ? r.ip : ''))
+
+let q = '', flt = 'all'
+const FL = { all: ['Wszystkie', () => true], bad: ['Groźne', i => i.verdict === 'attack' || i.verdict === 'watch'], unk: ['Nieznane', i => !i.name && !i.private], in: ['Zalogowani', i => i.login_ok > 0], lan: ['Lokalne', i => i.private], mine: ['Oznaczone', i => i.labelled] }
+async function viewIPs(ok) {
+  const [all, book] = await Promise.all([api('ips?h=' + hrs), api('addresses')])
+  if (!ok()) return
+  const body = h('section', { class: 'panel' })
+  const paint = () => {
+    const ql = q.toLowerCase()
+    const r = all.filter(FL[flt][1]).filter(i => !ql || [i.ip, i.name, place(i.geo), i.geo.org].join(' ').toLowerCase().includes(ql)).sort((a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.last - a.last)
+    body.replaceChildren(r.length ? table([
+      { t: 'Adres', f: who }, { t: 'Ocena', f: i => vlabel(i.verdict) }, { t: 'Skąd', f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', f: i => i.geo.org || '' },
+      { t: 'Strony', r: 1, l: 'strony', f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', f: i => when(i.last) }
+    ], r.slice(0, 500)) : empty('Nic nie pasuje do tego filtra.'), r.length > 500 ? h('p', { class: 'empty' }, `Pokazuję 500 z ${nf.format(r.length)}. Zawęź wyszukiwanie.`) : '')
+  }
+  paint()
+  main.replaceChildren(head('Adresy', 'Kto się z Tobą łączył i jak się zachowywał.'),
+    h('div', { class: 'filters' }, h('input', { type: 'search', placeholder: 'Adres, nazwa, kraj lub operator', 'aria-label': 'Szukaj', value: q, oninput: e => { q = e.target.value; paint() } }),
+      h('div', { class: 'seg' }, Object.entries(FL).map(([k, [n]]) => h('button', { 'aria-pressed': String(flt === k), onclick: e => { flt = k; for (const b of e.target.parentNode.children) b.setAttribute('aria-pressed', String(b === e.target)); paint() } }, n)))),
+    body,
+    h('section', { style: 'margin-top:28px' }, h('h2', {}, 'Moja książka adresowa'), h('p', { class: 'soft', style: 'margin:6px 0 14px' }, 'Pojedynczy adres albo cała sieć, np. 192.168.1.0/24.'),
+      h('div', { class: 'two', style: 'margin:0;align-items:start' }, h('div', { class: 'panel' }, book.length ? table([
+        { t: 'Nazwa', f: a => h('span', { class: 'cellname' }, h('b', {}, a.name), h('small', {}, a.ip)) }, { t: 'Grupa', f: a => a.group }, { t: 'Zaufany', f: a => a.trusted ? 'Zaufany' : '' },
+        { t: '', f: a => h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + a.name, onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + a.name); go(false) }) }, 'Usuń') }
+      ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), h('div', { class: 'panel pad' }, addrForm({}, true)))))
+  onLive = null
+}
+function addrForm(a, askIP, done) {
+  const f = h('form', { class: 'form' },
+    askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', h('input', { type: 'text', name: 'ip', required: true, placeholder: '192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' })) : '',
+    h('label', {}, 'Nazwa', h('input', { type: 'text', name: 'name', required: true, value: a.name || '', placeholder: 'Telefon Ani' })),
+    h('label', {}, 'Grupa', h('input', { type: 'text', name: 'group', value: a.group || '', placeholder: 'Rodzina' })),
+    h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'trusted', checked: a.trusted ?? true }), 'Ufam temu adresowi, nie alarmuj'),
+    h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz'), a.saved && h('button', { class: 'btn plain', type: 'button', onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto oznaczenie'); (done || go)(false) }) }, 'Usuń oznaczenie')))
+  f.addEventListener('submit', guard(async e => {
+    e.preventDefault()
+    const d = new FormData(f)
+    await api('addresses', { method: 'PUT', body: JSON.stringify({ ip: askIP ? d.get('ip') : a.ip, name: d.get('name'), group: d.get('group'), trusted: d.has('trusted') }) })
+    toast('Zapisano: ' + d.get('name')); (done || go)(false)
+  }))
+  return f
+}
+
+async function viewLogins(ok) {
+  const d = await api('logins?h=' + hrs)
+  if (!ok()) return
+  const list = (a, t) => a.length ? h('ul', { class: 'list', style: 'padding-bottom:10px' }, merge(a).slice(0, 60).map(e => evRow(e))) : empty(t)
+  main.replaceChildren(head('Logowania', 'Na jakie konta wchodzono i na jakie próbowano wejść.'),
+    h('section', { class: 'panel' }, d.accounts.length ? table([
+      { t: 'Konto', f: a => h('b', {}, a.user) }, { t: 'Przez', f: a => a.service }, { t: 'Wynik', f: a => a.ok ? 'Ktoś wszedł' : a.fail ? 'Nikt nie wszedł' : 'Nieznany' },
+      { t: 'Udane', r: 1, l: 'udane', f: a => nf.format(a.ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', f: a => nf.format(a.fail) }, { t: 'Z ilu adresów', r: 1, l: 'adresy', f: a => nf.format(a.ips) }, { t: 'Ostatnio', f: a => when(a.last) }
+    ], d.accounts) : empty('W tym okresie nikt się nie logował.')),
+    h('div', { class: 'two' }, h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Udane logowania i sesje')), list(d.good, 'Brak.')), h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Nieudane próby')), list(d.bad, 'Brak. Cisza i spokój.'))))
+  onLive = m => m.events.some(e => e.kind === 'login') && later()
+}
+
+let cf = 'ext'
+async function viewConns(ok) {
+  const all = await api('conns')
+  if (!ok()) return
+  const F = { ext: ['Z internetem', c => !c.private], in: ['Przychodzące', c => c.dir === 'in'], out: ['Wychodzące', c => c.dir === 'out'], all: ['Wszystkie', () => true] }
+  const r = all.filter(F[cf][1])
+  main.replaceChildren(head('Połączenia', 'Otwarte w tej chwili: kto jest podłączony do Twoich maszyn i z czym łączą się Twoje programy.'),
+    h('div', { class: 'filters' }, h('div', { class: 'seg' }, Object.entries(F).map(([k, [n, f]]) => h('button', { 'aria-pressed': String(cf === k), onclick: () => { cf = k; go(false) } }, `${n}: ${all.filter(f).length}`)))),
+    h('section', { class: 'panel' }, r.length ? table([
+      { t: 'Adres', f: who }, { t: 'Ocena', f: c => vlabel(c.verdict) }, { t: 'Kierunek', f: c => c.dir === 'in' ? 'Do Ciebie' : 'Na zewnątrz' }, { t: 'Program', f: c => c.container ? `${c.container} (${c.proc || 'nieznany'})` : c.proc || 'Nieznany' },
+      { t: 'Maszyna', f: c => c.agent }, { t: 'Port', r: 1, l: 'port', f: c => String(c.port) }, { t: 'Skąd', f: c => c.private ? 'Sieć lokalna' : place(c.geo) }, { t: 'Od', f: c => when(c.first) }
+    ], r.slice(0, 500)) : empty(all.length ? 'Brak takich połączeń.' : 'Żaden agent nie zgłosił jeszcze połączeń.')))
+  clearTimeout(viewConns.t)
+  viewConns.t = setTimeout(() => view === 'polaczenia' && !document.hidden && $('#drawer').hidden && go(false), 5000)
+  onLive = null
+}
+
+async function viewSources(ok) {
+  const d = await api('sources')
+  if (!ok()) return
+  const url = location.origin, now = Date.now()
+  const cmd = (t, c, note) => h('div', { class: 'copy' }, h('h2', {}, t), h('p', { class: 'soft' }, note), h('pre', {}, c),
+    h('div', {}, h('button', { class: 'btn', onclick: guard(async () => { if (!navigator.clipboard) throw new Error('Skopiuj ręcznie: kopiowanie wymaga HTTPS'); await navigator.clipboard.writeText(c); toast('Skopiowano') }) }, 'Kopiuj')))
+  main.replaceChildren(head('Źródła', 'Skąd Portier wie, co się dzieje. Nierozpoznane linie też tu widać, żeby nic nie ginęło po cichu.'),
+    h('section', { class: 'panel' }, d.agents.length ? table([
+      { t: 'Maszyna', f: a => h('b', {}, a.name) }, { t: 'Rodzaj', f: a => ({ linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API' })[a.os] || a.os }, { t: 'Stan', f: a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : now - a.last < 60000 ? 'Działa' : h('b', {}, 'Milczy') }, { t: 'Ostatnio', f: a => when(a.last) }
+    ], d.agents) : empty('Żadna maszyna jeszcze się nie zgłosiła. Dodaj pierwszą poniżej.')),
+    d.sources.length ? h('section', { class: 'panel', style: 'margin-top:18px' }, table([
+      { t: 'Źródło', f: x => h('span', { class: 'cellname' }, h('b', {}, x.name), h('small', {}, x.agent)) }, { t: 'Rozpoznane jako', f: x => x.format || 'Nic o dostępie' }, { t: 'Linie', r: 1, l: 'linie', f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', f: x => nf.format(x.events) },
+      { t: 'Nierozpoznane', f: x => x.lines > x.known ? h('details', {}, h('summary', {}, nf.format(x.lines - x.known) + ', pokaż przykład'), h('pre', {}, x.sample)) : '' }, { t: 'Ostatnio', f: x => when(x.last) }
+    ], d.sources)) : '',
+    h('div', { class: 'two' },
+      h('section', { class: 'panel pad' }, cmd('Dodaj Linuksa', `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${d.token}`, 'SSH, sudo, nginx, kontenery Dockera i otwarte połączenia. Agent znajdzie je sam.')),
+      h('section', { class: 'panel pad' }, cmd('Dodaj Windows Server', `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${d.token}`, 'RDP, SSH, nieudane logowania i połączenia. Uruchom w PowerShellu jako administrator.')),
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'))),
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))),
+    h('p', { style: 'margin-top:22px' }, h('button', { class: 'btn plain', onclick: guard(async () => { await api('logout', { method: 'POST' }); showLogin() }) }, 'Wyloguj')))
+  onLive = null
+}
+
+/* ---------- Szczegóły adresu ---------- */
+let cur = '', back = null
+const openIP = guard(async ip => {
+  const dr = $('#drawer')
+  if (dr.hidden) { back = document.activeElement; history.pushState({ d: 1 }, '') }
+  cur = ip; await paintIP(); dr.hidden = $('#shade').hidden = false
+  document.body.style.overflow = 'hidden'; dr.scrollTop = 0; dr.focus()
+})
+async function paintIP() {
+  const ip = cur, [d, t, book] = await Promise.all([api('ip?ip=' + encodeURIComponent(ip)), api(`timeline?h=${hrs}&ip=${encodeURIComponent(ip)}`), api('addresses')])
+  if (cur !== ip) return
+  const i = d.info, saved = book.find(b => b.ip === ip)
+  const again = async () => { await paintIP(); go(false) }
+  const kv = (l, f) => h('ul', { class: 'kv' }, l.map(f))
+  const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || 'wynik nieznany'
+  $('#drawer').replaceChildren(
+    h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, i.name || i.ip), i.name ? h('p', { class: 'ip' }, i.ip) : ''), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
+    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x))),
+    h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.verdict)}` })), h('span', { class: 'soft num' }, `Zagrożenie ${i.score}/100`)),
+    h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć') ? i.name : '', trusted: i.verdict === 'normal' || i.verdict === 'known' }, false, again)),
+    t.lanes.length ? h('section', {}, h('h2', {}, 'Kiedy'), h('div', { class: 'panel' }, soloLane(t))) : '',
+    d.conns.length ? h('section', {}, h('h2', {}, 'Podłączony teraz'), kv(d.conns, c => h('li', {}, h('span', {}, `${c.dir === 'in' ? 'Do' : 'Z'}: ${c.container || c.proc || 'nieznany program'} na ${c.agent}`), h('span', {}, `port ${c.port}`)))) : '',
+    d.users.length ? h('section', {}, h('h2', {}, 'Konta'), kv(d.users, u => h('li', {}, h('span', {}, u.name), h('span', {}, res(u))))) : '',
+    d.sites.length ? h('section', {}, h('h2', {}, 'Czego chciał od stron'), kv(d.sites, x => h('li', {}, h('span', {}, x.name), h('span', {}, `${nf.format(x.n)} żądań, odrzucone ${nf.format(x.fail)}`)))) : '',
+    h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.')))
+}
+function soloLane(t) { const l = lanes(t, 1); const w = l.querySelector('.who'); if (w) { w.remove(); l.querySelector('.lane').style.gridTemplateColumns = l.querySelector('.axis').style.gridTemplateColumns = 'minmax(0,1fr)'; l.querySelector('.axis>i').remove() } return l }
+function closeIP() { if ($('#drawer').hidden) return; $('#drawer').hidden = $('#shade').hidden = true; cur = ''; document.body.style.overflow = ''; tip.hidden = true; if (back?.isConnected) back.focus({ preventScroll: true }) }
+addEventListener('popstate', closeIP)
+$('#shade').onclick = () => history.back()
+$('#drawer').addEventListener('keydown', e => {
+  if (e.key === 'Escape') history.back()
+  if (e.key !== 'Tab') return
+  const f = [...$('#drawer').querySelectorAll('button,input,summary,a')], a = f[0], z = f[f.length - 1]
+  if (e.shiftKey && (document.activeElement === a || document.activeElement === $('#drawer'))) { e.preventDefault(); z.focus() }
+  else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus() }
+})
+
+/* ---------- Start ---------- */
+let es
+function showLogin() {
+  es?.close(); es = null; seq++; closeIP(); $('#top').hidden = true
+  if (main.querySelector('.login')) return
+  const err = h('p', { class: 'err', hidden: true, role: 'alert' })
+  const pw = h('input', { type: 'password', name: 'p', autocomplete: 'current-password', required: true })
+  main.replaceChildren(h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Portier'),
+    h('form', { onsubmit: async e => {
+      e.preventDefault()
+      const r = await fetch('api/login', { method: 'POST', body: JSON.stringify({ password: pw.value }) }).catch(() => null)
+      if (r?.ok) return start()
+      err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę.' : 'To nie to hasło. Wygenerowane hasło jest w logach serwera.'; err.hidden = false
+    } }, h('label', { class: 'sr', for: 'pw' }, 'Hasło'), (pw.id = 'pw', pw.placeholder = 'Hasło', pw), err, h('button', { class: 'btn main' }, 'Wejdź'))))
+  pw.focus()
+}
+function connect() {
+  es?.close(); es = new EventSource('api/stream')
+  const l = $('#live')
+  es.onopen = () => { l.className = 'live on'; l.textContent = 'Na żywo' }
+  es.onerror = () => { l.className = 'live off'; l.textContent = 'Brak łączności'; if (es.readyState === 2) { setTimeout(() => api('state').then(connect).catch(() => { if (es) setTimeout(connect, 5000) }), 3000) } }
+  es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; onLive?.(m) }
+}
+async function start() {
+  $('#top').hidden = false; view = ''
+  await go(); if (!$('#top').hidden) connect()
+}
+$('#nav').append(...VIEWS.map(([id, n, ic]) => h('a', { href: '#' + id }, icon(ic), n)))
+$('#range').onchange = e => { hrs = +e.target.value; go(false) }
+addEventListener('hashchange', () => go())
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#top').hidden) go(false) })
+start()

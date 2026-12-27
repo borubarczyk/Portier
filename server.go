@@ -1,0 +1,592 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed web install
+var assets embed.FS
+
+func env(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func same(a, b string) bool {
+	x, y := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
+}
+
+type Server struct {
+	st       *Store
+	book     *Book
+	password string
+	token    string
+	demo     bool
+	home     []float64
+	mu       sync.Mutex
+	sessions map[string]time.Time
+	fails    []time.Time
+	clients  map[chan []byte]bool
+}
+
+func runServer(demo bool) error {
+	dir := env("PORTIER_DATA", "data")
+	if demo {
+		var err error
+		if dir, err = os.MkdirTemp("", "portier-demo"); err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	book, err := OpenBook(filepath.Join(dir, "adresy.yaml"))
+	if err != nil {
+		return fmt.Errorf("adresy.yaml: %w", err)
+	}
+	geo := OpenGeo(env("PORTIER_GEO", "geo"))
+	if demo {
+		geo.fixed = demoGeo()
+	}
+	if !geo.Ready() {
+		log.Println("Brak baz geolokalizacji: mapa i kraje będą puste (PORTIER_GEO)")
+	}
+	st, err := OpenStore(filepath.Join(dir, "portier.db"), book, geo)
+	if err != nil {
+		return err
+	}
+	s := &Server{st: st, book: book, demo: demo, sessions: map[string]time.Time{}, clients: map[chan []byte]bool{}}
+	if s.password = env("PORTIER_PASSWORD", ""); s.password == "" {
+		s.password = st.KV("password", func() string { return randHex(8) })
+		log.Printf("Hasło do panelu (wygenerowane): %s", s.password)
+	}
+	s.token = env("PORTIER_TOKEN", "")
+	if s.token == "" {
+		s.token = st.KV("token", func() string { return randHex(24) })
+	}
+	if f := strings.Split(env("PORTIER_HOME", ""), ","); len(f) == 2 {
+		a, e1 := strconv.ParseFloat(strings.TrimSpace(f[0]), 64)
+		b, e2 := strconv.ParseFloat(strings.TrimSpace(f[1]), 64)
+		if e1 == nil && e2 == nil {
+			s.home = []float64{a, b}
+		}
+	}
+	if demo && s.home == nil {
+		s.home = []float64{52.23, 21.01}
+	}
+	ntfy := NewNtfy()
+	st.onLive = func(ev []*Event, al []*Alert) {
+		s.broadcast(map[string]any{"events": ev, "alerts": al})
+		ntfy.Send(al)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	days, err := strconv.Atoi(env("PORTIER_DAYS", "30"))
+	if err != nil || days < 1 {
+		return fmt.Errorf("PORTIER_DAYS musi być liczbą dni większą od zera")
+	}
+	retention := time.Duration(days) * 24 * time.Hour
+	if demo {
+		go runDemo(ctx, st, book)
+	} else {
+		if a := env("PORTIER_SYSLOG", ":5514"); a != "off" {
+			if err := listenSyslog(ctx, a, st); err != nil {
+				return fmt.Errorf("syslog: %w", err)
+			}
+		}
+		go pollUnifi(ctx, st, book)
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Second):
+				if err := st.Flush(retention); err != nil {
+					log.Println("zapis:", err)
+				}
+				if err := book.reload(); err != nil {
+					log.Println("adresy.yaml:", err)
+				}
+			}
+		}
+	}()
+	addr := env("PORTIER_LISTEN", ":8099")
+	srv := &http.Server{Addr: addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	log.Println("Portier słucha na", addr)
+	err = srv.ListenAndServe()
+	if ferr := st.Flush(retention); ferr != nil {
+		log.Println("zapis:", ferr)
+	}
+	st.db.Close()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) broadcast(v any) {
+	d, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		select {
+		case c <- d:
+		default: // wolny klient; dogoni przy następnym odświeżeniu
+		}
+	}
+}
+
+func reply(w http.ResponseWriter, v any, err error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		w.WriteHeader(400)
+		v = map[string]string{"error": err.Error()}
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) authed(r *http.Request) bool {
+	c, err := r.Cookie("portier")
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.sessions[c.Value]
+	return ok && time.Now().Before(t)
+}
+
+func (s *Server) routes() http.Handler {
+	m := http.NewServeMux()
+	web, _ := fs.Sub(assets, "web")
+	files := http.FileServerFS(web)
+	m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
+	m.HandleFunc("POST /api/ingest", s.ingest)
+	m.HandleFunc("POST /api/login", s.login)
+	m.HandleFunc("GET /dl/{f}", s.download)
+
+	api := func(pat string, f func(*http.Request) (any, error)) {
+		m.HandleFunc(pat, func(w http.ResponseWriter, r *http.Request) {
+			if !s.authed(r) {
+				w.WriteHeader(401)
+				return
+			}
+			// ciasteczko ma SameSite=Strict; nagłówek domyka ochronę przed cudzymi formularzami
+			if r.Method != "GET" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+				w.WriteHeader(415)
+				return
+			}
+			v, err := f(r)
+			reply(w, v, err)
+		})
+	}
+	api("GET /api/state", s.state)
+	api("GET /api/timeline", s.timeline)
+	api("GET /api/ips", func(r *http.Request) (any, error) { return s.st.IPs(since(r)), nil })
+	api("GET /api/ip", s.ip)
+	api("GET /api/logins", s.loginList)
+	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
+	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
+	api("GET /api/sources", func(r *http.Request) (any, error) {
+		a, b := s.st.Sources()
+		return map[string]any{"sources": a, "agents": b, "token": s.token}, nil
+	})
+	api("PUT /api/addresses", func(r *http.Request) (any, error) {
+		var a Address
+		if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<16)).Decode(&a); err != nil {
+			return nil, err
+		}
+		return "ok", s.book.Put(a)
+	})
+	api("DELETE /api/addresses", func(r *http.Request) (any, error) { return "ok", s.book.Delete(r.URL.Query().Get("ip")) })
+	api("POST /api/ack", func(r *http.Request) (any, error) {
+		id := r.URL.Query().Get("id")
+		q := `UPDATE alerts SET ack=1 WHERE id=?`
+		if id == "all" {
+			q = `UPDATE alerts SET ack=1 WHERE ?='all'`
+		}
+		_, err := s.st.db.Exec(q, id)
+		return "ok", err
+	})
+	api("POST /api/logout", func(r *http.Request) (any, error) {
+		c, _ := r.Cookie("portier")
+		s.mu.Lock()
+		delete(s.sessions, c.Value)
+		s.mu.Unlock()
+		return "ok", nil
+	})
+	m.HandleFunc("GET /api/stream", s.stream)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		m.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Password string }
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep := s.fails[:0]
+	for _, t := range s.fails {
+		if now.Sub(t) < time.Minute {
+			keep = append(keep, t)
+		}
+	}
+	s.fails = keep
+	if len(s.fails) >= 10 {
+		w.WriteHeader(429)
+		return
+	}
+	if !same(in.Password, s.password) {
+		s.fails = append(s.fails, now)
+		w.WriteHeader(403)
+		return
+	}
+	for k, t := range s.sessions {
+		if now.After(t) {
+			delete(s.sessions, k)
+		}
+	}
+	id := randHex(32)
+	s.sessions[id] = now.Add(30 * 24 * time.Hour)
+	http.SetCookie(w, &http.Cookie{Name: "portier", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", MaxAge: 30 * 86400})
+	fmt.Fprint(w, `"ok"`)
+}
+
+func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
+	if !same(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), s.token) {
+		w.WriteHeader(401)
+		return
+	}
+	var p Payload
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20)).Decode(&p); err != nil || p.Agent == "" {
+		w.WriteHeader(400)
+		return
+	}
+	p.Agent = clip(p.Agent, 60)
+	if err := s.st.Ingest(&p); err != nil {
+		log.Println("ingest:", err)
+		w.WriteHeader(500)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// download wydaje agenta innym maszynom. Pliki nie zawierają żadnych tajemnic.
+func (s *Server) download(w http.ResponseWriter, r *http.Request) {
+	f := r.PathValue("f")
+	switch f {
+	case "install.sh", "install.ps1":
+		b, err := assets.ReadFile("install/" + f)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+	case "portier-linux-amd64", "portier-linux-arm64", "portier-windows-amd64.exe":
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeFile(w, r, filepath.Join(env("PORTIER_DL", "dl"), f))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	if !s.authed(r) {
+		w.WriteHeader(401)
+		return
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no") // nginx nie może tego buforować
+	c := make(chan []byte, 64)
+	s.mu.Lock()
+	s.clients[c] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.clients, c)
+		s.mu.Unlock()
+	}()
+	fmt.Fprint(w, ": start\n\n")
+	fl.Flush()
+	tick := time.NewTicker(20 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case d := <-c:
+			fmt.Fprintf(w, "data: %s\n\n", d)
+		case <-tick.C:
+			if !s.authed(r) {
+				return
+			}
+			fmt.Fprint(w, ": ping\n\n")
+		}
+		fl.Flush()
+	}
+}
+
+func hours(r *http.Request) int {
+	h, _ := strconv.Atoi(r.URL.Query().Get("h"))
+	if h < 1 || h > 24*365 {
+		h = 24
+	}
+	return h
+}
+
+func since(r *http.Request) int64 {
+	return time.Now().Add(-time.Duration(hours(r)) * time.Hour).UnixMilli()
+}
+
+func (s *Server) state(r *http.Request) (any, error) {
+	from := since(r)
+	ips := s.st.IPs(from)
+	alerts, err := s.st.Alerts()
+	if err != nil {
+		return nil, err
+	}
+	feed, err := s.st.Events("ts>=?", 150, from)
+	if err != nil {
+		return nil, err
+	}
+	var okN, failN, web int
+	err = s.st.db.QueryRow(`SELECT COALESCE(SUM(kind='login' AND outcome='ok'),0),COALESCE(SUM(kind='login' AND outcome='fail'),0),COALESCE(SUM(status>0 AND path!='' AND kind IN('web','login')),0) FROM events WHERE ts>=?`, from).Scan(&okN, &failN, &web)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	count := map[string]int{}
+	nowAttack, unknown := 0, 0
+	points := []map[string]any{}
+	for _, i := range ips {
+		count[i.Verdict]++
+		if i.Verdict == "attack" && now-i.Last < 10*60000 {
+			nowAttack++
+		}
+		if !i.Private && !i.Labelled && i.Name == "" {
+			unknown++
+		}
+		if (i.Geo.Lat != 0 || i.Geo.Lon != 0) && len(points) < 3000 {
+			points = append(points, map[string]any{"ip": i.IP, "lat": i.Geo.Lat, "lon": i.Geo.Lon, "v": i.Verdict, "last": i.Last, "name": i.Name, "city": i.Geo.City, "cc": i.Geo.CC})
+		}
+	}
+	critical := 0
+	for _, a := range alerts {
+		if a.Sev >= 3 {
+			critical++
+		}
+	}
+	mood, head := "calm", "Spokój przy drzwiach"
+	switch {
+	case critical > 0:
+		mood, head = "alarm", "Sprawdź to teraz"
+	case nowAttack > 0:
+		mood, head = "busy", "Ktoś się dobija"
+	case len(alerts) > 0:
+		mood, head = "busy", "Rzuć na to okiem"
+	}
+	var sub []string
+	if nowAttack > 0 {
+		t := plural(nowAttack, "adres atakuje", "adresy atakują", "adresów atakuje") + " w tej chwili"
+		if critical == 0 {
+			t += ", nie widać, żeby się udało"
+		}
+		sub = append(sub, t+".")
+	}
+	if len(ips) == 0 {
+		head, sub = "Czekam na pierwsze dane", []string{"Podłącz agenta lub skieruj tu syslog w zakładce Źródła."}
+	} else {
+		sub = append(sub, fmt.Sprintf("%s, w tym %s.", plural(len(ips), "adres w tym okresie", "adresy w tym okresie", "adresów w tym okresie"), plural(unknown, "nieznany", "nieznane", "nieznanych")))
+		sub = append(sub, fmt.Sprintf("Logowania: %s, %s.", plural(okN, "udane", "udane", "udanych"), plural(failN, "nieudane", "nieudane", "nieudanych")))
+	}
+	return map[string]any{"mood": mood, "head": head, "sub": strings.Join(sub, " "), "alerts": alerts, "feed": feed, "points": points,
+		"counts": count, "logins_ok": okN, "logins_fail": failN, "web": web, "home": s.home, "demo": s.demo, "geo": s.st.geo.Ready()}, nil
+}
+
+func (s *Server) timeline(r *http.Request) (any, error) {
+	h := hours(r)
+	from := since(r)
+	const buckets = 96
+	step := int64(h) * 3600000 / buckets
+	args := []any{from, step, from}
+	where := ""
+	if ip := r.URL.Query().Get("ip"); ip != "" {
+		where, args = " AND ip=?", append(args, ip)
+	}
+	rows, err := s.st.db.Query(`SELECT ip,(ts-?)/? b,COUNT(*),MAX(sev),SUM(kind='login') FROM events WHERE ts>=? AND ip!=''`+where+` GROUP BY ip,b`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type lane struct {
+		IP    string   `json:"ip"`
+		Info  *IPInfo  `json:"info"`
+		Cells [][4]int `json:"cells"`
+		n     int
+	}
+	m := map[string]*lane{}
+	for rows.Next() {
+		var ip string
+		var b, n, sev, lg int
+		if err := rows.Scan(&ip, &b, &n, &sev, &lg); err != nil {
+			return nil, err
+		}
+		l := m[ip]
+		if l == nil {
+			l = &lane{IP: ip}
+			m[ip] = l
+		}
+		l.Cells = append(l.Cells, [4]int{min(b, buckets-1), n, sev, lg})
+		l.n += n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []*lane{}
+	for _, l := range m {
+		l.Info = s.st.IP(l.IP)
+		out = append(out, l)
+	}
+	return map[string]any{"from": from, "step": step, "buckets": buckets, "lanes": out}, nil
+}
+
+func (s *Server) ip(r *http.Request) (any, error) {
+	ip := cleanIP(r.URL.Query().Get("ip"))
+	if ip == "" {
+		return nil, fmt.Errorf("to nie jest adres IP")
+	}
+	i := s.st.IP(ip)
+	ev, err := s.st.Events("ip=?", 400, ip)
+	if err != nil {
+		return nil, err
+	}
+	type cnt struct {
+		Name string `json:"name"`
+		N    int    `json:"n"`
+		OK   int    `json:"ok"`
+		Fail int    `json:"fail"`
+		Last int64  `json:"last"`
+	}
+	group := func(q string) ([]cnt, error) {
+		out := []cnt{}
+		rows, err := s.st.db.Query(q, ip)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c cnt
+			if err := rows.Scan(&c.Name, &c.N, &c.OK, &c.Fail, &c.Last); err != nil {
+				return nil, err
+			}
+			out = append(out, c)
+		}
+		return out, rows.Err()
+	}
+	users, err := group(`SELECT user,COUNT(*) n,SUM(outcome='ok'),SUM(outcome='fail'),MAX(ts) FROM events WHERE ip=? AND kind='login' AND user!='' GROUP BY user ORDER BY SUM(outcome='ok') DESC,n DESC LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	sites, err := group(`SELECT target,COUNT(*) n,SUM(status<400),SUM(status>=400),MAX(ts) FROM events WHERE ip=? AND path!='' AND target!='' AND kind IN('web','login') GROUP BY target ORDER BY n DESC LIMIT 30`)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, u := range users {
+		names = append(names, u.Name)
+	}
+	conns := []OpenConn{}
+	for _, c := range s.st.OpenConns() {
+		if c.IP == ip {
+			conns = append(conns, c)
+		}
+	}
+	return map[string]any{"info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "conns": conns}, nil
+}
+
+func (s *Server) loginList(r *http.Request) (any, error) {
+	from := since(r)
+	rows, err := s.st.db.Query(`SELECT user,service,SUM(outcome='ok'),SUM(outcome='fail'),COUNT(DISTINCT ip),MAX(ts) FROM events WHERE kind='login' AND user!='' AND ts>=? GROUP BY user,service ORDER BY SUM(outcome='ok')>0 DESC,COUNT(*) DESC LIMIT 200`, from)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	acc := []map[string]any{}
+	for rows.Next() {
+		var u, sv string
+		var ok, fail, ips int
+		var last int64
+		if err := rows.Scan(&u, &sv, &ok, &fail, &ips, &last); err != nil {
+			return nil, err
+		}
+		acc = append(acc, map[string]any{"user": u, "service": serviceLabel(sv), "ok": ok, "fail": fail, "ips": ips, "last": last})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	good, err := s.st.Events("((kind='login' AND outcome!='fail') OR kind='sudo' OR kind='logout') AND ts>=?", 200, from)
+	if err != nil {
+		return nil, err
+	}
+	bad, err := s.st.Events("kind='login' AND outcome='fail' AND ts>=?", 200, from)
+	return map[string]any{"accounts": acc, "good": good, "bad": bad}, err
+}
