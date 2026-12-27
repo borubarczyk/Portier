@@ -3,6 +3,7 @@ module portier
 go 1.27.5
 
 require (
+	codeberg.org/go-pdf/fpdf v0.12.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
@@ -18,7 +19,7 @@ require (
 )
 
 require (
-	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc // indirect
+	github.com/boombuler/barcode v1.1.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/google/uuid v1.6.0 // indirect

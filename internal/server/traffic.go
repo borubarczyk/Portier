@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"sort"
@@ -225,7 +226,11 @@ type usageRow struct {
 }
 
 func (s *Server) usage(from int64) ([]usageRow, error) {
-	rows, err := s.st.db.Query(`SELECT inip,MAX(d),MAX(u) FROM (SELECT inip,agent,SUM(down) d,SUM(up) u FROM netflow WHERE hour>=? GROUP BY inip,agent) GROUP BY inip ORDER BY MAX(d+u) DESC LIMIT 30`, from-3600000)
+	return s.usageBetween(from-3600000, math.MaxInt64)
+}
+
+func (s *Server) usageBetween(from, to int64) ([]usageRow, error) {
+	rows, err := s.st.db.Query(`SELECT inip,MAX(d),MAX(u) FROM (SELECT inip,agent,SUM(down) d,SUM(up) u FROM netflow WHERE hour>=? AND hour<? GROUP BY inip,agent) GROUP BY inip ORDER BY MAX(d+u) DESC LIMIT 30`, from, to)
 	if err != nil {
 		return nil, err
 	}

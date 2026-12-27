@@ -117,14 +117,28 @@ func (n *Ntfy) Push(title, text string, prio int) error {
 }
 
 func (n *Ntfy) push(c ntfyConfig, title, text string, prio int) error {
-	rq, err := http.NewRequest("POST", c.URL, bytes.NewReader([]byte(text)))
+	return n.send(c, url.Values{"title": {title}, "priority": {fmt.Sprint(prio)}}, []byte(text))
+}
+
+// PushFile wysyła plik jako załącznik. Treść idzie wtedy w parametrze.
+func (n *Ntfy) PushFile(title, text, name string, data []byte) error {
+	c, _ := n.config()
+	if c.URL == "" {
+		return errors.New("ntfy nie jest jeszcze podłączone")
+	}
+	return n.send(c, url.Values{"title": {title}, "message": {text}, "filename": {name}}, data)
+}
+
+// send: opis w parametrach, bo nagłówki HTTP nie przenoszą polskich znaków.
+func (n *Ntfy) send(c ntfyConfig, add url.Values, body []byte) error {
+	rq, err := http.NewRequest("POST", c.URL, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("niepoprawny adres ntfy")
 	}
-	// tytuł w parametrze, bo nagłówki HTTP nie przenoszą polskich znaków
 	q := rq.URL.Query()
-	q.Set("title", title)
-	q.Set("priority", fmt.Sprint(prio))
+	for k, v := range add {
+		q[k] = v
+	}
 	rq.URL.RawQuery = q.Encode()
 	if c.Token != "" {
 		rq.Header.Set("Authorization", "Bearer "+c.Token)

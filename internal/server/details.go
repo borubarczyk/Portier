@@ -318,6 +318,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{ownAlert + "device|", "Nowe urządzenie", "Adresu sprzętowego (MAC) nie było wcześniej na liście urządzeń, a doba uczenia już minęła."},
 	{ownAlert + "devices|", "Wiele nowych urządzeń", "Naraz pojawiło się więcej niż 5 urządzeń, których nie było na liście."},
 	{ownAlert + "backup|", "Nieudana kopia", "Codzienna kopia ustawień zakończyła się błędem."},
+	{ownAlert + "weekly|", "Nieudany raport", "Raport tygodniowy nie powstał z powodu błędu. Portier próbuje ponownie co 15 minut."},
 }
 
 func alertKind(key string) (name, why string) {
