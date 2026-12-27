@@ -17,7 +17,7 @@ async function render() {
   if (dr.hidden) { dr.hidden = shade.hidden = false; document.body.style.overflow = 'hidden' }
   dr.scrollTop = keep; if (!dr.contains(document.activeElement)) dr.focus()
 }
-const open = (kind, key, make) => guard(async () => {
+export const open = (kind, key, make) => guard(async () => {
   if (!stack.length) { back = document.activeElement; history.pushState({ d: 1 }, '') }
   if (stack[stack.length - 1]?.key !== key) stack.push({ kind, key, make })
   try { await render() } catch (e) { stack.pop(); if (!stack.length) { if (history.state?.d) history.back() } throw e }
@@ -44,9 +44,9 @@ export function goTo(view, terms = []) { for (const [f, v, l] of terms) addTerm(
 
 /* klocki */
 // Fakt: nazwa, wartość i ewentualnie co można z nią zrobić.
-const fact = (n, v, o = {}) => v === null || v === undefined || v === '' ? null : h('div', { class: 'fact' }, h('dt', {}, n), h('dd', {}, o.open ? h('button', { type: 'button', class: 'linkish', onclick: o.open }, v) : h('span', {}, v), o.f ? h('button', { type: 'button', class: 'mini', title: 'Pokaż tylko takie', onclick: () => filterBy(o.f, o.v ?? v, o.l) }, 'Filtruj') : null))
-const facts = (...k) => h('dl', { class: 'facts' }, k)
-const part = (t, ...k) => { const b = kids(k); return b.length ? h('section', { class: 'd-part' }, sec(t), b) : null }
+export const fact = (n, v, o = {}) => v === null || v === undefined || v === '' ? null : h('div', { class: 'fact' }, h('dt', {}, n), h('dd', {}, o.open ? h('button', { type: 'button', class: 'linkish', onclick: o.open }, v) : h('span', {}, v), o.f ? h('button', { type: 'button', class: 'mini', title: 'Pokaż tylko takie', onclick: () => filterBy(o.f, o.v ?? v, o.l) }, 'Filtruj') : null))
+export const facts = (...k) => h('dl', { class: 'facts' }, k)
+export const part = (t, ...k) => { const b = kids(k); return b.length ? h('section', { class: 'd-part' }, sec(t), b) : null }
 // Łańcuch węzłów: skąd wiemy to, co wiemy.
 export const chain = steps => h('ol', { class: 'chain' }, kids(steps).map(x => h('li', { class: x.cls || null }, x.t ? h('b', {}, x.t) : null, h('span', {}, x.d || x))))
 const evTable = (id, l) => table(id, [
@@ -110,7 +110,7 @@ export const openEntity = (f, v, label) => open(FIELDS[f][0], f + v, async () =>
 export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); redraw(); app.reload() })()
 export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
-  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null)),
+  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.cert ? btn('Pokaż certyfikat', () => app.openCert(d.cert)) : null)),
     h('div', { class: 'story' }, h('p', {}, a.text)),
     part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: [a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ') || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
     part('Dane', facts(fact('Ważność', sev(a.sev)), fact('Rodzaj', a.kind), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
