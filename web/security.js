@@ -1,5 +1,5 @@
 // Ustawienia, sekcja Bezpieczeństwo: ochrona samego panelu.
-import { h, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap } from './ui.js'
+import { h, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap, raw, named } from './ui.js'
 import { chain, openFacts, openIP } from './details.js'
 import { hinted } from './hint.js'
 
@@ -49,15 +49,15 @@ export async function security() {
 
   const kick = (id, ask) => guard(async () => { if (!confirm(ask)) return; await api('sessions?id=' + id, { method: 'DELETE' }); toast('Wylogowano'); app.reload() })()
   const kickOne = x => kick(x.id, `Wylogować konto ${x.name} (${x.device})?`)
-  const openSession = x => openFacts('Sesja', 'se' + x.id, x.name, x.current ? 'To Twoja bieżąca sesja' : x.device, [['Rola', ROLE[x.role]], ['Logowanie', x.sso ? 'Przez Keycloak' : 'Konto lokalne'], ['Przeglądarka', x.device], ['Adres', x.ip, x.ip && (() => openIP(x.ip))], ['Skąd', x.where], ['Zaczęta', exact(x.created) || 'Przed aktualizacją Portiera'], ['Ostatnio używana', exact(x.seen)], ['Najpóźniej skończy się', exact(x.exp)], ['Szyfrowanie', x.tls ? 'HTTPS' : 'HTTP lub nieznane'], ['MFA', x.setup ? 'W trakcie ustawiania' : null]],
+  const openSession = x => openFacts('Sesja', 'se' + x.id, raw(x.name), x.current ? 'To Twoja bieżąca sesja' : x.device, [['Rola', ROLE[x.role]], ['Logowanie', x.sso ? 'Przez Keycloak' : 'Konto lokalne'], ['Przeglądarka', x.device], ['Adres', x.ip, x.ip && (() => openIP(x.ip))], ['Skąd', x.where], ['Zaczęta', exact(x.created) || 'Przed aktualizacją Portiera'], ['Ostatnio używana', exact(x.seen)], ['Najpóźniej skończy się', exact(x.exp)], ['Szyfrowanie', x.tls ? 'HTTPS' : 'HTTP lub nieznane'], ['MFA', x.setup ? 'W trakcie ustawiania' : null]],
     ['Adres i przeglądarkę podaje samo połączenie, a za zaufanym proxy adres podaje proxy. Opis przeglądarki można podrobić.', 'Czas użycia to ostatnie działanie człowieka, z dokładnością do minuty.'], x.current ? null : btn('Wyloguj', () => kickOne(x)))
-  const ses = card('Aktywne sesje', '', table('sesje', [{ t: 'Konto', s: x => x.name, f: x => two(x.name + (x.current ? ' (Ty)' : ''), x.device) }, { t: 'Skąd', s: x => x.ip, f: x => two(x.where || x.ip || 'Nieznane', x.where ? x.ip : '') }, { t: 'Ostatnio', s: x => x.seen, f: x => when(x.seen) },
+  const ses = card('Aktywne sesje', '', table('sesje', [{ t: 'Konto', s: x => x.name, f: x => two([raw(x.name), x.current ? ' (Ty)' : ''], x.device) }, { t: 'Skąd', s: x => x.ip, f: x => two(x.where || x.ip || 'Nieznane', x.where ? x.ip : '') }, { t: 'Ostatnio', s: x => x.seen, f: x => when(x.seen) },
     { t: '', f: x => x.current ? null : btn('Wyloguj', () => kickOne(x), 'plain') }], sessions, openSession, 20),
   sessions.length > 1 ? h('div', { class: 'acts' }, btn('Wyloguj wszystkie inne', () => kick('inne', 'Wylogować wszystkich poza Tobą, także inne Twoje urządzenia?'))) : null)
 
-  const openLog = x => openFacts('Wpis w dzienniku', 'au' + x.id, x.text, exact(x.ts), [['Rodzaj', KIND[x.kind]], ['Konto', x.who || 'Nieznane'], ['Adres', x.ip && (x.name ? `${x.name} (${x.ip})` : x.ip), x.ip && (() => openIP(x.ip))]],
+  const openLog = x => openFacts('Wpis w dzienniku', 'au' + x.id, x.text, exact(x.ts), [['Rodzaj', KIND[x.kind]], ['Konto', raw(x.who) || 'Nieznane'], ['Adres', x.ip && (x.name ? [named(x.name), ` (${x.ip})`] : x.ip), x.ip && (() => openIP(x.ip))]],
     [x.kind === 'odmowa' ? 'Portier odrzucił próbę wejścia. Nazwę konta wpisał gość, więc takie konto może nie istnieć.' : 'Portier zapisał to w chwili wykonania, razem z kontem, na którym trwała sesja.', 'Dziennik trzyma 3000 ostatnich wejść i zmian oraz 500 odmów.'])
-  const audit = card('Dziennik działań', 'Kto wchodził do panelu i co w nim zmieniał.', table('dziennik', [{ t: 'Kiedy', s: x => x.ts, f: x => when(x.ts) }, { t: 'Co', s: x => x.text, f: x => x.text, c: 'grow' }, { t: 'Rodzaj', s: x => x.kind, f: x => KIND[x.kind] || x.kind }, { t: 'Konto', s: x => x.who, f: x => x.who }, { t: 'Adres', s: x => x.ip, f: x => x.name || x.ip }], log, openLog, 15))
+  const audit = card('Dziennik działań', 'Kto wchodził do panelu i co w nim zmieniał.', table('dziennik', [{ t: 'Kiedy', s: x => x.ts, f: x => when(x.ts) }, { t: 'Co', s: x => x.text, f: x => x.text, c: 'grow' }, { t: 'Rodzaj', s: x => x.kind, f: x => KIND[x.kind] || x.kind }, { t: 'Konto', s: x => x.who, f: x => raw(x.who) }, { t: 'Adres', s: x => x.ip, f: x => named(x.name || x.ip) }], log, openLog, 15))
 
   return [conn, https, idle, only, ses, audit, card('Gdy stracisz dostęp', 'To polecenie na serwerze wyłącza wymaganie HTTPS i ograniczenie sieci. Konta, hasła i MFA zostają. Działa od razu.', h('pre', {}, d.reset))]
 }

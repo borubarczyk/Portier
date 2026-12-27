@@ -24,6 +24,7 @@ type General struct {
 	Silent   int     `json:"silent"`    // po ilu minutach ciszy agent alarmuje
 	Home     string  `json:"home"`      // położenie na mapie: szerokość,długość
 	Updates  bool    `json:"updates"`   // sprawdzaj nowe wersje na GitHubie
+	Lang     string  `json:"lang"`      // język powiadomień i raportów: pl albo en
 }
 
 var general atomic.Pointer[General]
@@ -31,7 +32,7 @@ var general atomic.Pointer[General]
 const generalKey = "cfg|general"
 
 func defaults() General {
-	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true}
+	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, Lang: "pl"}
 	if n, err := strconv.Atoi(env("PORTIER_DAYS", "30")); err == nil {
 		g.Days = n
 	}
@@ -61,6 +62,9 @@ func (g *General) point() []float64 {
 
 func (g *General) check() error {
 	g.Home = strings.TrimSpace(g.Home)
+	if g.Lang != "en" {
+		g.Lang = "pl"
+	}
 	switch {
 	case g.Days < 1 || g.Days > 3650:
 		return errors.New("historia: od 1 do 3650 dni")

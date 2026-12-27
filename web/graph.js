@@ -1,5 +1,5 @@
 // Sieć połączeń: maszyny jako duże węzły, adresy jako małe, linia oznacza kontakt.
-import { h, VERDICT, country, tip, tipAt, nf, when, icon } from './ui.js'
+import { h, VERDICT, country, tip, tipAt, nf, when, icon, named, T } from './ui.js'
 
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
 export function makeGraph(openIP, openAgent) {
@@ -62,7 +62,7 @@ export function makeGraph(openIP, openAgent) {
       const x = sx(n), y = sy(n), q = r(n) * Math.max(.8, Math.min(1.5, v.k)); c.globalAlpha = near && !near.has(n) ? .15 : 1
       if (n.hub) { c.fillStyle = C.surface; c.strokeStyle = C.accent; c.lineWidth = 2; c.beginPath(); c.arc(x, y, q, 0, 7); c.fill(); c.stroke(); c.fillStyle = C.accent; c.beginPath(); c.arc(x, y, q * .32, 0, 7); c.fill(); label(n.name, x, y + q + 15, C.ink, true) } else {
         c.fillStyle = C[n.v] || C.normal; shape(n, x, y, q)
-        if (n === hot || v.k > 1.2 && (n.name || n.v === 'attack') || v.k > 2.4) label(n.name || n.id, x, y + q + 13, C.soft, n === hot)
+        if (n === hot || v.k > 1.2 && (n.name || n.v === 'attack') || v.k > 2.4) label(named(n.name || n.id).data || T(n.name), x, y + q + 13, C.soft, n === hot)
       }
     }
     c.globalAlpha = 1
@@ -84,7 +84,7 @@ export function makeGraph(openIP, openAgent) {
     if (o) { ptr.set(e.pointerId, e); return }
     const n = hit(e); if (n !== hot) { hot = n; run() }
     cv.style.cursor = n ? 'pointer' : 'grab'
-    if (n) tipAt(e.clientX, e.clientY, h('b', {}, n.name || n.id), h('span', { class: 'ln' }, n.hub ? `Maszyna, adresy: ${links.filter(l => l.a === n).length}` : [n.name && n.id, VERDICT[n.v], country(n.cc)].filter(Boolean).join(' · ')), n.hub ? null : h('span', { class: 'ln' }, `Zdarzenia: ${nf.format(n.n)}, ostatnie ${when(n.last)}`)); else tip.hidden = true
+    if (n) tipAt(e.clientX, e.clientY, h('b', {}, named(n.name || n.id)), h('span', { class: 'ln' }, n.hub ? `Maszyna, adresy: ${links.filter(l => l.a === n).length}` : [n.name && n.id, VERDICT[n.v], country(n.cc)].filter(Boolean).join(' · ')), n.hub ? null : h('span', { class: 'ln' }, `Zdarzenia: ${nf.format(n.n)}, ostatnie ${when(n.last)}`)); else tip.hidden = true
   })
   const up = e => { if (ptr.delete(e.pointerId) && drag && !moved && e.type === 'pointerup' && drag.n) { tip.hidden = true; drag.n.hub ? openAgent(drag.n.name) : openIP(drag.n.id) } if (drag?.n) drag.n.fix = false; if (!ptr.size) drag = null }
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up)

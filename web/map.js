@@ -1,6 +1,6 @@
 // Mapa świata z przybliżaniem. Punkty łączą się w grupy zależnie od
 // powiększenia, więc po zbliżeniu rozdzielają się na pojedyncze adresy.
-import { s, h, ORDER, VERDICT, color, markPath, place, tipOn, icon, narrow, kids } from './ui.js'
+import { s, h, ORDER, VERDICT, color, markPath, place, tipOn, icon, narrow, kids, named } from './ui.js'
 
 // odwzorowanie Millera, takie samo jak w world.json
 const X = lon => lon, Y = lat => -1.25 * Math.log(Math.tan(Math.PI / 4 + .4 * lat * Math.PI / 180)) * 180 / Math.PI
@@ -40,7 +40,7 @@ export async function makeMap(open, group) {
       return tipOn(s('g', { class: 'dot', transform: `translate(${g.x} ${g.y})`, tabindex: 0, role: 'button', 'aria-label': n > 1 ? `Adresy w tym miejscu: ${n}` : `${a.name || a.ip}, ${VERDICT[g.v]}`, onclick: () => { if (!moved) act() }, onkeydown: e => e.key === 'Enter' && act() },
         s('circle', { r: r + 7 * u, fill: 'transparent' }), g.v === 'attack' || g.v === 'watch' ? s('circle', { r: r * 2, fill: color(g.v), opacity: .16 }) : null, s('path', { d: markPath(g.v, r), fill: color(g.v), 'stroke-width': 1.2 * u }),
         n > 1 && r > 6.4 * u ? s('text', { 'text-anchor': 'middle', y: 3.4 * u, 'font-size': 9.5 * u }, n > 99 ? '99+' : String(n)) : null),
-      () => [h('b', {}, n > 1 ? `Adresy: ${n}` : a.name || a.ip), h('span', {}, [place(a), VERDICT[g.v]].filter(Boolean).join(' · '))])
+      () => [h('b', {}, n > 1 ? `Adresy: ${n}` : named(a.name || a.ip)), h('span', {}, [place(a), VERDICT[g.v]].filter(Boolean).join(' · '))])
     }))
   }
   function at(cx, cy, k) { // przybliżenie wokół wskazanego miejsca

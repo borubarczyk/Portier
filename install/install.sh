@@ -2,13 +2,14 @@
 # Instaluje agenta Portier jako usługę systemd.
 # Użycie: sh install.sh ADRES_SERWERA TOKEN [NAZWA_MASZYNY]
 set -eu
-[ $# -ge 2 ] || { echo "Użycie: sh install.sh ADRES_SERWERA TOKEN [NAZWA]"; exit 1; }
-[ "$(id -u)" = 0 ] || { echo "Uruchom przez sudo"; exit 1; }
+t() { [ "${PORTIER_JEZYK:-}" = en ] && echo "$2" || echo "$1"; }
+[ $# -ge 2 ] || { t "Użycie: sh install.sh ADRES_SERWERA TOKEN [NAZWA]" "Usage: sh install.sh SERVER_ADDRESS TOKEN [NAME]"; exit 1; }
+[ "$(id -u)" = 0 ] || { t "Uruchom przez sudo" "Run with sudo"; exit 1; }
 URL=$1; TOKEN=$2; NAME=${3:-$(hostname)}
 case $(uname -m) in
   x86_64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
-  *) echo "Nieobsługiwany procesor: $(uname -m)"; exit 1 ;;
+  *) t "Nieobsługiwany procesor: $(uname -m)" "Unsupported processor: $(uname -m)"; exit 1 ;;
 esac
 TMP=$(mktemp)
 curl -fsSL "$URL/dl/portier-linux-$ARCH" -o "$TMP"
@@ -44,4 +45,4 @@ chmod 644 /etc/systemd/system/portier-agent.service
 systemctl daemon-reload
 systemctl enable portier-agent
 systemctl restart portier-agent
-echo "Gotowe. Podgląd: journalctl -u portier-agent -f"
+t "Gotowe. Podgląd: journalctl -u portier-agent -f" "Done. To follow the log: journalctl -u portier-agent -f"

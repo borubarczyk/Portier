@@ -1,5 +1,5 @@
 // Wykresy: pasy aktywności adresów, prędkość łącza i przepływ „skąd dokąd”.
-import { h, s, main, narrow, ORDER, VERDICT, color, mark, place, p2, nf, when, clock, size, rate, tip, tipAt, tipOn, empty, kids } from './ui.js'
+import { h, s, main, narrow, ORDER, VERDICT, color, mark, place, p2, nf, when, clock, size, rate, tip, tipAt, tipOn, empty, kids, day, raw, named, T } from './ui.js'
 
 export function lanes(t, max, openIP) {
   const ls = t.lanes.sort((a, b) => ORDER[a.info.verdict] - ORDER[b.info.verdict] || b.info.last - a.info.last)
@@ -11,7 +11,7 @@ export function lanes(t, max, openIP) {
   }
   const n = t.buckets, span = t.step * n, short = narrow()
   const ticks = short ? 3 : 7
-  const fmt = x => { const d = new Date(x); return span > 2 * 864e5 ? `${d.getDate()}.${p2(d.getMonth() + 1)}` : `${p2(d.getHours())}:${p2(d.getMinutes())}` }
+  const fmt = x => { const d = new Date(x); return span > 2 * 864e5 ? day(d) : `${p2(d.getHours())}:${p2(d.getMinutes())}` }
   return h('div', { class: 'lanes' }, pickd.map(l => {
     const top = Math.max(...l.cells.map(c => c[1]))
     const svg = s('svg', { viewBox: `0 0 ${n} 30`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, l.cells.map(([b, c]) => {
@@ -20,7 +20,7 @@ export function lanes(t, max, openIP) {
     }))
     const by = new Map(l.cells.map(c => [c[0], c]))
     const row = h('button', { class: 'lane', onclick: () => openIP(l.ip) },
-      h('span', { class: 'who' }, mark(l.info.verdict), h('b', {}, l.info.name || l.ip), h('small', {}, [VERDICT[l.info.verdict], l.info.name ? l.ip : place(l.info.geo)].filter(Boolean).join(' · '))), svg)
+      h('span', { class: 'who' }, mark(l.info.verdict), h('b', {}, named(l.info.name || l.ip)), h('small', {}, VERDICT[l.info.verdict], raw([null, l.info.name ? l.ip : place(l.info.geo)].filter(x => x !== '').join(' · ')))), svg)
     svg.addEventListener('pointermove', e => {
       const r = svg.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / r.width * n)
       const c = by.get(i) || by.get(i - 1) || by.get(i + 1)
@@ -37,6 +37,7 @@ export function lanes(t, max, openIP) {
 }
 export const flowColor = v => v === 'attack' ? 'var(--attack)' : v === 'watch' ? 'var(--watch)' : 'var(--c2)'
 export function sankey(d, amount, pick, openIP, only) {
+  for (const n of [...d.sources, ...d.dests]) if (n.id === '*' || !n.ip) n.label = T(n.label) // reszta, kraj; nazwy adresów zostają
   const W = Math.max(300, main.clientWidth || innerWidth - (narrow() ? 44 : 60)), small = W < 700
   const lw = small ? W * .3 : 210, x0 = lw, rw = small ? W * .36 : 270, x1 = W - rw, bar = small ? 6 : 10, gap = 8, slot = small ? 34 : 24
   const H0 = Math.max(240, Math.max(d.sources.length, d.dests.length) * (slot + gap) + 60)
@@ -67,7 +68,7 @@ export function sankey(d, amount, pick, openIP, only) {
     const p = pos.get(l)
     const el = s('path', { class: 'rib', fill: flowColor(l.verdict), d: `M${a0} ${p.y0}C${xm} ${p.y0} ${xm} ${p.y1} ${x1} ${p.y1}V${p.y1 + Math.max(1, p.t1)}C${xm} ${p.y1 + Math.max(1, p.t1)} ${xm} ${p.y0 + Math.max(1, p.t0)} ${a0} ${p.y0 + Math.max(1, p.t0)}Z` })
     el.link = l
-    return tipOn(el, () => [h('b', {}, amount(l.v)), h('span', {}, `${label(l.src, L.m)} → ${label(l.dst, R.m)}`)])
+    return tipOn(el, () => [h('b', {}, amount(l.v)), h('span', {}, raw(`${label(l.src, L.m)} → ${label(l.dst, R.m)}`))])
   })
   const focus = f => paths.forEach(p => p.classList.toggle('dim', !!f && !f(p.link)))
   const node = (p, left) => {
@@ -76,10 +77,10 @@ export function sankey(d, amount, pick, openIP, only) {
     const g = s('g', { class: act ? 'node act' : 'node', tabindex: act ? 0 : null, role: act ? 'button' : null, 'aria-label': `${n.label}, ${amount(n.v)}`, onclick: act || null, onkeydown: e => act && e.key === 'Enter' && act() },
       s('rect', { x: left ? 0 : x1, y: p.mid - Math.max(slot, p.t) / 2, width: left ? a0 : W - x1, height: Math.max(slot, p.t), fill: 'transparent' }),
       s('rect', { x: left ? x0 : x1, y: p.y, width: bar, height: p.t, rx: 2, fill: flowColor(n.verdict) }),
-      small ? [s('text', { x: tx, y: p.mid - 3, 'text-anchor': left ? 'end' : 'start' }, cut(n.label, left ? chars : Math.floor((rw - 16) / 7.4))), s('text', { class: 'sub', x: tx, y: p.mid + 12, 'text-anchor': left ? 'end' : 'start' }, amount(n.v))]
-        : s('text', { x: tx, y: p.mid + 5, 'text-anchor': left ? 'end' : 'start' }, cut(n.label, left ? chars - 9 : Math.floor((rw - 100) / 7.8)), s('tspan', { class: 'sub', dx: 8 }, amount(n.v))))
+      small ? [s('text', { x: tx, y: p.mid - 3, 'text-anchor': left ? 'end' : 'start' }, raw(cut(n.label, left ? chars : Math.floor((rw - 16) / 7.4)))), s('text', { class: 'sub', x: tx, y: p.mid + 12, 'text-anchor': left ? 'end' : 'start' }, amount(n.v))]
+        : s('text', { x: tx, y: p.mid + 5, 'text-anchor': left ? 'end' : 'start' }, raw(cut(n.label, left ? chars - 9 : Math.floor((rw - 100) / 7.8))), s('tspan', { class: 'sub', dx: 8 }, amount(n.v))))
     g.addEventListener('pointerenter', () => focus(l => (left ? l.src : l.dst) === n.id)); g.addEventListener('pointerleave', () => focus(null))
-    return tipOn(g, () => [h('b', {}, n.label), h('span', {}, [amount(n.v), n.ip && n.ip !== n.label ? n.ip : '', left ? (other ? '' : only ? 'Kliknij, żeby pokazać wszystkich' : 'Kliknij, żeby zostawić tylko to źródło') : n.ip ? 'Kliknij po szczegóły' : ''].filter(Boolean).join(' · '))])
+    return tipOn(g, () => [h('b', {}, raw(n.label)), h('span', {}, [amount(n.v), n.ip && n.ip !== n.label ? n.ip : '', left ? (other ? '' : only ? 'Kliknij, żeby pokazać wszystkich' : 'Kliknij, żeby zostawić tylko to źródło') : n.ip ? 'Kliknij po szczegóły' : ''].filter(Boolean).join(' · '))])
   }
   svg.append(...paths, ...[...L.m.values()].map(p => node(p, true)), ...[...R.m.values()].map(p => node(p, false)))
   return h('div', { class: 'sankeybox' }, h('div', { class: 'ends' }, h('span', {}, 'Skąd'), h('span', {}, 'Dokąd')), svg)

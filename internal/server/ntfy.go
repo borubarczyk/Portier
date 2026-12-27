@@ -117,6 +117,7 @@ func (n *Ntfy) Push(title, text string, prio int) error {
 }
 
 func (n *Ntfy) push(c ntfyConfig, title, text string, prio int) error {
+	title, text = tr(title), tr(text)
 	return n.send(c, url.Values{"title": {title}, "priority": {fmt.Sprint(prio)}}, []byte(text))
 }
 
@@ -126,7 +127,7 @@ func (n *Ntfy) PushFile(title, text, name string, data []byte) error {
 	if c.URL == "" {
 		return errors.New("ntfy nie jest jeszcze podłączone")
 	}
-	return n.send(c, url.Values{"title": {title}, "message": {text}, "filename": {name}}, data)
+	return n.send(c, url.Values{"title": {tr(title)}, "message": {tr(text)}, "filename": {name}}, data)
 }
 
 // send: opis w parametrach, bo nagłówki HTTP nie przenoszą polskich znaków.

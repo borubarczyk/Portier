@@ -778,7 +778,7 @@ func (s *Server) tile(w http.ResponseWriter, r *http.Request) {
 			fresh++
 		}
 	}
-	reply(w, map[string]any{"stan": v["head"], "opis": v["sub"], "sprawy": len(v["alerts"].([]Alert)), "atakuje": v["counts"].(map[string]int)["attack"],
+	reply(w, map[string]any{"stan": tr(v["head"].(string)), "opis": tr(v["sub"].(string)), "sprawy": len(v["alerts"].([]Alert)), "atakuje": v["counts"].(map[string]int)["attack"],
 		"zalogowani": v["logins_ok"], "nieudane": v["logins_fail"], "nowe_urzadzenia": fresh}, err)
 }
 

@@ -1,16 +1,20 @@
 // Wspólne klocki panelu. Dane z logów piszą obcy ludzie, więc wszystko trafia
 // do strony przez textContent, nigdy przez innerHTML.
+import { T, raw, named, LOC, lang, setLang, ATTRS } from './tlumacz.js'
+export { T, raw, named, LOC, lang }
 export const $ = s => document.querySelector(s)
 const NS = 'http://www.w3.org/2000/svg'
 function fill(el, attrs, kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
-    else el.setAttribute(k, v === true ? '' : v)
+    else el.setAttribute(k, v === true ? '' : ATTRS.includes(k) ? T(v) : v)
   }
-  el.append(...flat(kids))
+  el.append(...VERBATIM.has(el.localName) ? flat(kids) : flat(kids).map(T))
   return el
 }
+// Wpisy z logów i polecenia do skopiowania zostają dosłowne.
+const VERBATIM = new Set(['pre', 'textarea'])
 const flat = k => k.flat(4).filter(x => x !== null && x !== undefined && x !== false && x !== '')
 export const kids = flat
 export const h = (t, a, ...k) => fill(document.createElement(t), a, k)
@@ -44,11 +48,13 @@ const ICON = {
 }
 export const icon = n => s('svg', { class: 'ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICON[n] }))
 
-const regions = new Intl.DisplayNames(['pl'], { type: 'region' })
+const regions = new Intl.DisplayNames([LOC], { type: 'region' })
 export const country = cc => { try { return cc && cc.length === 2 ? regions.of(cc) : '' } catch { return '' } }
-export const nf = new Intl.NumberFormat('pl-PL')
+export const nf = new Intl.NumberFormat(LOC)
 export const place = g => g ? [g.city, country(g.cc)].filter(Boolean).join(', ') : ''
 export const p2 = n => String(n).padStart(2, '0')
+const months = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+export const day = d => lang === 'pl' ? `${d.getDate()}.${p2(d.getMonth() + 1)}` : months.format(d)
 export const clock = t => { const d = new Date(t); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}` }
 export function when(t) {
   if (!t) return ''
@@ -58,18 +64,19 @@ export function when(t) {
   const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
   if (d.toDateString() === n.toDateString()) return `dziś ${hm}`
   if (d.toDateString() === new Date(n - 864e5).toDateString()) return `wczoraj ${hm}`
-  return `${d.getDate()}.${p2(d.getMonth() + 1)} ${hm}`
+  return `${day(d)} ${hm}`
 }
-export const exact = t => t ? new Date(t).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'medium' }) : ''
+export const exact = t => t ? new Date(t).toLocaleString(LOC, { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' }) : ''
 export function span(ms) {
   const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24)
   if (s < 4) return 'kilka sekund'
   if (m < 1) return `${s} s`
   if (h < 1) return m < 10 && s % 60 ? `${m} min ${s % 60} s` : `${m} min`
+  if (lang === 'en') return d < 1 ? `${h} h ${m % 60} min` : `${d} ${d === 1 ? 'day' : 'days'} ${h % 24} h`
   return d < 1 ? `${h} godz. ${m % 60} min` : `${d} ${d === 1 ? 'dzień' : 'dni'} ${h % 24} godz.`
 }
 export const stamp = t => new Date(t).toDateString() === new Date().toDateString() ? clock(t) : when(t)
-const units = (u, d) => b => { let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < d && i ? 1 : 0 })} ${u[i]}` }
+const units = (u, d) => b => { let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++ } return `${b.toLocaleString(LOC, { maximumFractionDigits: b < d && i ? 1 : 0 })} ${u[i]}` }
 export const size = units(['B', 'kB', 'MB', 'GB', 'TB'], 10), rate = units(['b/s', 'kb/s', 'Mb/s', 'Gb/s'], 10)
 export const codeChip = (c, t) => h('span', { class: 'code', title: t || null }, h('i', { class: 'c' + Math.floor(c / 100), 'aria-hidden': 'true' }), String(c))
 export const cap = t => t ? t[0].toUpperCase() + t.slice(1) : ''
@@ -89,7 +96,7 @@ export async function api(path, opt = {}) {
 }
 export const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) })
 let toastT
-export function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3500) }
+export function toast(m) { const t = $('#toast'); t.textContent = T(m); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3500) }
 export const guard = f => async (...a) => { try { await f(...a) } catch (e) { if (e.message !== 'auth') toast(e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : cap(e.message)) } }
 
 /* dymek */
@@ -114,6 +121,8 @@ export const sec = (title, ...right) => h('div', { class: 'sec' }, h('h2', {}, t
 export const panel = (title, right, ...body) => h('section', { class: 'panel' }, title ? sec(title, ...[right].flat().filter(Boolean)) : null, body)
 export const head = (t, sub, ...right) => h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, t), sub ? h('p', {}, sub) : null), right.length ? h('div', { class: 'acts' }, right) : null)
 export const seg = (cur, opts, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label || null }, opts.map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(cur === k), onclick: () => set(k) }, n)))
+// Nazwy języków zawsze we własnym języku.
+export const langPick = () => h('div', { class: 'seg langs', role: 'group', 'aria-label': 'Język' }, [['pl', 'Polski'], ['en', 'English']].map(([k, n]) => h('button', { type: 'button', lang: k, 'aria-pressed': String(lang === k), onclick: () => lang === k || setLang(k) }, raw(n))))
 export const btn = (t, f, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick: f }, t)
 export const two = (a, b) => h('span', { class: 'cellname' }, h('b', {}, a), b ? h('small', { class: 'num' }, b) : null)
 
@@ -125,7 +134,7 @@ export function table(id, cols, rows, open, step = 100) {
   const box = h('div', { class: 'tbl' })
   const paint = () => {
     const so = sorts.get(id), c = so && cols[so.i]
-    const val = c && (c.s || c.f), list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), 'pl', { numeric: true })) * so.d }) : rows
+    const val = c && (c.s || c.f), list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(T(x) ?? '').localeCompare(String(T(y) ?? ''), LOC, { numeric: true })) * so.d }) : rows
     box.replaceChildren(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
       const on = so?.i === i, can = c.s || c.r
       return h('th', { class: c.r ? 'r' : null, scope: 'col', 'aria-sort': on ? (so.d > 0 ? 'ascending' : 'descending') : null }, can ? h('button', { type: 'button', onclick: () => { sorts.set(id, { i, d: on ? -so.d : (c.r ? -1 : 1) }); paint() } }, c.t, h('i', { class: 'arr' + (on ? so.d > 0 ? ' up' : ' dn' : ''), 'aria-hidden': 'true' })) : c.t)
@@ -140,7 +149,7 @@ export function table(id, cols, rows, open, step = 100) {
 /* wykres słupkowy w czasie: kolejne serie jedna na drugiej */
 export function bars({ data, from, step, series, height = 120, label, pick }) {
   const n = data.length, sum = b => series.reduce((a, x) => a + (b[x.i] || 0), 0), top = Math.max(1, ...data.map(sum)), span = step * n
-  const f = x => { const a = new Date(x); return span > 2 * 864e5 ? `${a.getDate()}.${p2(a.getMonth() + 1)}` : `${p2(a.getHours())}:${p2(a.getMinutes())}` }
+  const f = x => { const a = new Date(x); return span > 2 * 864e5 ? day(a) : `${p2(a.getHours())}:${p2(a.getMinutes())}` }
   const ticks = narrow() ? 3 : 7
   return h('div', { class: 'bars' }, h('div', { class: 'cols', style: `height:${height}px`, role: 'img', 'aria-label': label }, data.map((b, i) => tipOn(h('div', { class: 'col' + (pick ? ' go' : ''), onclick: pick ? () => pick(from + i * step, from + (i + 1) * step) : null },
     h('div', { style: `height:${sum(b) / top * 100}%` }, [...series].reverse().filter(x => b[x.i]).map(x => h('i', { style: `flex-grow:${b[x.i]};background:${x.color}` })))),

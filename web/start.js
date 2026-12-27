@@ -1,5 +1,5 @@
 // Pierwsze kroki: lista przychodzi z serwera (start.go), tu tylko ją rysujemy.
-import { h, st, app, api, post, admin, guard, btn, toast, cap } from './ui.js'
+import { h, st, app, api, post, admin, guard, btn, toast, cap, T } from './ui.js'
 
 let last = null
 const load = async () => last = await api('start')
@@ -9,7 +9,7 @@ const left = n => `Pierwsze kroki: ${n === 1 ? 'został 1' : n < 5 ? `zostały $
 export function startLink() {
   if (!admin()) return null
   const a = h('a', { class: 'startlink soft', href: '#ustawienia', hidden: true })
-  const paint = d => { if (!(a.hidden = !d || d.hidden || !d.left)) a.textContent = left(d.left) }
+  const paint = d => { if (!(a.hidden = !d || d.hidden || !d.left)) a.textContent = T(left(d.left)) }
   paint(last); load().then(paint).catch(() => {})
   return a
 }
