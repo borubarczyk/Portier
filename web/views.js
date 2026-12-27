@@ -1,10 +1,13 @@
 // Widoki do oglądania danych. Konfiguracja jest osobno, w settings.js.
 import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, bars, SEVS, sev, mark, vlabel, VERDICT, ORDER, country, place, nf, when, clock, stamp, size, rate, codeChip, narrow, tip } from './ui.js'
 import { F, params, commit, show, hasTerm, toggleTerm, active, HOURS } from './filter.js'
-import { openEvent, openIP, openEntity, openAlert, ack, openConn, openFlow, openDevice, devName, openSource, stateChip, openGroup, openReport, isOpen, goTo } from './details.js'
+import { openEvent, openIP, openEntity, openAlert, ack, openConn, openP2P, connCols, openFlow, openDevice, devName, openSource, stateChip, openGroup, openReport, isOpen, goTo } from './details.js'
+import { certPanel } from './certs.js'
 import { makeMap } from './map.js'
 import { makeGraph } from './graph.js'
 import { lanes, sankey, speed } from './charts.js'
+import { blockMark, blocksLink, blocksView, loadMarks } from './blocks.js'
+import { startLink } from './start.js'
 
 const nothing = () => active() ? empty('Nic nie pasuje do ustawionych filtrów w tym okresie.', btn('Wyczyść filtry', () => { F.q = ''; F.terms = []; commit() })) : empty('W tym okresie nic się nie wydarzyło. Wybierz dłuższy okres u góry.')
 const evName = e => e.name || e.ip || e.user || e.agent
@@ -34,7 +37,7 @@ export async function overview(ok) {
   const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => show(view, terms) }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, nf.format(n || 0)))
   map.set(d.points, d.home)
   main.replaceChildren(...kids([
-    h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), btn('Raport z doby', openReport)),
+    h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), startLink(), btn('Raport z doby', openReport)),
     h('div', { class: 'kpis' }, kpi(d.counts.attack, 'Atakujące adresy', 'attack', [['verdict', 'attack']]), kpi(d.counts.watch, 'Podejrzane adresy', 'watch', [['verdict', 'watch']]), kpi(d.logins_ok, 'Udane logowania', '', [['kind', 'login'], ['outcome', 'ok']], 'zdarzenia'), kpi(d.logins_fail, 'Nieudane logowania', '', [['kind', 'login'], ['outcome', 'fail']], 'zdarzenia'), kpi(d.web, 'Żądania do stron', '', [], 'strony')),
     d.alerts.length ? panel('Alarmy do sprawdzenia', d.alerts.length > 4 ? btn(`Wszystkie: ${d.alerts.length}`, () => goTo('alarmy'), 'plain') : null, h('div', { class: 'alerts' }, d.alerts.slice(0, 4).map(alertRow))) : null,
     h('div', { class: 'now' },
@@ -97,30 +100,34 @@ export async function timeline(ok) {
 }
 
 /* ---------- Adresy ---------- */
-export async function addresses(ok) {
+export async function addresses(ok, sub) {
+  if (sub === 'blokady' && admin()) return blocksView(ok)
   const l = await api('ips?' + params())
   if (!ok()) return
   l.sort((a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.last - a.last)
-  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
+  const blk = blocksLink()
+  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
     l.length ? table('ips', [
-      { t: 'Adres', s: i => i.name || i.ip, f: addrCell }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => i.geo.org },
+      { t: 'Adres', s: i => i.name || i.ip, f: i => [addrCell(i), blockMark(i.ip)] }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => i.geo.org },
       { t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
     ], l, i => openIP(i.ip)) : nothing()))
+  if (admin()) loadMarks(blk)
   return null
 }
 
 /* ---------- Strony ---------- */
 const CLS = [{ i: 2, name: 'Udane 2xx', color: 'var(--c2)' }, { i: 3, name: 'Przekierowane 3xx', color: 'var(--c3)' }, { i: 4, name: 'Odrzucone 4xx', color: 'var(--c4)' }, { i: 5, name: 'Błąd serwera 5xx', color: 'var(--c5)' }]
 export async function web(ok) {
-  const d = await api('web?' + params())
+  const [d, certs] = await Promise.all([api('web?' + params()), certPanel()])
   if (!ok()) return
   const sum = c => d.codes.filter(x => Math.floor(x.code / 100) === c).reduce((a, x) => a + x.n, 0)
   main.replaceChildren(...kids([head('Strony', 'Co serwery WWW odpowiedziały na każde żądanie.'),
+    certs.urgent ? certs.el : null,
     h('div', { class: 'kpis' }, CLS.map(c => h('button', { type: 'button', class: 'kpi', 'aria-pressed': String(hasTerm('code', c.i + 'xx')), onclick: () => toggleTerm('code', c.i + 'xx') }, h('span', {}, h('i', { class: 'sw', style: `background:${c.color}` }), c.name), h('strong', {}, nf.format(sum(c.i)))))),
-    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), h('div', { class: 'two side' },
+    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), certs.urgent ? null : certs.el, h('div', { class: 'two side' },
       panel('Ostatnie żądania', btn('W rejestrze zdarzeń', () => goTo('zdarzenia', [['kind', 'web']]), 'plain'), table('req', [{ t: 'Kod', s: e => e.status, f: e => codeChip(e.status, e.code) }, { t: 'Żądanie', s: e => e.target + e.path, f: e => two(e.target + e.path, `${e.method} · ${e.code}`), c: 'grow' }, { t: 'Adres', s: evName, f: e => h('span', { class: 'v' }, mark(e.verdict), evName(e)) }, { t: 'Czas', s: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }], d.requests, e => openEvent(e.id), 60)),
       h('div', { class: 'stack' }, panel('Kody', null, h('ul', { class: 'pick' }, d.codes.map(c => h('li', {}, h('button', { type: 'button', 'aria-pressed': String(hasTerm('code', c.code)), onclick: () => toggleTerm('code', c.code, `${c.code} ${c.text}`) }, codeChip(c.code), h('span', {}, c.text), h('b', { class: 'num' }, nf.format(c.n))))))),
-        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, x.name) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : nothing()]))
+        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, x.name) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : [nothing(), certs.urgent ? null : certs.el]]))
   return m => m.events.some(e => e.code) && app.later()
 }
 
@@ -135,25 +142,39 @@ export async function logins(ok) {
   return m => m.events.some(e => e.kind === 'login') && app.later()
 }
 
+/* ---------- Połączenia ---------- */
+const SIDE = { '': 'Wszystkie', in: 'Z internetu do Ciebie', out: 'Od Ciebie na zewnątrz', lan: 'Sieć lokalna' }, CSTATE = { '': 'Wszystkie', live: 'Trwają', ended: 'Zakończone' }
+let side = 'in', cstate = '', ctimer
+export async function connections(ok) {
+  const d = await api('conns?' + params({ side, state: cstate }))
+  if (!ok()) return
+  const n = (m, k) => nf.format(k ? m[k] || 0 : Object.values(m).reduce((a, x) => a + x, 0)), any = d.rows.length || d.groups.length
+  main.replaceChildren(head('Połączenia', 'Kto się połączył, z czym, kiedy i na jak długo oraz czy się zalogował.'), h('div', { class: 'stack' },
+    panel('Historia połączeń', h('span', { class: 'soft' }, d.total > d.rows.length ? `Widać ${d.rows.length} z ${nf.format(d.total)}` : HOURS[F.h]), h('div', { class: 'tools-row' }, seg(side, Object.entries(SIDE).map(([k, t]) => [k, `${t}: ${n(d.sides, k)}`]), k => { side = k; app.reload() }, 'Kierunek'), seg(cstate, Object.entries(CSTATE).map(([k, t]) => [k, `${t}: ${n(d.states, k)}`]), k => { cstate = k; app.reload() }, 'Stan')),
+      d.rows.length ? table('conn', connCols(), d.rows, c => openConn(c.id), 50) : active() && !any ? nothing() : empty('Brak takich połączeń w tym okresie. Historia zbiera się od chwili aktualizacji Portiera.')),
+    d.groups.length ? panel('Programy torrent', h('span', { class: 'soft' }, 'zebrane razem, żeby nie zasypały listy'), table('p2pg', [{ t: 'Program', s: g => g.who, f: g => two(g.who, g.agent) }, { t: 'Trwa', r: 1, l: 'trwa', s: g => g.live, f: g => nf.format(g.live) }, { t: 'Zakończone', r: 1, l: 'zakończone', s: g => g.ended, f: g => nf.format(g.ended) }, { t: 'Adresy', r: 1, l: 'adresy', s: g => g.ips, f: g => nf.format(g.ips) }, { t: 'Dane', s: g => g.down + g.up, f: g => g.down < 0 ? h('span', { class: 'soft' }, 'Nie zmierzono') : `↓ ${size(g.down)}  ↑ ${size(g.up)}` }, { t: 'Ostatnio', s: g => g.last, f: g => when(g.last) }], d.groups, openP2P)) : null))
+  clearTimeout(ctimer)
+  ctimer = setTimeout(() => st.view === 'polaczenia' && !document.hidden && !isOpen() && !document.querySelector('.pop') && !document.activeElement?.closest?.('.tbl') && !String(getSelection()) && scrollY < 200 && app.reload(), 5000)
+  return null
+}
+
 /* ---------- Ruch ---------- */
-let agent = '', live = true, by = 'ip', src = '', paths = null, dns = null, dir = 'ext', timer
+let agent = '', live = true, by = 'ip', src = '', paths = null, dns = null, timer
 export async function traffic(ok) {
-  const [all, net] = await Promise.all([api('conns?' + params()), api('net?' + params({ agent }))])
+  const net = await api('net?' + params({ agent }))
   agent ||= net.agent
   const pk = 'paths?' + params({ agent: net.agent, live: live ? 1 : 0, by, src }), dk = String(F.h)
   if (net.agents.length && (live || paths?.key !== pk || Date.now() - paths.at > 15000)) paths = { ...await api(pk), key: pk, at: Date.now() }
   if (admin() && (dns?.key !== dk || Date.now() - dns.at > 15000)) dns = { rows: await api('dns?h=' + F.h), key: dk, at: Date.now() }
   if (!ok()) return
-  const D = { ext: ['Z internetem', c => !c.private], in: ['Przychodzące', c => c.dir === 'in'], out: ['Wychodzące', c => c.dir === 'out'], all: ['Wszystkie', () => true] }, l = all.filter(D[dir][1]), amount = live ? rate : size, p = net.series, last = p[p.length - 1], q = F.q.toLowerCase()
+  const amount = live ? rate : size, p = net.series, last = p[p.length - 1], q = F.q.toLowerCase()
   const dl = (dns?.rows || []).filter(x => !q || x.domain.includes(q)), us = net.usage.filter(u => !q || (u.ip + ' ' + u.name).toLowerCase().includes(q))
-  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie, kto z kim rozmawia i jakie programy trzymają otwarte połączenia.', net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, net.agents.map(a => h('option', { value: a, selected: a === net.agent }, a)))) : null),
+  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, net.agents.map(a => h('option', { value: a, selected: a === net.agent }, a)))) : null),
     !net.agents.length ? h('section', { class: 'panel' }, empty('Pomiar ruchu pojawi się, gdy zgłosi się agent na Linuksie albo router wyśle NetFlow.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)) : net.error ? h('section', { class: 'panel' }, empty(`${net.agent}: ${net.error}.`)) : [
       panel('Prędkość, ostatnie 10 minut', null, p.length < 2 ? empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.') : [h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', {}, h('i', { class: 'sw', style: `background:var(--c${c})` }), n), h('strong', {}, rate(v))))), speed(p)]),
       panel('Skąd dokąd', h('strong', { class: 'num' }, `Razem ${amount(paths.total)}`), h('div', { class: 'tools-row' }, seg(live, [[true, 'Teraz'], [false, HOURS[F.h]]], k => { live = k; app.reload() }, 'Okres'), seg(by, [['ip', 'Adresy'], ['site', 'Strony'], ['country', 'Kraje']], k => { by = k; app.reload() }, 'Cele'), src ? btn('Wszystkie źródła', () => { src = ''; app.reload() }) : null),
         paths.links.length ? [sankey(paths, amount, id => { src = src === id ? '' : id; tip.hidden = true; app.reload() }, openIP, src), h('div', { class: 'legend' }, [['c2', 'Zwykły ruch'], ['watch', 'Podejrzany adres'], ['attack', 'Adres, który atakował']].map(([c, n]) => h('span', {}, h('i', { class: 'sw', style: `background:var(--${c})` }), n)), paths.count > paths.rows.length ? h('span', { class: 'end' }, `W tabeli ${paths.rows.length} największych z ${nf.format(paths.count)}`) : null),
           table('flow', [{ t: 'Skąd', s: r => r.src_name || r.src, f: r => two(r.src_name || r.src, r.src_name ? r.src : '') }, { t: 'Dokąd', s: r => r.dst_name || r.dst, f: r => two(r.dst_name || r.dst, r.dst_name ? r.dst : '') }, { t: 'Ocena', s: r => ORDER[r.verdict], f: r => vlabel(r.verdict) }, { t: 'Usługa', s: r => r.port, f: r => [r.app, r.port ? `port ${r.port}` : ''].filter(Boolean).join(', ') }, { t: 'Kraj', s: r => country(r.geo.cc), f: r => country(r.geo.cc) }, { t: live ? 'Prędkość' : 'Dane', r: 1, s: r => r.v, f: r => amount(r.v) }], paths.rows, r => openFlow(r, amount, net.agent), 12)] : active() ? nothing() : empty(live ? 'Teraz cisza. Wybierz dłuższy okres, żeby zobaczyć historię.' : 'Brak zapisanego ruchu w tym okresie.'))],
-    panel('Otwarte połączenia', h('span', { class: 'soft' }, 'z maszyn z agentem'), h('div', { class: 'tools-row' }, seg(dir, Object.entries(D).map(([k, [n, f]]) => [k, `${n}: ${nf.format(all.filter(f).length)}`]), k => { dir = k; app.reload() }, 'Kierunek')),
-      l.length ? table('conn', [{ t: 'Adres', s: c => c.name || c.ip, f: addrCell }, { t: 'Ocena', s: c => ORDER[c.verdict], f: c => vlabel(c.verdict) }, { t: 'Kierunek', s: c => c.dir, f: c => c.dir === 'in' ? 'Przychodzące' : 'Wychodzące' }, { t: 'Program', s: c => c.container || c.proc, f: c => c.container ? two(c.container, c.proc) : c.proc || 'Nieznany' }, { t: 'Maszyna', s: c => c.agent, f: c => c.agent }, { t: 'Port', r: 1, l: 'port', s: c => c.port, f: c => String(c.port) }, { t: 'Kraj', s: c => country(c.geo.cc), f: c => c.private ? 'Sieć lokalna' : country(c.geo.cc) }, { t: 'Od', s: c => c.first, f: c => when(c.first) }], l, openConn, 40) : active() ? nothing() : empty('Brak takich połączeń.')),
     us.length || dl.length ? h('div', { class: 'two' }, us.length ? panel('Zużycie danych', h('span', { class: 'soft' }, HOURS[F.h]), table('use', [{ t: 'Urządzenie', s: u => u.name || u.ip, f: addrCell }, { t: 'Pobrane', r: 1, l: 'pobrane', s: u => u.down, f: u => size(u.down) }, { t: 'Wysłane', r: 1, l: 'wysłane', s: u => u.up, f: u => size(u.up) }, { t: 'Razem', r: 1, l: 'razem', s: u => u.down + u.up, f: u => size(u.down + u.up) }], us, u => openIP(u.ip), 15)) : null,
       dl.length ? panel('Zapytania DNS', h('span', { class: 'soft' }, HOURS[F.h]), table('dns', [{ t: 'Strona', s: x => x.domain, f: x => h('b', {}, x.domain) }, { t: 'Zapytania', r: 1, l: 'zapytania', s: x => x.n, f: x => nf.format(x.n) }, { t: 'Zablokowane', r: 1, l: 'zablokowane', s: x => x.blocked, f: x => nf.format(x.blocked) }, { t: 'Urządzenia', r: 1, l: 'urządzenia', s: x => x.clients, f: x => nf.format(x.clients) }], dl, null, 15)) : null) : null]))
   clearTimeout(timer)

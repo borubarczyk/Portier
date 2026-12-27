@@ -1,11 +1,12 @@
 // Formularze konfiguracji: książka adresowa, integracje, maszyny, konta.
 import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids } from './ui.js'
+import { hinted } from './hint.js'
 
 export const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
 export const ratingOf = a => a.trusted ? 'known' : a.rating || ''
-export function addrForm(a, askIP, done) {
+export function addrForm(a, askIP, done, lan) {
   const f = h('form', { class: 'form' },
-    askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', h('input', { type: 'text', name: 'ip', required: true, placeholder: '192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' })) : '',
+    askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', hinted(h('input', { type: 'text', name: 'ip', required: true, placeholder: 'np. 192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' }), lan)) : '',
     h('label', {}, 'Nazwa', h('input', { type: 'text', name: 'name', value: a.name || '', placeholder: 'Serwer biura' })),
     h('label', {}, 'Grupa', h('input', { type: 'text', name: 'group', value: a.group || '', placeholder: 'Firma' })),
     h('label', { style: 'grid-column:1/-1' }, 'Ocena', h('select', { name: 'rating' }, RATINGS.map(([v, n]) => h('option', { value: v, selected: v === ratingOf(a) }, n)))),
@@ -18,11 +19,11 @@ export function addrForm(a, askIP, done) {
   }))
   return f
 }
-export function adguardPanel(list) {
+export function adguardPanel(list, hint) {
   const box = h('div', {}), warn = h('p', { class: 'note', role: 'status', hidden: true })
   const edit = c => {
     const f = h('form', { class: 'form' },
-      h('label', { style: 'grid-column:1/-1' }, 'Adres', h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', { style: 'grid-column:1/-1' }, 'Adres', hinted(h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'np. http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
       h('label', {}, 'Login', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
       h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
       h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'serwer-dom' })),
@@ -65,10 +66,14 @@ export function settingBox(c, info, open, off) {
   return [c.from ? h('p', { style: 'margin-bottom:12px;overflow-wrap:anywhere' }, h('b', {}, c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block' }, [info, c.from === 'env' && 'z pliku .env'].filter(Boolean).join(' · '))) : '', box]
 }
 const wide = { style: 'grid-column:1/-1' }
-export function unifiPanel(c) {
-  return [h('h3', {}, 'UniFi'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy urządzeń i powiadomienia o nowych. Klucz API utworzysz w UniFi Network, w ustawieniach integracji.'),
+const unifiHelp = () => h('details', { class: 'help' }, h('summary', {}, 'Skąd wziąć klucz API'), h('ol', { class: 'steps' },
+  ['Otwórz UniFi Network w przeglądarce, na lokalnym adresie konsoli, i zaloguj się kontem administratora.', 'Wejdź w Settings, Control Plane, Integrations. Nazwy zależą od wersji: szukaj Integrations albo API Keys.', 'Utwórz klucz (Create API Key), nazwij go Portier i skopiuj od razu, bo UniFi pokaże go tylko raz.', 'Wklej go niżej. Portier tylko czyta listę urządzeń, niczego w UniFi nie zmienia.'].map(t => h('li', {}, t))),
+h('p', { class: 'soft note-s' }, 'Nie ma takiej pozycji? Zaktualizuj aplikację UniFi Network i sprawdź, czy konto ma pełne uprawnienia administratora. Klucz z unifi.ui.com (Site Manager) tu nie zadziała. Starsza wersja bez kluczy API też się przyda: wyśle logi przez syslog, a nazwy urządzeń wpiszesz ręcznie.'))
+export function unifiPanel(c, hint) {
+  return [h('h3', {}, 'UniFi'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy urządzeń i powiadomienia o nowych. Potrzebny jest klucz API z UniFi Network.'),
+    c.from ? null : unifiHelp(),
     settingBox(c, c.state, cancel => connectForm([
-      h('label', wide, 'Adres konsoli', h('input', { type: 'text', name: 'url', required: true, value: c.url, placeholder: 'https://192.168.1.1', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', wide, 'Adres konsoli', hinted(h('input', { type: 'text', name: 'url', required: true, value: c.url, inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint || 'https://192.168.1.1')),
       h('label', wide, 'Klucz API', h('input', { type: 'password', name: 'key', autocomplete: 'new-password', placeholder: c.from ? 'Bez zmian' : '' })),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: c.from ? !!c.insecure : true }), 'Zaakceptuj własny certyfikat konsoli')
     ], 'Sprawdź i zapisz', async v => { await post('config/unifi', { url: v.get('url'), key: v.get('key'), insecure: v.has('insecure') }); toast('UniFi podłączone') }, cancel), () => api('config/unifi', { method: 'DELETE' })),
@@ -76,11 +81,11 @@ export function unifiPanel(c) {
       h('li', {}, `Logowania, zagrożenia i zapora: wysyłanie logów do serwera SIEM, adres ${location.hostname}, port 5514.`),
       h('li', {}, `Ruch całej sieci: NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging, adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`)))]
 }
-export function ntfyPanel(c) {
+export function ntfyPanel(c, hint) {
   const off = c.report === 'off'
   return [h('h3', {}, 'Powiadomienia ntfy'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Alarmy i raport dzienny na telefon. Przy zapisie wyślę próbne powiadomienie.'),
     settingBox(c, off ? 'bez raportu dziennego' : `raport o ${c.report}`, cancel => connectForm([
-      h('label', wide, 'Adres z tematem', h('input', { type: 'text', name: 'url', required: true, value: c.url, placeholder: 'https://ntfy.example.com/portier', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', wide, 'Adres z tematem', hinted(h('input', { type: 'text', name: 'url', required: true, value: c.url, placeholder: 'np. https://ntfy.example.com/portier', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
       h('label', wide, 'Token (jeśli ntfy wymaga logowania)', h('input', { type: 'password', name: 'token', autocomplete: 'new-password', placeholder: c.token ? 'Bez zmian' : '' })),
       c.token ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'drop' }), 'Usuń zapisany token') : '',
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'daily', checked: !off }), 'Wysyłaj raport dzienny'),

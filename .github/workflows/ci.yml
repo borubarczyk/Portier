@@ -31,7 +31,7 @@ jobs:
       - name: Skrypty
         run: |
           for f in web/*.js; do node --check --input-type=module < "$f" || exit 1; done
-          sh -n install/install.sh
+          sh -n install/install.sh && sh -n install/aktualizator.sh
 
   obraz:
     needs: testy

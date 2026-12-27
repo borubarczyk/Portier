@@ -1,9 +1,30 @@
 // Ustawienia: cała konfiguracja w jednym miejscu, podzielona na sekcje.
-import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, VERDICT } from './ui.js'
+import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT } from './ui.js'
 import { chain } from './details.js'
+import { certSettings } from './certs.js'
+import { threatSettings } from './threats.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
+import { reports } from './raporty.js'
+import { crowdsecPanel } from './blocks.js'
+import { security } from './security.js'
+import { startPanel, startAgain } from './start.js'
+import { hints } from './hint.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
+const short = v => v.length > 12 ? v.slice(0, 7) : v
+// W trakcie aktualizacji serwer znika, więc pytamy cierpliwie, aż wróci.
+let following = false
+async function follow(old) {
+  if (following) return
+  following = true
+  for (let i = 0; i < 200; i++) {
+    await new Promise(r => setTimeout(r, 3000))
+    const u = await fetch('api/update').then(r => r.ok ? r.json() : null).catch(() => null)
+    if (u && u.version !== old && u.state !== 'trwa') return location.reload()
+    if (u && u.state && u.state !== 'trwa') break
+  }
+  following = false; if (st.view === 'ustawienia') app.reload()
+}
 const ROLE = { admin: 'Admin', podglad: 'Podgląd' }
 
 const SECTIONS = {
@@ -23,6 +44,7 @@ const SECTIONS = {
     return [card('Konta lokalne', 'Kont z Keycloak tu nie widać, ich role nadaje się w Keycloak.', table('users', [{ t: 'Konto', s: u => u.name, f: u => h('b', {}, u.name) }, { t: 'MFA', s: u => u.mfa ? 1 : 0, f: u => u.mfa ? 'Włączone' : 'Jeszcze nie' }, { t: 'Rola', f: u => h('select', { 'aria-label': 'Rola konta ' + u.name, onchange: e => act(u.name, 'role', e.target.value, `Zmienić rolę konta ${u.name} na „${ROLE[e.target.value]}”?`) }, Object.entries(ROLE).map(([k, n]) => h('option', { value: k, selected: k === u.role }, n))) },
       { t: '', f: u => h('span', { class: 'rowacts' }, u.mfa ? btn('Wyzeruj MFA', () => act(u.name, 'mfa', '', `Wyzerować MFA konta ${u.name}? Ustawi je od nowa przy logowaniu.`), 'plain') : null, btn('Usuń', () => act(u.name, 'delete', '', `Usunąć konto ${u.name}?`), 'plain')) }], users)), card('Nowe konto', '', nu)]
   }],
+  bezpieczenstwo: ['Bezpieczeństwo', true, security],
   maszyny: ['Maszyny i tokeny', true, async () => {
     const d = await api('sources'), old = d.agents.filter(a => Date.now() - a.last > 60000)
     return [card('Dodaj maszynę', 'Agent sam znajdzie logi, kontenery i połączenia. Każda maszyna dostaje własny token.', addMachine(d)), card('Tokeny', '', tokenPanel(d)),
@@ -30,12 +52,13 @@ const SECTIONS = {
       old.length ? card('Milczące maszyny', 'Usuń te, których już nie używasz, żeby nie wywoływały alarmu.', table('dead', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, a.name) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć ${a.name} z listy? Zebrane zdarzenia zostaną.`)) return; await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); app.reload() }), 'plain') }], old)) : null]
   }],
   integracje: ['Integracje', true, async () => {
-    const [ags, c] = await Promise.all([api('adguard'), api('config')])
-    return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
+    const [ags, c, hi] = await Promise.all([api('adguard'), api('config'), hints()])
+    return [h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
+  certyfikaty: ['Certyfikaty', true, async () => (await certSettings()).map(x => card(...x))],
   adresy: ['Książka adresowa', true, async () => {
-    const book = await api('addresses')
-    return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true))]
+    const [book, hi] = await Promise.all([api('addresses'), hints()])
+    return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true, null, hi.lan))]
   }],
   ocena: ['Ocena i alarmy', true, async () => {
     const g = await api('general')
@@ -43,7 +66,7 @@ const SECTIONS = {
     const f = h('form', { class: 'form' }, num('Ocena słabnie o połowę po', 'fade', g.fade, 'dniach', 'Bez nowych podejrzanych zdarzeń.', { min: .1, max: 365, step: .1 }), num('Maszyna milczy po', 'silent', g.silent, 'minutach', 'Tyle ciszy wywołuje alarm.', { min: 1, max: 10080 }), num('Nietypowe wysyłanie od', 'upload_mb', g.upload_mb, 'MB na godzinę', 'I tylko, gdy to dużo więcej niż zwykle dla tego urządzenia.', { min: 1 }),
       h('label', {}, 'Położenie na mapie', h('input', { type: 'text', name: 'home', value: g.home, placeholder: '52.23,21.01' }), h('small', { class: 'soft' }, 'Szerokość i długość. Tam zbiegają się linie na mapie.')), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz')))
     f.onsubmit = guard(async e => { e.preventDefault(); const v = new FormData(f); await post('general', { ...await api('general'), fade: +v.get('fade'), silent: +v.get('silent'), upload_mb: +v.get('upload_mb'), home: v.get('home') }); toast('Zapisano') })
-    return [card('Progi', 'Zmiany działają od razu.', f), card('Jak powstaje ocena adresu', '', chain([{ t: 'Zdarzenie', d: 'Każde podejrzane zachowanie dodaje punkty: szukanie plików z hasłami 30, próba ataku na bazę 45, uruchamianie poleceń 55, skanowanie 22, blokada CrowdSec 40, zagrożenie z UniFi 45.' }, { t: 'Powtórki', d: 'Kolejne takie same zdarzenia dodają coraz mniej, najwyżej drugie tyle.' }, { t: 'Logowania', d: '5 świeżych nieudanych prób to 28 punktów, 20 prób to 62, 100 prób to 80.' }, { t: 'Czas', d: `Punkty tracą połowę wartości co ${g.fade.toLocaleString('pl-PL')} dni.` }, { t: 'Ocena', d: 'Od 20 punktów Podejrzany, od 60 Atakuje. Ocena ręczna zawsze wygrywa.', cls: 'last attack' }]))]
+    return [card('Progi', 'Zmiany działają od razu.', f), card('Listy zagrożeń', 'Portier raz na dobę pobiera publiczne listy i porównuje z nimi adresy u siebie. Żaden adres nie wychodzi na zewnątrz. Sama lista daje najwyżej ocenę Podejrzany.', await threatSettings()), card('Jak powstaje ocena adresu', '', chain([{ t: 'Zdarzenie', d: 'Każde podejrzane zachowanie dodaje punkty: szukanie plików z hasłami 30, próba ataku na bazę 45, uruchamianie poleceń 55, skanowanie 22, blokada CrowdSec 40, zagrożenie z UniFi 45.' }, { t: 'Powtórki', d: 'Kolejne takie same zdarzenia dodają coraz mniej, najwyżej drugie tyle.' }, { t: 'Logowania', d: '5 świeżych nieudanych prób to 28 punktów, 20 prób to 62, 100 prób to 80.' }, { t: 'Lista zagrożeń', d: 'IPsum 20, Spamhaus DROP 25. Te punkty nie słabną, dopóki adres jest na liście.' }, { t: 'Czas', d: `Pozostałe punkty tracą połowę wartości co ${g.fade.toLocaleString('pl-PL')} dni.` }, { t: 'Ocena', d: 'Od 20 punktów Podejrzany, od 60 Atakuje. Ocena ręczna zawsze wygrywa.', cls: 'last attack' }]))]
   }],
   dane: ['Baza i kopie', true, async () => {
     const [d, g] = await Promise.all([api('system'), api('general')]), b = d.db, top = Math.max(1, ...b.tables.map(t => t.bytes))
@@ -59,18 +82,34 @@ const SECTIONS = {
     card('Kopie zapasowe', 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj pliki w bezpiecznym miejscu, bo zawierają dane do logowania.', h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią')),
       d.backup_keep ? h('p', { class: 'soft note-s' }, `Codzienna kopia ustawień trafia do ${d.backup_dir}, zostaje ${d.backup_keep} ostatnich.`) : h('p', { class: 'soft note-s' }, 'Codzienna kopia jest wyłączona (PORTIER_BACKUP).'), d.backups.length ? table('bak', [{ t: 'Plik', s: x => x.name, f: x => x.name }, { t: 'Rozmiar', r: 1, s: x => x.bytes, f: x => size(x.bytes) }, { t: 'Utworzona', s: x => x.ts, f: x => exact(x.ts) }], d.backups, null, 5) : null)]
   }],
+  raporty: ['Raporty', false, () => reports(card)],
   kafelek: ['Strona domowa', true, async () => [card('Kafelek dla Homepage', '', tilePanel())]],
+  aktualizacje: ['Aktualizacje', true, async () => {
+    const [u, g] = await Promise.all([api('update'), api('general')]), run = u.state === 'trwa', own = u.version.length !== 40, cmd = 'git pull && docker compose pull && docker compose up -d'
+    if (run) follow(u.version)
+    const auto = h('input', { type: 'checkbox', checked: g.updates, onchange: guard(async e => { await post('general', { ...await api('general'), updates: e.target.checked }); toast('Zapisano') }) })
+    const old = u.agents.filter(a => (a.os === 'linux' || a.os === 'windows') && a.version !== u.version)
+    return [card(run ? 'Aktualizacja trwa' : u.newer ? 'Jest nowa wersja' : own ? 'Wersja zbudowana samodzielnie' : u.latest ? 'Masz najnowszą wersję' : 'Wersja', '',
+      h('dl', { class: 'facts' }, [['Działa teraz', short(u.version)], u.latest && ['Najnowsza na GitHubie', `${short(u.latest.version)}, ${exact(u.latest.date)}`], ['Sprawdzono', u.checked ? when(u.checked) : 'Jeszcze nie'], u.state && ['Ostatnia aktualizacja', `${u.text} (${when(u.at)})`]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v)))),
+      u.error ? h('p', { class: 'err' }, cap(u.error) + '.') : null,
+      u.newer && u.latest.notes.length ? h('div', { class: 'd-part' }, h('h3', {}, 'Co nowego'), chain(u.latest.notes.map(n => ({ d: n })))) : null,
+      h('div', { class: 'acts' }, u.newer && u.ready && !run ? btn('Aktualizuj teraz', guard(async () => { if (!confirm('Panel zniknie na chwilę i wróci w nowej wersji. Dane i ustawienia zostają. Zaktualizować?')) return; await post('update/start'); follow(u.version); toast('Zaczynam aktualizację') }), 'main') : null, btn('Sprawdź teraz', guard(async () => { await post('update/check'); app.version(); app.reload() }))),
+      h('label', { class: 'check' }, auto, 'Sprawdzaj nowe wersje dwa razy na dobę')),
+    u.ready ? null : card('Aktualizacja z panelu', 'Przycisk jest wyłączony, bo wymaga dostępu do Dockera, a to pełna władza nad serwerem. Panel nie dostaje go nigdy: ma go osobny kontener bez sieci, który umie tylko pobrać oficjalną wersję i wrócić do poprzedniej, gdy nowa nie wstanie.', chain([{ d: 'W pliku .env na serwerze ustaw COMPOSE_PROFILES=aktualizacja' }, { d: 'W katalogu Portiera uruchom: docker compose up -d' }]), h('p', { class: 'soft lead' }, 'Albo aktualizuj ręcznie, w katalogu Portiera:'), h('pre', {}, cmd)),
+    card('Agenci na innych maszynach', old.length ? 'Te maszyny mają inną wersję agenta niż serwer. Działają dalej, ale mogą nie umieć wszystkiego. Agent uruchomiony razem z serwerem aktualizuje się sam.' : 'Wszyscy agenci mają tę samą wersję co serwer.', old.length ? [table('oldag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, a.name) }, { t: 'Wersja agenta', f: a => a.version ? short(a.version) : 'Starsza' }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], old), h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#ustawienia/maszyny' }, 'Utwórz polecenie dla maszyny'))] : null)]
+  }],
   system: ['O systemie', false, async () => {
     const [a, d] = await Promise.all([api('about'), admin() ? api('system') : null])
-    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', a.version.length > 12 ? a.version.slice(0, 7) : a.version], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v))))),
-      card('Źródła i licencje', '', h('p', {}, 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
+    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', short(a.version)], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v)))), admin() ? startAgain() : null),
+      card('Prawa autorskie', '', h('p', {}, '© 2026 borubarczyk. Wszelkie prawa zastrzeżone. Z programu można korzystać tylko za wyraźną zgodą autora.'), h('p', {}, h('a', { href: 'https://github.com/borubarczyk/Portier', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/borubarczyk/Portier'))),
+      card('Cudze biblioteki i dane', '', h('p', {}, h('a', { href: 'licencje.txt', target: '_blank' }, 'Pełna lista licencji'), '. ', 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
   }]
 }
 export async function settings(ok, sub) {
   const list = Object.entries(SECTIONS).filter(([, x]) => !x[1] || admin()), id = list.some(([k]) => k === sub) ? sub : admin() ? 'integracje' : 'konto'
-  const body = kids(await SECTIONS[id][2]())
+  const [steps, made] = await Promise.all([startPanel(!sub), SECTIONS[id][2]()]), body = kids(made)
   if (!ok()) return
-  main.replaceChildren(head('Ustawienia'), h('div', { class: 'set' }, h('nav', { class: 'subnav', 'aria-label': 'Sekcje ustawień' }, list.map(([k, [n]]) => h('a', { href: '#ustawienia/' + k, 'aria-current': k === id ? 'page' : null }, n))), h('div', { class: 'stack' }, body)))
+  main.replaceChildren(head('Ustawienia'), h('div', { class: 'set' }, h('nav', { class: 'subnav', 'aria-label': 'Sekcje ustawień' }, list.map(([k, [n]]) => h('a', { href: '#ustawienia/' + k, 'aria-current': k === id ? 'page' : null }, n))), h('div', { class: 'stack' }, steps, body)))
   main.querySelector('.subnav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
   return null
 }

@@ -1,8 +1,9 @@
 // Start panelu: logowanie, nawigacja i dane na żywo.
-import { $, h, st, app, api, post, main, guard, toast, kids, icon, tip, narrow } from './ui.js'
+import { $, h, st, app, api, post, main, admin, guard, toast, kids, icon, tip, narrow } from './ui.js'
 import { F, HOURS, readHash, hash, commit, paintBar, closePop, active } from './filter.js'
 import * as D from './details.js'
 import * as V from './views.js'
+import { ports, openPort } from './ports.js'
 import { settings } from './settings.js'
 import { mfaForm, field } from './forms.js'
 import { backdrop } from './net.js'
@@ -11,9 +12,10 @@ const EV = ['kind', 'outcome', 'user', 'service', 'site', 'code', 'tag', 'source
 // widok: nazwa, funkcja, grupa, filtry bez zastosowania
 const VIEWS = {
   przeglad: ['Przegląd', V.overview, 'Monitoring', []], zdarzenia: ['Zdarzenia', V.events, 'Monitoring', []], alarmy: ['Alarmy', V.alerts, 'Monitoring', ['agent', ...EV]], os: ['Oś czasu', V.timeline, 'Monitoring', []],
-  adresy: ['Adresy', V.addresses, 'Analiza', []], strony: ['Strony', V.web, 'Analiza', []], logowania: ['Logowania', V.logins, 'Analiza', []], ruch: ['Ruch sieciowy', V.traffic, 'Analiza', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Analiza', ALL],
+  adresy: ['Adresy', V.addresses, 'Analiza', []], strony: ['Strony', V.web, 'Analiza', []], logowania: ['Logowania', V.logins, 'Analiza', []], polaczenia: ['Połączenia', V.connections, 'Analiza', EV.filter(x => x !== 'service')], porty: ['Otwarte porty', ports, 'Analiza', ALL.filter(x => x !== 'agent' && x !== 'service')], ruch: ['Ruch sieciowy', V.traffic, 'Analiza', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Analiza', ALL],
   zrodla: ['Źródła', V.sources, 'System', ALL.filter(x => x !== 'agent')], ustawienia: ['Ustawienia', settings, 'System', null]
 }
+app.openPort = openPort
 const OLD = { teraz: 'przeglad' } // adresy z poprzedniej wersji
 const TAB = ['przeglad', 'zdarzenia', 'alarmy', 'ruch']
 let seq = 0, live = null, timer = 0
@@ -52,7 +54,7 @@ app.showLogin = async () => {
     e.preventDefault()
     const r = await fetch('api/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) }).catch(() => null)
     if (r?.ok) { const { need } = await r.json(); if (need !== 'code') return start(); codeL.hidden = false; err.hidden = true; code.required = true; code.focus(); return }
-    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
+    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę, a po wielu złych kodach godzinę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
     err.hidden = false; code.value = ''
   }
   gate(f)
@@ -70,8 +72,12 @@ async function start() {
   try { st.me = await api('me') } catch (e) { if (e.message !== 'auth') gate(h('p', { class: 'soft' }, 'Nie mogę połączyć się z serwerem. Sprawdź sieć lub VPN.'), h('button', { class: 'btn main', onclick: start }, 'Spróbuj ponownie')); return }
   if (st.me.setup) return guard(async () => gate(h('p', { class: 'soft' }, 'Jeszcze jedno zabezpieczenie: kod z telefonu przy logowaniu.'), await mfaForm(start)))()
   main.replaceChildren(); $('#me').textContent = st.me.name; st.view = ''; document.body.classList.add('in')
+  app.version()
   await app.route(); if (document.body.classList.contains('in')) connect()
 }
+
+app.version = async () => { if (admin()) try { $('#upd').hidden = !(await api('update')).newer } catch { /* sprawdzi się następnym razem */ } else $('#upd').hidden = true }
+setInterval(() => { if (document.body.classList.contains('in') && !document.hidden) app.version() }, 3600000)
 
 /* ---------- Nawigacja ---------- */
 const link = id => h('a', { 'data-v': id, href: '#' + id }, h('i', { 'aria-hidden': 'true' }), VIEWS[id][0])

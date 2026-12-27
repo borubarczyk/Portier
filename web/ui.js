@@ -61,14 +61,27 @@ export function when(t) {
   return `${d.getDate()}.${p2(d.getMonth() + 1)} ${hm}`
 }
 export const exact = t => t ? new Date(t).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'medium' }) : ''
+export function span(ms) {
+  const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24)
+  if (s < 4) return 'kilka sekund'
+  if (m < 1) return `${s} s`
+  if (h < 1) return m < 10 && s % 60 ? `${m} min ${s % 60} s` : `${m} min`
+  return d < 1 ? `${h} godz. ${m % 60} min` : `${d} ${d === 1 ? 'dzień' : 'dni'} ${h % 24} godz.`
+}
 export const stamp = t => new Date(t).toDateString() === new Date().toDateString() ? clock(t) : when(t)
 const units = (u, d) => b => { let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < d && i ? 1 : 0 })} ${u[i]}` }
 export const size = units(['B', 'kB', 'MB', 'GB', 'TB'], 10), rate = units(['b/s', 'kb/s', 'Mb/s', 'Gb/s'], 10)
 export const codeChip = (c, t) => h('span', { class: 'code', title: t || null }, h('i', { class: 'c' + Math.floor(c / 100), 'aria-hidden': 'true' }), String(c))
 export const cap = t => t ? t[0].toUpperCase() + t.slice(1) : ''
 
+// Serwer przedłuża sesję tylko po działaniu człowieka, a nie przez odświeżanie w tle.
+let human = Date.now(), told = 0
+for (const n of ['pointerdown', 'keydown', 'wheel', 'touchmove']) addEventListener(n, () => { human = Date.now() }, { passive: true, capture: true })
+setInterval(() => { if (human > told && document.body.classList.contains('in')) api('me').catch(() => {}) }, 60000)
 export async function api(path, opt = {}) {
-  const r = await fetch('api/' + path, { ...opt, headers: opt.method ? { 'Content-Type': 'application/json' } : {} })
+  const headers = opt.method ? { 'Content-Type': 'application/json' } : {}
+  if (human > told) { told = Date.now(); headers['X-Portier-Czlowiek'] = '1' }
+  const r = await fetch('api/' + path, { ...opt, headers })
   if (r.status === 401) { app.showLogin(); throw new Error('auth') }
   const d = await r.json()
   if (!r.ok) throw new Error(d.error || 'Coś poszło nie tak')

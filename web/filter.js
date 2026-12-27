@@ -3,7 +3,7 @@
 import { $, h, api, app, st, icon, guard, nf, seg, btn, narrow, kids } from './ui.js'
 
 export const FIELDS = {
-  ip: ['Adres lub sieć', 'ip'], verdict: ['Ocena', 'ip'], country: ['Kraj', 'ip'], org: ['Operator', 'ip'], scope: ['Skąd', 'ip'],
+  ip: ['Adres lub sieć', 'ip'], verdict: ['Ocena', 'ip'], country: ['Kraj', 'ip'], org: ['Operator', 'ip'], scope: ['Skąd', 'ip'], list: ['Lista zagrożeń', 'ip'],
   agent: ['Maszyna', 'ev'], kind: ['Rodzaj', 'ev'], outcome: ['Wynik', 'ev'], user: ['Konto', 'ev'], service: ['Usługa', 'ev'],
   site: ['Strona', 'ev'], code: ['Kod HTTP', 'ev'], tag: ['Powód', 'ev'], source: ['Źródło', 'ev'], method: ['Metoda HTTP', 'ev']
 }
@@ -51,7 +51,7 @@ export function toggleTerm(f, v, label) {
 // Przejście do widoku z podanym warunkiem, np. z licznika na przeglądzie.
 export function show(view, terms) { for (const [f, v, l] of terms) addTerm(f, v, l); commit(view) }
 
-const NAMES = { verdict: { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }, scope: { lan: 'Sieć lokalna', wan: 'Internet' }, outcome: { ok: 'Udane', fail: 'Nieudane' }, kind: { web: 'Żądania WWW', login: 'Logowania', logout: 'Rozłączenia', sudo: 'Polecenia sudo', conn: 'Połączenia', net: 'Zapora i sieć' } }
+const NAMES = { list: { ipsum: 'IPsum', spamhaus: 'Spamhaus DROP', tor: 'Sieć Tor' }, verdict: { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }, scope: { lan: 'Sieć lokalna', wan: 'Internet' }, outcome: { ok: 'Udane', fail: 'Nieudane' }, kind: { web: 'Żądania WWW', login: 'Logowania', logout: 'Rozłączenia', sudo: 'Polecenia sudo', conn: 'Połączenia', net: 'Zapora i sieć' } }
 const regions = new Intl.DisplayNames(['pl'], { type: 'region' })
 export const valueLabel = (f, v) => labels.get(f + ':' + v) || NAMES[f]?.[v] || (f === 'country' && /^[A-Z]{2}$/.test(v) ? regions.of(v) : v)
 

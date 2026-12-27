@@ -11,8 +11,13 @@ services:
       - "5514:5514/udp"
       - "5514:5514/tcp"
       - "2055:2055/udp"
+    # serwer nie potrzebuje żadnych uprawnień poza zapisem do ./data, także gdy katalog założył zwykły użytkownik
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
     volumes:
       - ./data:/data
+      - aktualizacja:/aktualizacja
       - /etc/localtime:/etc/localtime:ro
 
   # Czyta logi i połączenia tej maszyny. Ma wgląd w cały system (tylko do odczytu).
@@ -36,5 +41,20 @@ services:
       - agent-state:/var/lib/portier-agent
       - /etc/localtime:/etc/localtime:ro
 
+  # Przycisk „Aktualizuj” w panelu. Wyłączony, dopóki w .env nie ma COMPOSE_PROFILES=aktualizacja,
+  # bo dostęp do Dockera to pełna władza nad serwerem. Dlatego nie ma sieci ani portów.
+  aktualizator:
+    profiles: [aktualizacja]
+    image: docker:29-cli
+    container_name: portier-aktualizator
+    command: sh /aktualizator.sh
+    restart: unless-stopped
+    network_mode: none
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./install/aktualizator.sh:/aktualizator.sh:ro
+      - aktualizacja:/aktualizacja
+
 volumes:
+  aktualizacja:
   agent-state:
