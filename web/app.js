@@ -179,7 +179,7 @@ async function viewNow(ok) {
   const old = main.querySelector('.feed .list')?.scrollTop || 0
   paint(0); drawDots()
   main.replaceChildren(
-    h('section', { class: 'hero' }, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)),
+    h('section', { class: 'hero' }, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub), h('button', { class: 'btn', style: 'margin-top:14px', onclick: openReport }, 'Raport z doby')),
     d.alerts.length ? h('section', { class: 'alerts', 'aria-label': 'Do sprawdzenia' }, d.alerts.slice(0, 6).map(alertCard)) : '',
     d.alerts.length > 6 ? h('p', { class: 'soft', style: 'margin:-6px 0 18px' }, `I jeszcze ${d.alerts.length - 6}. `, admin() && h('button', { class: 'btn', onclick: guard(async () => { await api('ack?id=all', { method: 'POST' }); go(false) }) }, 'Oznacz wszystkie jako sprawdzone')) : '',
     h('div', { class: 'now' },
@@ -270,23 +270,25 @@ async function viewIPs(ok) {
     body,
     h('section', { style: 'margin-top:28px' }, h('h2', {}, 'Moja książka adresowa'), h('p', { class: 'soft', style: 'margin:6px 0 14px' }, 'Pojedynczy adres albo cała sieć, np. 192.168.1.0/24.'),
       h('div', { class: 'two', style: 'margin:0;align-items:start' }, h('div', { class: 'panel' }, book.length ? table([
-        { t: 'Nazwa', f: a => h('span', { class: 'cellname' }, h('b', {}, a.name), h('small', {}, a.ip)) }, { t: 'Grupa', f: a => a.group }, { t: 'Zaufany', f: a => a.trusted ? 'Zaufany' : '' },
-        { t: '', f: a => admin() && h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + a.name, onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + a.name); go(false) }) }, 'Usuń') }
-      ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), admin() ? h('div', { class: 'panel pad' }, addrForm({}, true)) : '')))
+        { t: 'Nazwa', f: a => h('span', { class: 'cellname' }, h('b', {}, a.name || a.ip), h('small', {}, a.name ? a.ip : '')) }, { t: 'Grupa', f: a => a.group }, { t: 'Ocena', f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' },
+        { t: '', f: a => admin() && h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + (a.name || a.ip), onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + (a.name || a.ip)); go(false) }) }, 'Usuń') }
+      ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), admin() ? h('div', { class: 'panel pad' }, addrForm({ trusted: true }, true)) : '')))
   onLive = null
 }
+const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
+const ratingOf = a => a.trusted ? 'known' : a.rating || ''
 function addrForm(a, askIP, done) {
   const f = h('form', { class: 'form' },
     askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', h('input', { type: 'text', name: 'ip', required: true, placeholder: '192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' })) : '',
-    h('label', {}, 'Nazwa', h('input', { type: 'text', name: 'name', required: true, value: a.name || '', placeholder: 'Telefon Ani' })),
+    h('label', {}, 'Nazwa', h('input', { type: 'text', name: 'name', value: a.name || '', placeholder: 'Telefon Ani' })),
     h('label', {}, 'Grupa', h('input', { type: 'text', name: 'group', value: a.group || '', placeholder: 'Rodzina' })),
-    h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'trusted', checked: a.trusted ?? true }), 'Ufam temu adresowi, nie alarmuj'),
+    h('label', { style: 'grid-column:1/-1' }, 'Ocena', h('select', { name: 'rating' }, RATINGS.map(([v, n]) => h('option', { value: v, selected: v === ratingOf(a) }, n)))),
     h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz'), a.saved && h('button', { class: 'btn plain', type: 'button', onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto oznaczenie'); (done || go)(false) }) }, 'Usuń oznaczenie')))
   f.addEventListener('submit', guard(async e => {
     e.preventDefault()
     const d = new FormData(f)
-    await api('addresses', { method: 'PUT', body: JSON.stringify({ ip: askIP ? d.get('ip') : a.ip, name: d.get('name'), group: d.get('group'), trusted: d.has('trusted') }) })
-    toast('Zapisano: ' + d.get('name')); (done || go)(false)
+    await api('addresses', { method: 'PUT', body: JSON.stringify({ ip: askIP ? d.get('ip') : a.ip, name: d.get('name'), group: d.get('group'), trusted: d.get('rating') === 'known', rating: d.get('rating') === 'known' ? '' : d.get('rating'), note: a.note || '' }) })
+    toast('Zapisano' + (d.get('name') ? ': ' + d.get('name') : '')); (done || go)(false)
   }))
   return f
 }
@@ -384,7 +386,7 @@ function netPanel(d) {
     ], d.usage)) : '')
 }
 /* skąd → dokąd */
-let paths = null, pathLive = true, pathBy = 'ip', pathSrc = ''
+let dnsAll = null, paths = null, pathLive = true, pathBy = 'ip', pathSrc = ''
 const flowColor = v => v === 'attack' ? 'var(--attack)' : v === 'watch' ? 'var(--watch)' : 'var(--c2)'
 function pathPanel(d) {
   if (!d) return ''
@@ -455,13 +457,16 @@ let cf = 'ext'
 async function viewConns(ok) {
   const [all, net] = await Promise.all([api('conns'), api(`net?h=${hrs}&agent=${encodeURIComponent(netAgent)}`)])
   netAgent ||= net.agent
+  if (admin() && (dnsAll?.key !== hrs || Date.now() - dnsAll.at > 15000)) dnsAll = { rows: await api('dns?h=' + hrs), key: hrs, at: Date.now() }
   const pk = `paths?h=${hrs}&agent=${encodeURIComponent(net.agent)}&live=${pathLive ? 1 : 0}&by=${pathBy}&src=${encodeURIComponent(pathSrc)}`
   if (net.agents.length && (pathLive || paths?.key !== pk || Date.now() - paths.at > 15000)) paths = { ...await api(pk), key: pk, at: Date.now() }
   if (!ok()) return
   const F = { ext: ['Z internetem', c => !c.private], in: ['Przychodzące', c => c.dir === 'in'], out: ['Wychodzące', c => c.dir === 'out'], all: ['Wszystkie', () => true] }
   const r = all.filter(F[cf][1])
   main.replaceChildren(head('Ruch na żywo', 'Ile danych płynie, kto z kim rozmawia i jakie programy trzymają otwarte połączenia.'),
-    netPanel(net), h('h2', { style: 'margin:28px 0 12px' }, 'Otwarte połączenia maszyn z agentem'),
+    netPanel(net), dnsAll?.rows.length && admin() ? h('section', { class: 'panel', style: 'margin-top:18px' }, h('div', { class: 'feed-head' }, h('h2', {}, 'O jakie strony pytają urządzenia')), table([
+      { t: 'Strona', f: x => h('b', {}, x.domain) }, { t: 'Zapytania', r: 1, l: 'zapytania', f: x => nf.format(x.n) }, { t: 'Zablokowane przez AdGuard', r: 1, l: 'zablokowane', f: x => nf.format(x.blocked) }, { t: 'Urządzenia', r: 1, l: 'urządzenia', f: x => nf.format(x.clients) }
+    ], dnsAll.rows.slice(0, 20))) : '', h('h2', { style: 'margin:28px 0 12px' }, 'Otwarte połączenia maszyn z agentem'),
     h('div', { class: 'filters' }, h('div', { class: 'seg' }, Object.entries(F).map(([k, [n, f]]) => h('button', { 'aria-pressed': String(cf === k), onclick: () => { cf = k; go(false) } }, `${n}: ${all.filter(f).length}`)))),
     h('section', { class: 'panel' }, r.length ? table([
       { t: 'Adres', f: who }, { t: 'Ocena', f: c => vlabel(c.verdict) }, { t: 'Kierunek', f: c => c.dir === 'in' ? 'Do Ciebie' : 'Na zewnątrz' }, { t: 'Program', f: c => c.container ? `${c.container} (${c.proc || 'nieznany'})` : c.proc || 'Nieznany' },
@@ -480,7 +485,8 @@ async function viewSources(ok) {
     h('div', {}, h('button', { class: 'btn', onclick: guard(async () => { if (!navigator.clipboard) throw new Error('Skopiuj ręcznie: kopiowanie wymaga HTTPS'); await navigator.clipboard.writeText(c); toast('Skopiowano') }) }, 'Kopiuj')))
   main.replaceChildren(head('Źródła', 'Skąd Portier wie, co się dzieje. Nierozpoznane linie też tu widać, żeby nic nie ginęło po cichu.'),
     h('section', { class: 'panel' }, d.agents.length ? table([
-      { t: 'Maszyna', f: a => h('b', {}, a.name) }, { t: 'Rodzaj', f: a => ({ linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API', netflow: 'NetFlow' })[a.os] || a.os }, { t: 'Stan', f: a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : a.os === 'netflow' && now - a.last < 600000 ? 'Działa' : now - a.last < 60000 ? 'Działa' : h('b', {}, 'Milczy') }, { t: 'Ostatnio', f: a => when(a.last) }
+      { t: 'Maszyna', f: a => h('b', {}, a.name) }, { t: 'Rodzaj', f: a => ({ linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API', netflow: 'NetFlow', adguard: 'AdGuard' })[a.os] || a.os }, { t: 'Stan', f: a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : a.os === 'netflow' && now - a.last < 600000 ? 'Działa' : now - a.last < 60000 ? 'Działa' : h('b', {}, 'Milczy') }, { t: 'Ostatnio', f: a => when(a.last) },
+      { t: '', f: a => admin() && now - a.last > 60000 && h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + a.name, onclick: guard(async () => { await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); toast('Usunięto: ' + a.name); go(false) }) }, 'Usuń') }
     ], d.agents) : empty('Żadna maszyna jeszcze się nie zgłosiła. Dodaj pierwszą poniżej.')),
     d.sources.length ? h('section', { class: 'panel', style: 'margin-top:18px' }, table([
       { t: 'Źródło', f: x => h('span', { class: 'cellname' }, h('b', {}, x.name), h('small', {}, x.agent)) }, { t: 'Rozpoznane jako', f: x => x.format || 'Nic o dostępie' }, { t: 'Linie', r: 1, l: 'linie', f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', f: x => nf.format(x.events) },
@@ -490,9 +496,21 @@ async function viewSources(ok) {
       h('section', { class: 'panel pad' }, cmd('Dodaj Linuksa', `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${d.token}`, 'SSH, sudo, nginx, kontenery Dockera i otwarte połączenia. Agent znajdzie je sam.')),
       h('section', { class: 'panel pad' }, cmd('Dodaj Windows Server', `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${d.token}`, 'RDP, SSH, nieudane logowania i połączenia. Uruchom w PowerShellu jako administrator.')),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'), h('li', {}, `Chcesz widzieć ruch całej sieci? Włącz NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging: adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`))),
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz AdGuard'), h('p', { class: 'soft', style: 'margin-top:10px' }, 'Wpisz ADGUARD_URL, ADGUARD_USER i ADGUARD_PASSWORD w pliku .env. Kilka serwerów rozdziel przecinkiem. Zobaczysz nazwy stron zamiast adresów i kto o co pytał.')),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
   onLive = null
 }
+
+const openReport = guard(async () => {
+  const { report, ntfy, at } = await api('report'), dr = $('#drawer')
+  if (dr.hidden) { back = document.activeElement; history.pushState({ d: 1 }, '') }
+  cur = ''
+  dr.replaceChildren(h('div', { class: 'd-head' }, h('h1', {}, report.title.replace('Portier: ', '').replace(/^./, c => c.toUpperCase())), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
+    h('p', { class: 'soft', style: 'margin-top:8px' }, 'Ostatnie 24 godziny.'), h('div', { class: 'story' }, report.lines.map(l => h('p', {}, l))),
+    h('p', { class: 'soft' }, !ntfy ? 'Żeby dostawać raport na telefon, wpisz NTFY_URL w pliku .env.' : at === 'off' ? 'Codzienne wysyłanie jest wyłączone.' : `Codziennie o ${at} trafia na ntfy.`),
+    ntfy && admin() ? h('p', { style: 'margin-top:14px' }, h('button', { class: 'btn main', onclick: guard(async () => { await post('report'); toast('Wysłano na ntfy') }) }, 'Wyślij teraz')) : '')
+  dr.hidden = $('#shade').hidden = false; document.body.style.overflow = 'hidden'; dr.scrollTop = 0; dr.focus()
+})
 
 /* ---------- Szczegóły adresu ---------- */
 let cur = '', back = null
@@ -503,7 +521,7 @@ const openIP = guard(async ip => {
   document.body.style.overflow = 'hidden'; dr.scrollTop = 0; dr.focus()
 })
 async function paintIP() {
-  const ip = cur, [d, t, book] = await Promise.all([api('ip?ip=' + encodeURIComponent(ip)), api(`timeline?h=${hrs}&ip=${encodeURIComponent(ip)}`), api('addresses')])
+  const ip = cur, [d, t, book, dns] = await Promise.all([api('ip?ip=' + encodeURIComponent(ip)), api(`timeline?h=${hrs}&ip=${encodeURIComponent(ip)}`), api('addresses'), admin() ? api(`dns?h=${hrs}&ip=${encodeURIComponent(ip)}`) : []])
   if (cur !== ip) return
   const i = d.info, saved = book.find(b => b.ip === ip)
   const again = async () => { await paintIP(); go(false) }
@@ -512,13 +530,14 @@ async function paintIP() {
   $('#drawer').replaceChildren(...kids([
     h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, i.name || i.ip), i.name ? h('p', { class: 'ip' }, i.ip) : ''), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
     h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ' + d.domain + '.') : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
-    h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.verdict)}` })), h('span', { class: 'soft num' }, `Zagrożenie ${i.score}/100`)),
-    admin() && h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć') ? i.name : '', trusted: i.verdict === 'normal' || i.verdict === 'known' }, false, again)),
+    h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` })), h('span', { class: 'soft num' }, i.manual ? `Ustawione ręcznie, Portier dałby ${i.score}/100` : `Zagrożenie ${i.score}/100`)),
+    admin() && h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)),
     t.lanes.length ? h('section', {}, h('h2', {}, 'Kiedy'), h('div', { class: 'panel' }, soloLane(t))) : '',
     d.conns.length ? h('section', {}, h('h2', {}, 'Podłączony teraz'), kv(d.conns, c => h('li', {}, h('span', {}, `${c.dir === 'in' ? 'Do' : 'Z'}: ${c.container || c.proc || 'nieznany program'} na ${c.agent}`), h('span', {}, `port ${c.port}`)))) : '',
     d.users.length ? h('section', {}, h('h2', {}, 'Konta'), kv(d.users, u => h('li', {}, h('span', {}, u.name), h('span', {}, res(u))))) : '',
     d.codes.length ? h('section', {}, h('h2', {}, 'Co odpowiedział serwer'), kv(d.codes, c => h('li', {}, h('span', {}, codeChip(c.code), ' ', c.text), h('span', {}, `${nf.format(c.n)}×`)))) : '',
     d.sites.length ? h('section', {}, h('h2', {}, 'Czego chciał od stron'), kv(d.sites, x => h('li', {}, h('span', {}, x.name), h('span', {}, `${nf.format(x.n)} żądań, odrzucone ${nf.format(x.fail)}`)))) : '',
+    dns.length ? h('section', {}, h('h2', {}, 'O jakie strony pytał'), kv(dns.slice(0, 20), x => h('li', {}, h('span', {}, x.domain), h('span', {}, `${nf.format(x.n)}×${x.blocked ? `, zablokowane ${nf.format(x.blocked)}` : ''}`)))) : '',
     h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}${e.code ? ` (${e.code})` : ''}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.'))]))
 }
 function soloLane(t) { const l = lanes(t, 1); const w = l.querySelector('.who'); if (w) { w.remove(); l.querySelector('.lane').style.gridTemplateColumns = l.querySelector('.axis').style.gridTemplateColumns = 'minmax(0,1fr)'; l.querySelector('.axis>i').remove() } return l }

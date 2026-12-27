@@ -17,16 +17,19 @@ import (
 
 // IPInfo to podsumowanie wszystkiego, co wiemy o jednym adresie.
 type IPInfo struct {
-	IP        string         `json:"ip"`
-	First     int64          `json:"first"`
-	Last      int64          `json:"last"`
-	Web       int            `json:"web"`
-	WebErr    int            `json:"web_err"`
-	LoginFail int            `json:"login_fail"`
-	LoginOK   int            `json:"login_ok"`
-	Conns     int            `json:"conns"`
-	Tags      map[string]int `json:"tags"`
-	Geo       Geo            `json:"geo"`
+	IP        string             `json:"ip"`
+	First     int64              `json:"first"`
+	Last      int64              `json:"last"`
+	Web       int                `json:"web"`
+	WebErr    int                `json:"web_err"`
+	LoginFail int                `json:"login_fail"`
+	LoginOK   int                `json:"login_ok"`
+	Conns     int                `json:"conns"`
+	Tags      map[string]int     `json:"tags"`
+	Geo       Geo                `json:"geo"`
+	W         map[string]float64 `json:"w,omitempty"` // wagi do oceny, słabną z czasem
+	WAt       int64              `json:"wat,omitempty"`
+	LastBad   int64              `json:"last_bad,omitempty"`
 
 	Name     string `json:"name"`
 	Trusted  bool   `json:"trusted"`
@@ -34,6 +37,7 @@ type IPInfo struct {
 	Private  bool   `json:"private"`
 	Verdict  string `json:"verdict"`
 	Score    int    `json:"score"`
+	Manual   bool   `json:"manual"` // ocenę ustawił człowiek
 	dirty    bool
 }
 
@@ -109,7 +113,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + netSchema); err != nil {
+	if _, err := db.Exec(schema + netSchema + dnsSchema); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
@@ -130,6 +134,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 			if i.Tags == nil {
 				i.Tags = map[string]int{}
 			}
+			i.adopt()
 			s.ips[i.IP] = i
 		}
 	}
@@ -148,7 +153,15 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		}
 		s.logins[a+"|"+b] = true
 	}
-	return s, lr.Err()
+	if err := lr.Err(); err != nil {
+		return nil, err
+	}
+	if v := s.getKV("agents"); v != "" {
+		if err := json.Unmarshal([]byte(v), &s.agents); err != nil {
+			log.Println("agenci:", err)
+		}
+	}
+	return s, nil
 }
 
 func (s *Store) KV(k string, make func() string) string {
@@ -163,6 +176,23 @@ func (s *Store) KV(k string, make func() string) string {
 	return v
 }
 
+func (s *Store) getKV(k string) string {
+	var v string
+	if err := s.db.QueryRow(`SELECT v FROM kv WHERE k=?`, k).Scan(&v); err != nil {
+		return ""
+	}
+	return v
+}
+
+func (s *Store) setKV(k, v string) error {
+	_, err := s.db.Exec(`INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
+	return err
+}
+
+func likePrefix(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
+}
+
 func (s *Store) info(ip string, ts int64) *IPInfo {
 	i := s.ips[ip]
 	if i == nil {
@@ -173,6 +203,21 @@ func (s *Store) info(ip string, ts int64) *IPInfo {
 	return i
 }
 
+// adopt przenosi liczniki ze starszej wersji bazy na wagi, które słabną.
+func (i *IPInfo) adopt() {
+	if i.W != nil {
+		return
+	}
+	i.W, i.WAt = map[string]float64{}, i.Last
+	for t, n := range i.Tags {
+		i.W[t] = float64(n)
+	}
+	i.W[wFail], i.W[wWeb], i.W[wWebErr] = float64(i.LoginFail), float64(i.Web), float64(i.WebErr)
+	if len(i.Tags)+i.LoginFail > 0 {
+		i.LastBad = i.Last
+	}
+}
+
 // view dokłada nazwę i ocenę według aktualnej książki adresowej.
 func (s *Store) view(i *IPInfo) IPInfo {
 	v := *i
@@ -181,8 +226,9 @@ func (s *Store) view(i *IPInfo) IPInfo {
 		v.Tags[k] = n
 	}
 	v.Name, v.Trusted, v.Labelled = s.book.Find(i.IP)
-	v.Private, v.Score = isPrivate(i.IP), score(i)
-	v.Verdict = verdict(i, v.Trusted)
+	now, manual := time.Now().UnixMilli(), s.book.Rating(i.IP)
+	v.Private, v.Score, v.Manual = isPrivate(i.IP), score(i, now), manual != ""
+	v.Verdict, v.W = verdict(i, manual, now), nil
 	if v.Geo.CC == "" && !v.Private {
 		v.Geo = s.geo.Lookup(i.IP)
 	}
@@ -357,13 +403,16 @@ func (s *Store) judge(e *Event) []*Alert {
 	}
 	i := s.info(e.IP, e.Ts)
 	name, trusted, labelled := s.book.Find(e.IP)
-	before := verdict(i, trusted)
-	failsBefore := i.LoginFail
+	manual := s.book.Rating(e.IP)
+	before := verdict(i, manual, e.Ts)
+	failsBefore := int(i.W[wFail]*fade(e.Ts-i.WAt) + 0.5) // świeże próby, nie te sprzed miesiąca
 	outTo := e.Kind == "conn" && e.Method == "out"
 	if e.Status > 0 && (e.Kind == "web" || (e.Kind == "login" && e.Path != "")) {
 		i.Web++
+		i.weigh(wWeb, e.Ts)
 		if e.Status >= 400 && e.Status < 500 {
 			i.WebErr++
+			i.weigh(wWebErr, e.Ts)
 		}
 	}
 	if e.Kind == "conn" {
@@ -372,12 +421,16 @@ func (s *Store) judge(e *Event) []*Alert {
 	if e.Tag != "" && e.Tag != "auto" && e.Tag != "bot" {
 		if e.Kind != "login" || e.Tag == "no_user" {
 			i.Tags[e.Tag]++
+			i.weigh(e.Tag, e.Ts)
+			i.LastBad = max(i.LastBad, e.Ts)
 		}
 	}
 	if e.Kind == "login" {
 		switch e.Outcome {
 		case "fail":
 			i.LoginFail++
+			i.weigh(wFail, e.Ts)
+			i.LastBad = max(i.LastBad, e.Ts)
 		case "ok":
 			i.LoginOK++
 		}
@@ -403,12 +456,17 @@ func (s *Store) judge(e *Event) []*Alert {
 	if e.Kind == "login" && e.Outcome == "ok" {
 		k := e.IP + "|" + e.User
 		svc := serviceLabel(e.Service)
-		if failsBefore >= 5 {
+		if manual == "attack" || manual == "watch" {
+			add(3, "marked|"+k+"|"+day, "Zalogował się adres, który uważasz za groźny", fmt.Sprintf("%s: konto %s, %s na %s. Jeśli to nie Ty, zmień hasło i zakończ sesję.", who, orHost(e.User, "nieznane"), svc, e.Agent))
+		} else if failsBefore >= 5 {
 			add(3, "guess|"+k+"|"+day, "Udane logowanie po serii nieudanych prób", fmt.Sprintf("%s: konto %s, %s na %s. Wcześniej z tego adresu: %s. Jeśli to nie Ty, zmień hasło i zakończ sesję.", who, orHost(e.User, "nieznane"), svc, e.Agent, plural(failsBefore, "nieudana próba", "nieudane próby", "nieudanych prób")))
 		} else if !s.logins[k] && !isPrivate(e.IP) && !labelled {
 			add(2, "newlogin|"+k, "Logowanie z nowego miejsca", fmt.Sprintf("%s: konto %s, %s na %s. Jeśli to Ty, oznacz ten adres jako zaufany.", who, orHost(e.User, "nieznane"), svc, e.Agent))
 		}
 		s.logins[k] = true
+		if s.oddHour(e, time.Now()) {
+			add(2, "hour|"+k+"|"+day, "Logowanie o nietypowej porze", fmt.Sprintf("%s: konto %s, %s na %s o %s. Dotąd to konto nie logowało się o tej porze.", who, e.User, svc, e.Agent, time.UnixMilli(e.Ts).Format("15:04")))
+		}
 	}
 	if r := ruleBy[e.Tag]; r != nil && r.leak && e.Status == 200 {
 		p, _, _ := strings.Cut(e.Path, "?")
@@ -420,7 +478,7 @@ func (s *Store) judge(e *Event) []*Alert {
 	if e.Tag == "threat" {
 		add(2, "threat|"+e.IP+"|"+day, "UniFi wykryło zagrożenie", who+": "+e.Text)
 	}
-	if after := verdict(i, trusted); after == "attack" && before != "attack" && isPrivate(e.IP) {
+	if after := verdict(i, manual, e.Ts); after == "attack" && before != "attack" && isPrivate(e.IP) {
 		add(3, "inside|"+e.IP+"|"+day, "Podejrzane zachowanie w Twojej sieci", who+" zachowuje się jak napastnik. Sprawdź to urządzenie.")
 	}
 	return out
@@ -515,7 +573,7 @@ func (s *Store) Events(where string, limit int, args ...any) ([]*Event, error) {
 }
 
 func (s *Store) Alerts() ([]Alert, error) {
-	rows, err := s.db.Query(`SELECT id,ts,ip,sev,title,text FROM alerts WHERE ack=0 ORDER BY sev DESC, ts DESC LIMIT 50`)
+	rows, err := s.db.Query(`SELECT id,ts,key,ip,sev,title,text FROM alerts WHERE ack=0 ORDER BY sev DESC, ts DESC LIMIT 50`)
 	if err != nil {
 		return nil, err
 	}
@@ -523,11 +581,11 @@ func (s *Store) Alerts() ([]Alert, error) {
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
-		if err := rows.Scan(&a.ID, &a.Ts, &a.IP, &a.Sev, &a.Title, &a.Text); err != nil {
+		if err := rows.Scan(&a.ID, &a.Ts, &a.Key, &a.IP, &a.Sev, &a.Title, &a.Text); err != nil {
 			return nil, err
 		}
 		// adres oznaczony później jako zaufany przestaje alarmować
-		if _, trusted, _ := s.book.Find(a.IP); !trusted {
+		if _, trusted, _ := s.book.Find(a.IP); !trusted || strings.HasPrefix(a.Key, ownAlert) {
 			out = append(out, a)
 		}
 	}
@@ -667,7 +725,11 @@ func story(i *IPInfo, users []string) []string {
 			p = append(p, fmt.Sprintf("%s (%d×)", t.n, t.c))
 		}
 		out = append(out, "Zauważone: "+strings.Join(p, ", ")+".")
-	} else if i.Web > 0 {
+	}
+	if days := int(time.Since(time.UnixMilli(i.LastBad)).Hours() / 24); i.LastBad > 0 && days >= 1 && !i.Manual && !i.Trusted {
+		out = append(out, "Od "+plural(days, "dnia", "dni", "dni")+" nic podejrzanego, więc ocena słabnie.")
+	}
+	if len(tags) == 0 && i.Web > 0 {
 		out = append(out, "Zwykły ruch na stronach: "+plural(i.Web, "żądanie", "żądania", "żądań")+".")
 	}
 	return out
