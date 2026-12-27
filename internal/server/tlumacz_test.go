@@ -6,7 +6,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -304,5 +307,29 @@ console.log(bad.slice(0, 20).join('\n')); process.exit(bad.length ? 1 : 0)`)
 	cmd.Stdin = strings.NewReader(string(b))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("web/tlumacz.js tłumaczy inaczej niż Go [tekst, JS, Go]: %v\n%s", err, out)
+	}
+}
+
+// Wybrany język dotyczy tego, co wychodzi z serwera. Domyślnie nic się nie zmienia.
+func TestJezykPowiadomien(t *testing.T) {
+	defer general.Store(nil)
+	var title, body string
+	n := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		title, body = r.URL.Query().Get("title"), string(b)
+		io.WriteString(w, `{"id":"x"}`)
+	}))
+	defer n.Close()
+	nt := &Ntfy{http: n.Client(), cfg: ntfyConfig{URL: n.URL + "/portier"}}
+	for lang, want := range map[string]string{"": "Portier: Kopia zapasowa się nie udała", "pl": "Portier: Kopia zapasowa się nie udała", "en": "Portier: Backup failed"} {
+		g := defaults()
+		g.Lang = lang
+		general.Store(&g)
+		if err := nt.Push("Portier: Kopia zapasowa się nie udała", "Konto baza ma teraz rolę admin", 3); err != nil || title != want {
+			t.Errorf("%q: %q, chciałem %q (%v)", lang, title, want, err)
+		}
+	}
+	if general.Store(&General{Lang: "en"}); nt.Push("x", "Nie przysyłają danych: Konto, baza i 2 więcej. Sprawdź, czy działają i czy działa na nich agent.", 3) != nil || !strings.HasPrefix(body, "Not sending data: Konto, baza and 2 more. Check") {
+		t.Error(body)
 	}
 }

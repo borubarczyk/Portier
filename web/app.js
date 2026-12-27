@@ -83,7 +83,7 @@ setInterval(() => { if (document.body.classList.contains('in') && !document.hidd
 const link = id => h('a', { 'data-v': id, href: '#' + id }, h('i', { 'aria-hidden': 'true' }), VIEWS[id][0])
 const groups = [...new Set(Object.values(VIEWS).map(v => v[2]))]
 $('#nav').append(...groups.map(g => h('div', { class: 'grp' }, h('span', {}, g), Object.keys(VIEWS).filter(k => VIEWS[k][2] === g).map(link))))
-$('#tabs').prepend(...TAB.map(id => h('a', { 'data-v': id, href: '#' + id }, icon(id), T(VIEWS[id][0]).split(' ')[0])))
+$('#tabs').prepend(...TAB.map(id => h('a', { 'data-v': id, href: '#' + id }, icon(id), T(VIEWS[id][0].split(' ')[0]))))
 const sheet = on => { document.body.classList.toggle('menu', on); $('#menu').setAttribute('aria-expanded', String(on)) }
 $('#menu').onclick = () => sheet(!document.body.classList.contains('menu'))
 $('#scrim').onclick = () => sheet(false)
