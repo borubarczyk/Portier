@@ -242,7 +242,9 @@ th button:hover{color:var(--ink)}
 .arr{width:0;height:0;border:4px solid transparent;border-top-color:var(--border);transform:translateY(2px)}
 .arr.dn{border-top-color:var(--accent)}.arr.up{border-top-color:transparent;border-bottom-color:var(--accent);transform:translateY(-2px)}
 td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:middle}
-td:not(.grow){white-space:nowrap;max-width:270px;overflow:hidden;text-overflow:ellipsis}td:not(.grow) .cellname>*{overflow:hidden;text-overflow:ellipsis}
+td:not(.grow){white-space:nowrap;max-width:380px;overflow:hidden;text-overflow:ellipsis}
+/* adres IP zawsze w całości, także IPv6; ucina się dopiero bardzo długa nazwa */
+td:not(.grow) .cellname{width:max-content;max-width:340px;flex:none}td:not(.grow) .cellname>*{overflow:hidden;text-overflow:ellipsis}
 td.grow{width:45%;overflow-wrap:anywhere}td.tight{width:1%}
 th:first-child,td:first-child{padding-left:16px}th:last-child,td:last-child{padding-right:16px}
 td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
@@ -250,7 +252,7 @@ td.zero{color:var(--soft);opacity:.6}
 td time{white-space:nowrap;color:var(--soft)}
 tr.go{cursor:pointer}tr.go:hover{background:var(--raised)}tr.go:focus-visible{outline-offset:-2px}
 .cellname{display:grid;min-width:0}.cellname b{font-weight:600;overflow-wrap:anywhere}.cellname small{color:var(--soft);overflow-wrap:anywhere}
-.score{display:grid}
+.score{display:grid;width:max-content}
 .more-row{display:flex;justify-content:center;align-items:center;gap:14px;padding:12px}
 .rowacts{display:flex;gap:4px;justify-content:flex-end}
 .pick{padding:2px 0 8px}
@@ -365,7 +367,7 @@ details>summary{cursor:pointer}
   .tbl table,.tbl tbody{display:block}
   .tbl tr{display:flex;flex-wrap:wrap;gap:3px 14px;padding:10px 14px;border-top:1px solid var(--line)}
   .tbl tbody tr:first-child{border-top:0}
-  .tbl td,.tbl td:not(.grow){white-space:normal;max-width:none;overflow:visible}.tbl td:not(.grow) .cellname>*{overflow-wrap:anywhere}
+  .tbl td,.tbl td:not(.grow){white-space:normal;max-width:none;overflow:visible}.tbl td:not(.grow) .cellname{width:auto;max-width:none;flex:0 1 auto}.tbl td:not(.grow) .cellname>*{overflow-wrap:anywhere}
   .tbl td{padding:0!important;border:0;font-size:13.5px;color:var(--soft);text-align:left;width:auto!important}
   .tbl td:first-child,.tbl td.grow{flex:1 1 100%;color:var(--ink);font-size:14.5px}
   .tbl td[data-l]::before{content:attr(data-l) " "}
