@@ -179,6 +179,8 @@ tbody tr[data-ip]{cursor:pointer}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
 .stack{display:grid;gap:18px}
 
+.rowacts{display:flex;gap:4px;justify-content:flex-end}
+
 /* Szuflada adresu */
 #shade{position:fixed;inset:0;background:#0009;z-index:30}
 aside{position:fixed;inset:0 0 0 auto;width:min(620px,100%);background:var(--bg);z-index:31;overflow:auto;box-shadow:var(--shadow);padding:22px 24px 50px;overscroll-behavior:contain}
@@ -273,6 +275,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--raised);padding
   table.fold tbody tr:first-child{border-top:0}
   table.fold td{padding:0;border:0;font-size:14px;color:var(--soft);text-align:left}
   table.fold td:first-child{flex:1 1 100%;color:var(--ink);font-size:15px}
+  table.fold td:has(>.rowacts){flex:1 1 100%}
+  .rowacts{justify-content:flex-start;margin-left:-4px}
   table.fold td:has(>.btn){margin:-34px 0 0 auto}
   table.fold td[data-l]::before{content:attr(data-l) " "}
   table.fold td:empty,table.fold td.zero{display:none}

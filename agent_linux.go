@@ -295,3 +295,8 @@ func hexAddr(s string) (netip.Addr, int, bool) {
 	a, ok := netip.AddrFromSlice(b)
 	return a.Unmap(), int(port), ok
 }
+
+func neighbours() []Neigh {
+	b, _ := os.ReadFile("/proc/net/arp")
+	return parseARP(string(b))
+}

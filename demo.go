@@ -121,6 +121,8 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	if err := ag.store(st, dns); err != nil {
 		log.Println(err)
 	}
+	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20", Name: "Laptop w salonie", How: "Wi-Fi"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31", Name: "NAS", How: "kabel"}}, "UniFi", now.Add(-48*time.Hour))
+	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31"}, {MAC: "00:16:6c:aa:10:03", IP: "192.168.1.57", How: "Wi-Fi"}}, "UniFi", now)
 	conns := []Conn{{"in", "sshd", "", "192.168.1.20", 22, 1}, {"out", "Plex Media Serv", "plex", "192.0.2.15", 443, 3}, {"in", "nginx", "npm", "203.0.113.10", 443, 4}, {"out", "qbittorrent-nox", "qbittorrent", "203.0.113.77", 51413, 2}}
 	for i := 0; ; i++ {
 		if i%5 == 0 {

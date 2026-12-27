@@ -121,6 +121,19 @@ func (s *Server) report(now time.Time) (*Report, error) {
 	if len(top) > 0 {
 		add("Najwięcej danych: %s.", strings.Join(top, ", "))
 	}
+	devs, err := s.st.Devices()
+	if err != nil {
+		return nil, err
+	}
+	var fresh []string
+	for _, d := range devs {
+		if !d.Known && d.First >= from {
+			fresh = append(fresh, d.title())
+		}
+	}
+	if n := len(fresh); n > 0 {
+		add("Nowe urządzenia w sieci: %s.", strings.Join(fresh[:min(5, n)], ", ")+map[bool]string{true: " i inne"}[n > 5])
+	}
 	var q, blocked int
 	if err := s.st.db.QueryRow(`SELECT COALESCE(SUM(n),0),COALESCE(SUM(blocked),0) FROM dns WHERE hour>=?`, from).Scan(&q, &blocked); err != nil {
 		return nil, err

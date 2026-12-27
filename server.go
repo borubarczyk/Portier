@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-//go:embed web install
+//go:embed web install assets
 var assets embed.FS
 
 func env(k, def string) string {
@@ -317,6 +317,20 @@ func (s *Server) routes() http.Handler {
 		}
 		return "ok", s.auth.changePassword(x, in.Old, in.New)
 	})
+	api("GET /api/devices", func(r *http.Request) (any, error) {
+		d, err := s.st.Devices()
+		return map[string]any{"devices": d, "learning": s.st.learningUntil(time.Now())}, err
+	})
+	admin("PUT /api/devices", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ MAC, Name string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.SaveDevice(in.MAC, in.Name)
+	})
+	admin("DELETE /api/devices", func(r *http.Request, _ *Session) (any, error) {
+		return "ok", s.st.ForgetDevice(r.URL.Query().Get("mac"))
+	})
 	admin("DELETE /api/agents", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.forgetAgent(r.URL.Query().Get("name"))
 	})
@@ -390,6 +404,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
+	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
 	w.WriteHeader(204)
 }
 

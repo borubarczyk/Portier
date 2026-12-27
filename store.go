@@ -80,6 +80,7 @@ type OpenConn struct {
 }
 
 type Store struct {
+	devMu   sync.Mutex
 	mu      sync.Mutex
 	db      *sql.DB
 	book    *Book
@@ -113,7 +114,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + netSchema + dnsSchema); err != nil {
+	if _, err := db.Exec(schema + netSchema + dnsSchema + devSchema); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
@@ -161,7 +162,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 			log.Println("agenci:", err)
 		}
 	}
-	return s, nil
+	return s, s.loadDeviceNames()
 }
 
 func (s *Store) KV(k string, make func() string) string {
