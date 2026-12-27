@@ -337,6 +337,9 @@ func weekLoginAs(t *testing.T, s *Server, u, role string) *browser {
 	if _, err := s.st.db.Exec(`INSERT INTO sessions VALUES(?,?,?,?,?,?)`, sessionKey(id), role, role, true, false, time.Now().Add(time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.st.db.Exec(`INSERT INTO session_info VALUES(?,0,?,'','',0)`, sessionKey(id), time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
 	b := newBrowser(t, u)
 	x, _ := url.Parse(u)
 	b.c.Jar.SetCookies(x, []*http.Cookie{{Name: "portier", Value: id, Path: "/"}})
