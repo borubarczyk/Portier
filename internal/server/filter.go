@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,7 +33,7 @@ type term struct {
 var eventCols = map[string]string{"user": "user", "agent": "agent", "kind": "kind", "service": "service", "site": "target", "outcome": "outcome", "tag": "tag", "source": "source", "method": "method"}
 
 // pola wynikające z adresu
-var ipFields = map[string]bool{"ip": true, "verdict": true, "country": true, "org": true, "scope": true}
+var ipFields = map[string]bool{"ip": true, "verdict": true, "country": true, "org": true, "scope": true, "list": true}
 
 func (s *Store) newFilter(r *http.Request) (*Filter, error) {
 	f := &Filter{st: s, from: since(r), q: strings.TrimSpace(r.URL.Query().Get("q"))}
@@ -102,6 +103,8 @@ func (t *term) matchIP(i *IPInfo) bool {
 		return strings.EqualFold(i.Geo.Org, t.value)
 	case "scope":
 		return scopeOf(i) == t.value
+	case "list":
+		return slices.Contains(i.Lists, t.value)
 	}
 	return true
 }
@@ -299,6 +302,8 @@ func facetLabel(field, v string) string {
 		l = scopeNames[v]
 	case "country":
 		l = countryPL(v)
+	case "list":
+		l = threatNames([]string{v})
 	case "service":
 		l = serviceLabel(v)
 	case "tag":
@@ -333,6 +338,10 @@ func (f *Filter) facets(field, search string) ([]facet, error) {
 				m[i.Geo.Org]++
 			case "scope":
 				m[scopeOf(i)]++
+			case "list":
+				for _, id := range i.Lists {
+					m[id]++
+				}
 			}
 		}
 	} else {

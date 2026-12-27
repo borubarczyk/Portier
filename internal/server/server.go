@@ -83,6 +83,7 @@ func Run(demo bool) error {
 	if err != nil {
 		return err
 	}
+	st.lists = OpenThreats(filepath.Join(dir, "listy"), st)
 	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
@@ -106,6 +107,7 @@ func Run(demo bool) error {
 	defer stop()
 	retention := func() time.Duration { return time.Duration(cfg().Days) * 24 * time.Hour }
 	if demo {
+		st.lists.demo(time.Now())
 		go runDemo(ctx, st, book)
 		go st.net.demo(ctx)
 	} else {
@@ -127,6 +129,7 @@ func Run(demo bool) error {
 			return err
 		}
 		go st.watch(ctx)
+		go st.lists.watch(ctx)
 		keep, err := backupKeep()
 		if err != nil {
 			return err
@@ -287,6 +290,24 @@ func (s *Server) routes() http.Handler {
 			return nil, err
 		}
 		return "ok", s.st.SaveGeneral(g)
+	})
+	admin("GET /api/lists", func(*http.Request, *Session) (any, error) { return s.st.lists.view(nil), nil })
+	admin("POST /api/lists", func(r *http.Request, _ *Session) (any, error) {
+		var in struct {
+			ID string
+			On bool
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.lists.Switch(in.ID, in.On)
+	})
+	admin("POST /api/lists/refresh", func(r *http.Request, _ *Session) (any, error) {
+		if s.demo {
+			return nil, errors.New("w trybie demo listy są zmyślone")
+		}
+		s.st.lists.refresh(r.Context(), true)
+		return "ok", nil
 	})
 	admin("POST /api/source", func(r *http.Request, _ *Session) (any, error) {
 		var in struct {
@@ -901,7 +922,7 @@ func (s *Server) ip(r *http.Request) (any, error) {
 	if err := s.st.db.QueryRow(`SELECT COALESCE(MAX(d),0),COALESCE(MAX(u),0) FROM (SELECT SUM(CASE WHEN inip=?1 THEN down ELSE up END) d,SUM(CASE WHEN inip=?1 THEN up ELSE down END) u FROM netflow WHERE (inip=?1 OR peer=?1) AND hour>=?2 GROUP BY agent)`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
 		return nil, err
 	}
-	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "why": s.st.why(ip), "half": cfg().Fade, "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
+	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "why": s.st.why(ip), "lists": s.st.lists.view(append([]string{}, i.Lists...)), "half": cfg().Fade, "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
 }
 
 func (s *Server) loginList(r *http.Request) (any, error) {

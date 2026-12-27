@@ -36,6 +36,9 @@ func (a *Agent) discoverSystem() {
 	for _, p := range []string{"/var/log/nginx/*access*.log", "/var/log/apache2/*access*.log", "/var/log/httpd/*access*log", "/var/log/caddy/*.log", "/var/log/traefik/*access*.log"} {
 		a.glob("file", "", a.root+p)
 	}
+	for _, home := range []string{"/home/*", "/root", "/var/lib/qbittorrent*"} {
+		a.qbittorrent("Panel qBittorrent", a.root+home, "/.local/share/qBittorrent/logs", "/.local/share/data/qBittorrent/logs", "/qBittorrent/data/logs", "/.var/app/org.qbittorrent.qBittorrent/data/qBittorrent/logs")
+	}
 }
 
 type system struct {

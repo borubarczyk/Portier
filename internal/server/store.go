@@ -32,13 +32,14 @@ type IPInfo struct {
 	WAt       int64              `json:"wat,omitempty"`
 	LastBad   int64              `json:"last_bad,omitempty"`
 
-	Name     string `json:"name"`
-	Trusted  bool   `json:"trusted"`
-	Labelled bool   `json:"labelled"`
-	Private  bool   `json:"private"`
-	Verdict  string `json:"verdict"`
-	Score    int    `json:"score"`
-	Manual   bool   `json:"manual"` // ocenę ustawił człowiek
+	Name     string   `json:"name"`
+	Trusted  bool     `json:"trusted"`
+	Labelled bool     `json:"labelled"`
+	Lists    []string `json:"lists,omitempty"` // listy zagrożeń, liczone na nowo przy każdym użyciu
+	Private  bool     `json:"private"`
+	Verdict  string   `json:"verdict"`
+	Score    int      `json:"score"`
+	Manual   bool     `json:"manual"` // ocenę ustawił człowiek
 	dirty    bool
 }
 
@@ -94,6 +95,7 @@ type Store struct {
 	onLive   func([]*Event, []*Alert)
 	started  time.Time
 	net      *NetLive
+	lists    *Threats // nil w testach
 }
 
 const schema = `
@@ -242,9 +244,10 @@ func (s *Store) view(i *IPInfo) IPInfo {
 		v.Tags[k] = n
 	}
 	v.Name, v.Trusted, v.Labelled = s.book.Find(i.IP)
+	v.Lists = s.lists.hits(i.IP)
 	now, manual := time.Now().UnixMilli(), s.book.Rating(i.IP)
-	v.Private, v.Score, v.Manual = isPrivate(i.IP), score(i, now), manual != ""
-	v.Verdict, v.W = verdict(i, manual, now), nil
+	v.Private, v.Score, v.Manual = isPrivate(i.IP), score(&v, now), manual != ""
+	v.Verdict, v.W = verdict(&v, manual, now), nil
 	if v.Geo.CC == "" && !v.Private {
 		v.Geo = s.geo.Lookup(i.IP)
 	}
@@ -394,6 +397,7 @@ func (s *Store) judge(e *Event) []*Alert {
 		return nil
 	}
 	i := s.info(e.IP, e.Ts)
+	i.Lists = s.lists.hits(e.IP)
 	name, trusted, labelled := s.book.Find(e.IP)
 	manual := s.book.Rating(e.IP)
 	before := verdict(i, manual, e.Ts)
@@ -441,6 +445,9 @@ func (s *Store) judge(e *Event) []*Alert {
 	if c := countryPL(i.Geo.CC); c != "" {
 		who += ", " + c
 	}
+	if l := threatNames(i.Lists); l != "" {
+		who += ", na liście: " + l
+	}
 	var out []*Alert
 	add := func(sev int, key, title, text string) {
 		out = append(out, &Alert{Ts: e.Ts, Key: key, IP: e.IP, Sev: sev, Title: title, Text: text})
@@ -464,7 +471,13 @@ func (s *Store) judge(e *Event) []*Alert {
 		p, _, _ := strings.Cut(e.Path, "?")
 		add(3, "leak|"+e.Target+"|"+p, "Serwer mógł wydać poufny plik", fmt.Sprintf("%s: adres %s%s odpowiedział powodzeniem. Otwórz go i sprawdź. Jeśli widzisz zwykłą stronę aplikacji, to fałszywy alarm.", who, e.Target, clip(p, 100)))
 	}
-	if outTo && (before == "attack" || before == "watch") {
+	if outTo && manual == "" && threatPoints(i.Lists) > 0 && score(&IPInfo{W: i.W, WAt: i.WAt}, e.Ts) < 20 {
+		// Zły jest tylko wpis na liście. Wśród partnerów torrentów to codzienność,
+		// więc gdy nie znamy programu, a na maszynie działają torrenty, milczymy.
+		if known := e.Service != "" && !strings.HasPrefix(e.Service, "PID "); known || !s.torrents(e.Agent) {
+			add(2, "outbad|"+e.Agent+"|"+e.IP+"|"+day, "Twój serwer łączy się z adresem z listy zagrożeń", fmt.Sprintf("%s na %s połączył się z adresem %s. Sprawdź, czy znasz ten program i czy ma powód się tam łączyć.", orHost(e.Service, "Program"), e.Agent, who))
+		}
+	} else if outTo && (before == "attack" || before == "watch") {
 		add(3, "outbad|"+e.Agent+"|"+e.IP+"|"+day, "Twój serwer łączy się z podejrzanym adresem", fmt.Sprintf("%s na %s połączył się z adresem %s, który wcześniej zachowywał się jak napastnik.", orHost(e.Service, "Program"), e.Agent, who))
 	}
 	if e.Tag == "threat" {

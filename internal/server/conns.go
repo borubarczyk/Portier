@@ -52,6 +52,7 @@ type ConnRow struct {
 	Private bool       `json:"private"`
 	Geo     Geo        `json:"geo"`
 	Login   *connLogin `json:"login,omitempty"`
+	lists   []string
 
 	dirty, touched bool // dirty: zapisz zaraz, touched: przy najbliższym zapisie zbiorczym
 }
@@ -215,6 +216,16 @@ func (s *Store) updateConns(p *Payload, now time.Time) ([]*Event, []*Alert) {
 		evs = append(evs, e)
 	}
 	return evs, alerts
+}
+
+// torrents: czy na tej maszynie działa program do torrentów.
+func (s *Store) torrents(agent string) bool {
+	for _, x := range s.conns[agent] {
+		if x.Class == "p2p" || x.Class == "p2ppanel" {
+			return true
+		}
+	}
+	return false
 }
 
 // exposed: ktoś z internetu dotarł do usługi, która nie powinna być publiczna.
@@ -418,7 +429,7 @@ func (s *Store) Conns(where string, args ...any) ([]*ConnRow, error) {
 			v = &w
 			info[x.IP] = v
 		}
-		x.Name, x.Verdict, x.Private, x.Geo = v.Name, v.Verdict, v.Private, v.Geo
+		x.Name, x.Verdict, x.Private, x.Geo, x.lists = v.Name, v.Verdict, v.Private, v.Geo, v.Lists
 		x.Label, _, _ = classInfo(x.Class)
 		x.State = "ended"
 		if x.Ended == 0 {
@@ -444,7 +455,7 @@ func (x *ConnRow) loginFor(e *Event) bool {
 	if e.IP != x.IP || e.Ts < x.First-slack || e.Ts > x.until()+slack {
 		return false
 	}
-	system := e.Service == "ssh" || e.Service == "rdp" || e.Service == "windows"
+	system := e.Service == "ssh" || e.Service == "rdp" || e.Service == "windows" || e.Service == "vnc"
 	switch x.Class {
 	case "web":
 		return !system // aplikacja za serwerem WWW może działać na innej maszynie
@@ -454,8 +465,18 @@ func (x *ConnRow) loginFor(e *Event) bool {
 		return (e.Service == "rdp" || e.Service == "windows") && e.Agent == x.Agent
 	case "smb":
 		return e.Service == "windows" && e.Agent == x.Agent
+	case "vnc":
+		return e.Service == "vnc" && e.Agent == x.Agent
+	case "p2ppanel":
+		if x.isQB() {
+			return e.Service == "qbittorrent" && e.Agent == x.Agent
+		}
 	}
 	return !system && e.Agent == x.Agent && e.Service != "" && strings.EqualFold(e.Service, x.Who())
+}
+
+func (x *ConnRow) isQB() bool {
+	return strings.Contains(strings.ToLower(x.Proc+" "+x.Container), "qbittorrent")
 }
 
 func (s *Store) fillLogins(l []*ConnRow) error {
@@ -514,11 +535,18 @@ func (x *ConnRow) login(evs []*Event) *connLogin {
 	}
 	switch {
 	case ok != nil:
-		return &connLogin{State: "ok", Text: "Tak, konto " + orHost(ok.User, "nieznane"), Event: ok.ID, Why: "W czasie tego połączenia log usługi " + serviceLabel(ok.Service) + " zapisał udane logowanie z tego adresu."}
+		if ok.User == "" {
+			return &connLogin{State: "ok", Text: "Tak", Event: ok.ID, Why: "W czasie tego połączenia log usługi " + serviceLabel(ok.Service) + " zapisał udane logowanie z tego adresu, ale bez nazwy konta."}
+		}
+		return &connLogin{State: "ok", Text: "Tak, konto " + ok.User, Event: ok.ID, Why: "W czasie tego połączenia log usługi " + serviceLabel(ok.Service) + " zapisał udane logowanie z tego adresu."}
 	case fail != nil:
 		return &connLogin{State: "fail", Text: "Nie, " + plural(fails, "nieudana próba", "nieudane próby", "nieudanych prób"), Event: fail.ID, Why: "W czasie tego połączenia log zapisał tylko nieudane próby z tego adresu."}
 	case x.Class == "ssh" || x.Class == "rdp" || x.Class == "smb":
 		return &connLogin{State: "none", Text: "Brak śladu w logach", Why: "W tym czasie nie ma w logach ani udanego, ani nieudanego logowania z tego adresu. Zwykle to skaner, który rozłączył się przed podaniem hasła."}
+	case x.Class == "vnc":
+		return &connLogin{State: "unknown", Text: "Brak śladu w logach", Why: "Portier nie znalazł logowania VNC z tego adresu w tym czasie. Samo połączenie nie oznacza, że ktoś wszedł. Wynik logowania Portier zna tylko na Windows, z programów TightVNC, UltraVNC i RealVNC. Inne nie zapisują go razem z adresem."}
+	case x.Class == "p2ppanel" && x.isQB():
+		return &connLogin{State: "unknown", Text: "Brak śladu w logach", Why: "W logu qBittorrenta nie ma w tym czasie logowania z tego adresu. Mogło trwać wcześniejsze zalogowanie, logowanie może być wyłączone dla sieci lokalnej albo log jest wyłączony lub leży w nietypowym miejscu."}
 	case x.Class == "web":
 		return &connLogin{State: "unknown", Text: "Brak śladu w logach", Why: "Zwykłe oglądanie strony nie zostawia śladu logowania. Logowanie do aplikacji widać tylko wtedy, gdy zapisuje je ona w logach z adresem gościa."}
 	}
@@ -564,7 +592,7 @@ func (s *Server) connList(r *http.Request) (any, error) {
 	sides, states := map[string]int{}, map[string]int{}
 	info := &IPInfo{}
 	for _, x := range all {
-		*info = IPInfo{IP: x.IP, Name: x.Name, Verdict: x.Verdict, Private: x.Private, Geo: x.Geo}
+		*info = IPInfo{IP: x.IP, Name: x.Name, Verdict: x.Verdict, Private: x.Private, Geo: x.Geo, Lists: x.lists}
 		if !f.row(info, x.Agent, x.Who(), x.Proc, strconv.Itoa(x.Port), x.Label) {
 			continue
 		}
