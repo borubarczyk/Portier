@@ -49,6 +49,7 @@ func same(a, b string) bool {
 }
 
 type Server struct {
+	unifi    *Unifi    // nil w trybie demo
 	adguards *AdGuards // nil w trybie demo
 	st       *Store
 	book     *Book
@@ -106,7 +107,9 @@ func runServer(demo bool) error {
 	if demo && s.home == nil {
 		s.home = []float64{52.23, 21.01}
 	}
-	s.ntfy = NewNtfy()
+	if s.ntfy, err = NewNtfy(st); err != nil {
+		return err
+	}
 	st.onLive = func(ev []*Event, al []*Alert) {
 		s.broadcast(map[string]any{"events": ev, "alerts": al})
 		s.ntfy.Send(al)
@@ -132,7 +135,9 @@ func runServer(demo bool) error {
 				return fmt.Errorf("netflow: %w", err)
 			}
 		}
-		go pollUnifi(ctx, st, book)
+		if s.unifi, err = NewUnifi(ctx, st); err != nil {
+			return err
+		}
 		s.adguards = NewAdGuards(ctx, st)
 		if err := s.adguards.Load(); err != nil {
 			return err
@@ -145,13 +150,7 @@ func runServer(demo bool) error {
 		if keep > 0 {
 			go st.dailyBackup(ctx, keep)
 		}
-		h, m, on, err := reportTime()
-		if err != nil {
-			return err
-		}
-		if on && s.ntfy.url != "" {
-			go s.dailyReport(ctx, h, m)
-		}
+		go s.dailyReport(ctx)
 	}
 	go func() {
 		for {
@@ -343,6 +342,49 @@ func (s *Server) routes() http.Handler {
 	admin("DELETE /api/devices", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.ForgetDevice(r.URL.Query().Get("mac"))
 	})
+	noDemo := errors.New("w trybie demo tego nie zmienisz")
+	admin("GET /api/config", func(r *http.Request, _ *Session) (any, error) {
+		out := map[string]any{"ntfy": s.ntfy.Info(), "unifi": map[string]any{"url": "", "from": ""}}
+		if s.unifi != nil {
+			out["unifi"] = s.unifi.Info()
+		}
+		return out, nil
+	})
+	admin("POST /api/config/unifi", func(r *http.Request, _ *Session) (any, error) {
+		var c unifiConfig
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		if s.unifi == nil {
+			return nil, noDemo
+		}
+		return "ok", s.unifi.Save(r.Context(), c)
+	})
+	admin("DELETE /api/config/unifi", func(r *http.Request, _ *Session) (any, error) {
+		if s.unifi == nil {
+			return nil, noDemo
+		}
+		return "ok", s.unifi.Delete()
+	})
+	admin("POST /api/config/ntfy", func(r *http.Request, _ *Session) (any, error) {
+		var c struct {
+			ntfyConfig
+			DropToken bool `json:"drop_token"`
+		}
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		if s.demo {
+			return nil, noDemo
+		}
+		return "ok", s.ntfy.Save(c.ntfyConfig, c.DropToken)
+	})
+	admin("DELETE /api/config/ntfy", func(r *http.Request, _ *Session) (any, error) {
+		if s.demo {
+			return nil, noDemo
+		}
+		return "ok", s.ntfy.Delete()
+	})
 	admin("GET /api/adguard", func(r *http.Request, _ *Session) (any, error) {
 		if s.adguards == nil {
 			return []agConfig{}, nil
@@ -398,7 +440,8 @@ func (s *Server) routes() http.Handler {
 	})
 	api("GET /api/report", func(r *http.Request) (any, error) {
 		x, err := s.report(time.Now())
-		return map[string]any{"report": x, "ntfy": s.ntfy.url != "", "at": env("PORTIER_REPORT", "08:00")}, err
+		c, from := s.ntfy.config()
+		return map[string]any{"report": x, "ntfy": from != "", "at": c.Report}, err
 	})
 	admin("POST /api/report", func(r *http.Request, _ *Session) (any, error) {
 		x, err := s.report(time.Now())

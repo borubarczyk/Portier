@@ -794,10 +794,60 @@ func TestReport(t *testing.T) {
 		t.Fatalf("%v %+v", err, r)
 	}
 	var got url.Values
-	n := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.URL.Query() }))
+	auth, status := "", 200
+	n := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, auth = r.URL.Query(), r.Header.Get("Authorization")
+		switch {
+		case r.URL.Path == "/strona":
+			io.WriteString(w, "<html>")
+		case r.URL.Path == "/dalej":
+			http.Redirect(w, r, "/portier", 302)
+		default:
+			w.WriteHeader(status)
+			io.WriteString(w, `{"id":"x"}`)
+		}
+	}))
 	defer n.Close()
-	if err := (&Ntfy{url: n.URL + "/portier", http: n.Client()}).Push("Zażółć", "x", 3); err != nil || got.Get("title") != "Zażółć" {
+	nt, err := NewNtfy(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nt.Push("a", "b", 3) == nil {
+		t.Fatal("wysłano donikąd")
+	}
+	for _, c := range []ntfyConfig{{URL: n.URL, Report: "08:00"}, {URL: n.URL + "/strona", Report: "08:00"}, {URL: n.URL + "/dalej", Report: "08:00"}, {URL: n.URL + "/portier", Report: "25:00"}} {
+		if nt.Save(c, false) == nil {
+			t.Fatalf("zapisano %+v", c)
+		}
+	}
+	if err := nt.Save(ntfyConfig{URL: n.URL + "/portier", Token: "tk_1", Report: "07:30"}, false); err != nil || auth != "Bearer tk_1" {
+		t.Fatal(err, auth)
+	}
+	if nt.Save(ntfyConfig{URL: n.URL + "/inny", Report: "07:30"}, false) == nil {
+		t.Fatal("token poszedł pod nowy adres")
+	}
+	if err := nt.Save(ntfyConfig{URL: n.URL + "/portier", Report: "off"}, false); err != nil || auth != "Bearer tk_1" {
+		t.Fatal(err, auth)
+	}
+	if err := nt.Push("Zażółć", "x", 3); err != nil || got.Get("title") != "Zażółć" {
 		t.Fatal(err, got)
+	}
+	again, err := NewNtfy(s) // po restarcie
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, from := again.config(); from != "panel" || c.Report != "off" || c.Token != "tk_1" {
+		t.Fatalf("%+v", c)
+	}
+	info, _ := json.Marshal(again.Info())
+	if strings.Contains(string(info), "tk_1") {
+		t.Fatal("token wyszedł z serwera")
+	}
+	if err := again.Save(ntfyConfig{URL: n.URL + "/portier", Report: "off"}, true); err != nil || auth != "" {
+		t.Fatal(err, auth)
+	}
+	if err := again.Delete(); err != nil || again.Push("a", "b", 3) == nil {
+		t.Fatal(err)
 	}
 }
 
@@ -886,9 +936,42 @@ func TestUnifiDevices(t *testing.T) {
 	defer h.Close()
 	t.Setenv("UNIFI_URL", h.URL)
 	t.Setenv("UNIFI_KEY", "klucz")
-	ctx, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	pollUnifi(ctx, s, s.book)
+	u, err := NewUnifi(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func() {
+		t.Helper()
+		for i := 0; i < 100 && u.Info()["ok"] != true; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if u.Info()["ok"] != true {
+			t.Fatalf("%+v", u.Info())
+		}
+	}
+	wait()
+	if u.Info()["from"] != "env" {
+		t.Fatalf("%+v", u.Info())
+	}
+	for _, c := range []unifiConfig{{URL: h.URL, Key: "zly"}, {URL: "", Key: "klucz"}, {URL: "http://127.0.0.1:1", Key: "klucz"}, {URL: strings.Replace(h.URL, "127.0.0.1", "localhost", 1)}} {
+		if u.Save(ctx, c) == nil { // ostatni: pusty klucz przy zmienionym adresie
+			t.Fatalf("zapisano %+v", c)
+		}
+	}
+	if err := u.Save(ctx, unifiConfig{URL: h.URL + "/network/default/dashboard"}); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+	info, _ := json.Marshal(u.Info())
+	if u.Info()["from"] != "panel" || strings.Contains(string(info), "klucz") {
+		t.Fatal(string(info))
+	}
+	if err := u.Delete(); err != nil || u.Info()["from"] != "env" { // wraca .env
+		t.Fatal(err, u.Info())
+	}
+	wait()
 	d, err := s.Devices()
 	if err != nil || len(d) != 1 || d[0].Name != "iPhone Ani" || d[0].How != "Wi-Fi" || !d[0].Guest {
 		t.Fatalf("%v %+v", err, d)

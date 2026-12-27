@@ -47,7 +47,7 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 
 **UniFi:**
 1. W ustawieniach UniFi Network włącz wysyłanie logów do serwera SIEM: adres Portiera, port 5514. Stąd biorą się logowania administratorów, zagrożenia i zapora.
-2. Utwórz klucz API w ustawieniach integracji i wpisz `UNIFI_URL` oraz `UNIFI_KEY` w `.env`. Urządzenia w sieci dostaną wtedy swoje nazwy.
+2. Utwórz klucz API w ustawieniach integracji UniFi Network, a w panelu otwórz „Źródła” → „UniFi” i podaj adres konsoli oraz klucz. Urządzenia w sieci dostaną wtedy swoje nazwy, a o nowych przyjdzie powiadomienie.
 
 **Cokolwiek innego:** skieruj syslog na port 5514 (UDP lub TCP).
 
@@ -146,11 +146,11 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - urządzenie w sieci lokalnej zachowuje się jak napastnik
 - UniFi zgłosiło zagrożenie
 
-Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Zaufane adresy nie alarmują, z wyjątkiem spraw dotyczących Twojej sieci: nowego urządzenia, nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
+Alarmy trafiają do panelu, a po podłączeniu ntfy w „Źródłach” także na telefon. Zaufane adresy nie alarmują, z wyjątkiem spraw dotyczących Twojej sieci: nowego urządzenia, nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
 
-**Nowe urządzenia** rozpoznaje po adresie sprzętowym (MAC), nie po IP. Dane bierze z UniFi (`UNIFI_URL`, `UNIFI_KEY`), a bez niego z agenta na Linuksie, który widzi tylko urządzenia rozmawiające z jego serwerem. Przez pierwszą dobę zapamiętuje domowników po cichu. Listę, potwierdzanie i nazwy znajdziesz w zakładce „Adresy”. Telefony z ukrytym adresem Wi-Fi mogą po zmianie ustawień pojawić się jako nowe.
+**Nowe urządzenia** rozpoznaje po adresie sprzętowym (MAC), nie po IP. Dane bierze z UniFi, a bez niego z agenta na Linuksie, który widzi tylko urządzenia rozmawiające z jego serwerem. Przez pierwszą dobę, także po podłączeniu UniFi w panelu, zapamiętuje domowników po cichu. Listę, potwierdzanie i nazwy znajdziesz w zakładce „Adresy”. Telefony z ukrytym adresem Wi-Fi mogą po zmianie ustawień pojawić się jako nowe.
 
-**Raport dzienny** przychodzi na ntfy o 8:00 (`PORTIER_REPORT`). Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
+**Raport dzienny** przychodzi na ntfy o 8:00; godzinę zmienisz w „Źródłach”. Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
 
 ## Warto wiedzieć
 
@@ -164,7 +164,7 @@ Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Zaufan
 
 ## Ustawienia
 
-Wszystkie są opisane w `.env.example`. Książka adresowa to `data/adresy.yaml`; można ją zmieniać ręcznie lub w panelu:
+AdGuard, UniFi i ntfy najwygodniej ustawić w panelu, w „Źródłach”. Ustawienia UniFi i ntfy z panelu mają pierwszeństwo przed `.env`. Klucze i hasła leżą w bazie Portiera i trafiają do kopii zapasowych; panel ich nie pokazuje. Pozostałe ustawienia są opisane w `.env.example`. Książka adresowa to `data/adresy.yaml`; można ją zmieniać ręcznie lub w panelu:
 
 ```yaml
 addresses:
