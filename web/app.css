@@ -189,10 +189,20 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--raised);padding
 #tip b{display:block}#tip span{color:var(--soft)}
 #toast{position:fixed;z-index:60;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:11px 16px;border-radius:10px;font-weight:600;max-width:90vw}
 .login{min-height:90vh;display:grid;place-content:center;gap:16px;width:min(340px,100%);margin:0 auto}
-.login img{width:58px;height:58px}
+.login>img{width:58px;height:58px}
 .login h1{font-size:34px;font-weight:750;font-stretch:115%}
-.login form{display:grid;gap:12px}
 .login input{font-size:16px}
+.stackform{display:grid;gap:12px}
+.stackform label{display:grid;gap:5px;font-size:14px;color:var(--soft)}
+.stackform input{color:var(--ink);font-size:16px}
+.qr{background:#fff;padding:10px;border-radius:12px;width:240px;height:240px;justify-self:center;image-rendering:pixelated}
+#me{max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.users li{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
+.users li:first-child{border:0}
+.users li>div{flex:1 1 130px;display:grid;min-width:0}
+.users b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.users small{color:var(--soft);font-size:13px}
+.form select{width:100%;color:var(--ink)}
 .err{color:var(--ink);background:color-mix(in srgb,var(--attack) 25%,var(--surface));padding:9px 12px;border-radius:8px}
 
 @media (max-width:1100px){
@@ -207,8 +217,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--raised);padding
   .alert{padding:14px 16px}
   nav a svg{display:block}
   main{padding:20px 16px 110px}
-  .live{font-size:13px}
-  .range select{padding:6px 8px}
+  .range select{padding:6px 4px;width:104px}
+  .live{font-size:0}
+  #me{padding:6px 10px;max-width:92px}
+  .two.web>.stack{order:-1}
+  .two.web .list li:nth-child(n+31){display:none}
   .map{min-height:0;margin:0 -16px;border-radius:0}
   .map svg.world{height:58vw;flex:none}
   .legend{padding:10px 16px 14px}

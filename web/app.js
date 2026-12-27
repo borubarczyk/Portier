@@ -12,6 +12,7 @@ function fill(el, attrs, kids) {
   return el
 }
 const h = (t, a, ...k) => fill(document.createElement(t), a, k)
+const kids = k => k.flat(3).filter(x => x !== null && x !== undefined && x !== false)
 const s = (t, a, ...k) => fill(document.createElementNS(NS, t), a, k)
 
 const VERDICT = { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }
@@ -162,7 +163,7 @@ function alertCard(a) {
   return h('article', { class: `alert s${a.sev}` }, icon('warn'), h('h2', {}, a.title), h('p', {}, a.text),
     h('div', { class: 'acts' }, h('span', { class: 'soft at' }, when(a.ts)),
       a.ip && h('button', { class: 'btn', onclick: () => openIP(a.ip) }, 'Pokaż adres'),
-      h('button', { class: 'btn plain', onclick: guard(async () => { await api('ack?id=' + a.id, { method: 'POST' }); go(false) }) }, 'Sprawdzone')))
+      admin() && h('button', { class: 'btn plain', onclick: guard(async () => { await api('ack?id=' + a.id, { method: 'POST' }); go(false) }) }, 'Sprawdzone')))
 }
 let feed = [], feedAll = true
 async function viewNow(ok) {
@@ -178,7 +179,7 @@ async function viewNow(ok) {
   main.replaceChildren(
     h('section', { class: 'hero' }, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)),
     d.alerts.length ? h('section', { class: 'alerts', 'aria-label': 'Do sprawdzenia' }, d.alerts.slice(0, 6).map(alertCard)) : '',
-    d.alerts.length > 6 ? h('p', { class: 'soft', style: 'margin:-6px 0 18px' }, `I jeszcze ${d.alerts.length - 6}. `, h('button', { class: 'btn', onclick: guard(async () => { await api('ack?id=all', { method: 'POST' }); go(false) }) }, 'Oznacz wszystkie jako sprawdzone')) : '',
+    d.alerts.length > 6 ? h('p', { class: 'soft', style: 'margin:-6px 0 18px' }, `I jeszcze ${d.alerts.length - 6}. `, admin() && h('button', { class: 'btn', onclick: guard(async () => { await api('ack?id=all', { method: 'POST' }); go(false) }) }, 'Oznacz wszystkie jako sprawdzone')) : '',
     h('div', { class: 'now' },
       h('section', { class: 'panel map', 'aria-label': 'Mapa' }, mapEl.svg,
         h('div', { class: 'legend' }, ['attack', 'watch', 'normal', 'known'].map(v => h('span', {}, mark(v), `${VERDICT[v]}: ${nf.format(d.counts[v] || 0)}`)), !d.geo && h('span', {}, 'Brak bazy geolokalizacji'))),
@@ -268,8 +269,8 @@ async function viewIPs(ok) {
     h('section', { style: 'margin-top:28px' }, h('h2', {}, 'Moja książka adresowa'), h('p', { class: 'soft', style: 'margin:6px 0 14px' }, 'Pojedynczy adres albo cała sieć, np. 192.168.1.0/24.'),
       h('div', { class: 'two', style: 'margin:0;align-items:start' }, h('div', { class: 'panel' }, book.length ? table([
         { t: 'Nazwa', f: a => h('span', { class: 'cellname' }, h('b', {}, a.name), h('small', {}, a.ip)) }, { t: 'Grupa', f: a => a.group }, { t: 'Zaufany', f: a => a.trusted ? 'Zaufany' : '' },
-        { t: '', f: a => h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + a.name, onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + a.name); go(false) }) }, 'Usuń') }
-      ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), h('div', { class: 'panel pad' }, addrForm({}, true)))))
+        { t: '', f: a => admin() && h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + a.name, onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + a.name); go(false) }) }, 'Usuń') }
+      ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), admin() ? h('div', { class: 'panel pad' }, addrForm({}, true)) : '')))
   onLive = null
 }
 function addrForm(a, askIP, done) {
@@ -299,7 +300,7 @@ function codeChart(d) {
     const sum = b[2] + b[3] + b[4] + b[5]
     return tipOn(h('div', { class: 'col' }, h('div', { style: `height:${sum / top * 100}%` }, [5, 4, 3, 2].filter(c => b[c]).map(c => h('i', { class: 'c' + c, style: `flex-grow:${b[c]}` })))),
       () => [h('b', {}, `Żądania: ${nf.format(sum)}`), ...[2, 3, 4, 5].filter(c => b[c]).map(c => h('span', { style: 'display:block' }, `${CLASS[c][1]}: ${nf.format(b[c])}`)), h('span', {}, when(d.from + i * d.step))])
-  })), h('div', { class: 'axis solo' }, h('div', {}, Array.from({ length: n }, (_, i) => h('span', { style: `left:${i / (n - 1) * 100}%` }, i === n - 1 ? 'teraz' : t(d.from + span * i / (n - 1)))))), h('p', { class: 'soft num' }, `Najwięcej naraz: ${nf.format(top)}`))
+  })), h('div', { class: 'axis solo' }, h('div', {}, Array.from({ length: n }, (_, i) => h('span', { style: `left:${i / (n - 1) * 100}%` }, i === n - 1 ? 'teraz' : t(d.from + span * i / (n - 1)))))), h('p', { class: 'soft num' }, `Najwyższy słupek: ${nf.format(top)}`))
 }
 async function viewWeb(ok) {
   const d = await api(`web?h=${hrs}&code=${wCode}&site=${encodeURIComponent(wSite)}`)
@@ -379,12 +380,11 @@ async function viewSources(ok) {
       { t: 'Źródło', f: x => h('span', { class: 'cellname' }, h('b', {}, x.name), h('small', {}, x.agent)) }, { t: 'Rozpoznane jako', f: x => x.format || 'Nic o dostępie' }, { t: 'Linie', r: 1, l: 'linie', f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', f: x => nf.format(x.events) },
       { t: 'Nierozpoznane', f: x => x.lines > x.known ? h('details', {}, h('summary', {}, nf.format(x.lines - x.known) + ', pokaż przykład'), h('pre', {}, x.sample)) : '' }, { t: 'Ostatnio', f: x => when(x.last) }
     ], d.sources)) : '',
-    h('div', { class: 'two' },
+    admin() ? h('div', { class: 'two' },
       h('section', { class: 'panel pad' }, cmd('Dodaj Linuksa', `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${d.token}`, 'SSH, sudo, nginx, kontenery Dockera i otwarte połączenia. Agent znajdzie je sam.')),
       h('section', { class: 'panel pad' }, cmd('Dodaj Windows Server', `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${d.token}`, 'RDP, SSH, nieudane logowania i połączenia. Uruchom w PowerShellu jako administrator.')),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'))),
-      h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))),
-    h('p', { style: 'margin-top:22px' }, h('button', { class: 'btn plain', onclick: guard(async () => { await api('logout', { method: 'POST' }); showLogin() }) }, 'Wyloguj')))
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
   onLive = null
 }
 
@@ -403,17 +403,17 @@ async function paintIP() {
   const again = async () => { await paintIP(); go(false) }
   const kv = (l, f) => h('ul', { class: 'kv' }, l.map(f))
   const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || 'wynik nieznany'
-  $('#drawer').replaceChildren(
+  $('#drawer').replaceChildren(...kids([
     h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, i.name || i.ip), i.name ? h('p', { class: 'ip' }, i.ip) : ''), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
     h('div', { class: 'story' }, d.story.map(x => h('p', {}, x))),
     h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.verdict)}` })), h('span', { class: 'soft num' }, `Zagrożenie ${i.score}/100`)),
-    h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć') ? i.name : '', trusted: i.verdict === 'normal' || i.verdict === 'known' }, false, again)),
+    admin() && h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć') ? i.name : '', trusted: i.verdict === 'normal' || i.verdict === 'known' }, false, again)),
     t.lanes.length ? h('section', {}, h('h2', {}, 'Kiedy'), h('div', { class: 'panel' }, soloLane(t))) : '',
     d.conns.length ? h('section', {}, h('h2', {}, 'Podłączony teraz'), kv(d.conns, c => h('li', {}, h('span', {}, `${c.dir === 'in' ? 'Do' : 'Z'}: ${c.container || c.proc || 'nieznany program'} na ${c.agent}`), h('span', {}, `port ${c.port}`)))) : '',
     d.users.length ? h('section', {}, h('h2', {}, 'Konta'), kv(d.users, u => h('li', {}, h('span', {}, u.name), h('span', {}, res(u))))) : '',
     d.codes.length ? h('section', {}, h('h2', {}, 'Co odpowiedział serwer'), kv(d.codes, c => h('li', {}, h('span', {}, codeChip(c.code), ' ', c.text), h('span', {}, `${nf.format(c.n)}×`)))) : '',
     d.sites.length ? h('section', {}, h('h2', {}, 'Czego chciał od stron'), kv(d.sites, x => h('li', {}, h('span', {}, x.name), h('span', {}, `${nf.format(x.n)} żądań, odrzucone ${nf.format(x.fail)}`)))) : '',
-    h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}${e.code ? ` (${e.code})` : ''}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.')))
+    h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}${e.code ? ` (${e.code})` : ''}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.'))]))
 }
 function soloLane(t) { const l = lanes(t, 1); const w = l.querySelector('.who'); if (w) { w.remove(); l.querySelector('.lane').style.gridTemplateColumns = l.querySelector('.axis').style.gridTemplateColumns = 'minmax(0,1fr)'; l.querySelector('.axis>i').remove() } return l }
 function closeIP() { if ($('#drawer').hidden) return; $('#drawer').hidden = $('#shade').hidden = true; cur = ''; document.body.style.overflow = ''; tip.hidden = true; if (back?.isConnected) back.focus({ preventScroll: true }) }
@@ -428,21 +428,78 @@ $('#drawer').addEventListener('keydown', e => {
 })
 
 /* ---------- Start ---------- */
-let es
-function showLogin() {
+let es, me = {}
+const admin = () => me.role === 'admin'
+const ROLE = { admin: 'Admin', podglad: 'Podgląd' }
+const WHY = { rola: 'To konto nie ma dostępu do Portiera. Poproś admina o rolę w Keycloak.', niedostepny: 'Keycloak teraz nie odpowiada. Zaloguj się kontem lokalnym.', sso: 'Logowanie przez Keycloak się nie udało. Spróbuj jeszcze raz.' }
+const field = (t, a) => h('label', {}, t, h('input', { required: true, ...a }))
+const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) })
+function gate(...kids) { // ekran przed wejściem do panelu
   es?.close(); es = null; seq++; closeIP(); $('#top').hidden = true
-  if (main.querySelector('.login')) return
-  const err = h('p', { class: 'err', hidden: true, role: 'alert' })
-  const pw = h('input', { type: 'password', name: 'p', autocomplete: 'current-password', required: true })
-  main.replaceChildren(h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Portier'),
-    h('form', { onsubmit: async e => {
-      e.preventDefault()
-      const r = await fetch('api/login', { method: 'POST', body: JSON.stringify({ password: pw.value }) }).catch(() => null)
-      if (r?.ok) return start()
-      err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę.' : 'To nie to hasło. Wygenerowane hasło jest w logach serwera.'; err.hidden = false
-    } }, h('label', { class: 'sr', for: 'pw' }, 'Hasło'), (pw.id = 'pw', pw.placeholder = 'Hasło', pw), err, h('button', { class: 'btn main' }, 'Wejdź'))))
-  pw.focus()
+  main.replaceChildren(h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Portier'), kids))
+  main.querySelector('input')?.focus()
 }
+async function showLogin() {
+  if (main.querySelector('.login form[data-in]')) return
+  const why = location.hash.startsWith('#blad=') ? WHY[location.hash.slice(6)] : ''
+  if (why) history.replaceState(null, '', '#teraz')
+  const err = h('p', { class: 'err', hidden: !why, role: 'alert' }, why)
+  const code = h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, type: 'text' })
+  const codeL = h('label', { hidden: true }, 'Kod z aplikacji', code)
+  const f = h('form', { class: 'stackform', 'data-in': true }, field('Login', { type: 'text', name: 'user', autocomplete: 'username', autocapitalize: 'off' }), field('Hasło', { type: 'password', name: 'password', autocomplete: 'current-password' }), codeL, err, h('button', { class: 'btn main' }, 'Zaloguj'))
+  f.onsubmit = async e => {
+    e.preventDefault()
+    const r = await fetch('api/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) }).catch(() => null)
+    if (r?.ok) {
+      const { need } = await r.json()
+      if (need !== 'code') return start()
+      codeL.hidden = false; err.hidden = true; code.required = true; code.focus(); return
+    }
+    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
+    err.hidden = false; code.value = ''
+  }
+  gate(f)
+  const o = await fetch('api/options').then(r => r.json()).catch(() => ({}))
+  if (o.sso && f.isConnected) f.before(h('a', { class: 'btn', href: 'auth/start', style: 'text-align:center;text-decoration:none' }, 'Zaloguj przez Keycloak'), h('p', { class: 'soft', style: 'text-align:center' }, 'albo kontem lokalnym'))
+}
+async function mfaForm(done) {
+  const d = await post('mfa/start')
+  const f = h('form', { class: 'stackform' }, h('p', {}, 'Zeskanuj kod w aplikacji uwierzytelniającej, np. Aegis, Google Authenticator lub Bitwarden.'),
+    h('img', { class: 'qr', src: d.qr, alt: 'Kod QR do konfiguracji MFA', width: 220, height: 220 }), h('details', {}, h('summary', {}, 'Nie mogę zeskanować'), h('pre', {}, d.secret)),
+    field('Kod z aplikacji', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7 }), h('button', { class: 'btn main' }, 'Włącz MFA'))
+  f.onsubmit = guard(async e => { e.preventDefault(); await post('mfa/enable', { code: new FormData(f).get('code') }); toast('MFA włączone'); done() })
+  return f
+}
+const logout = guard(async () => { await post('logout'); closeAll(); showLogin() })
+function closeAll() { $('#drawer').hidden = $('#shade').hidden = true; cur = ''; document.body.style.overflow = '' }
+
+const openMe = guard(async () => {
+  const dr = $('#drawer')
+  me = await api('me')
+  const users = admin() ? await api('users') : []
+  const again = () => openMe()
+  const pw = h('form', { class: 'form' }, field('Obecne hasło', { type: 'password', name: 'old', autocomplete: 'current-password' }), field('Nowe hasło (min. 10 znaków)', { type: 'password', name: 'new', minlength: 10, autocomplete: 'new-password' }), h('div', { class: 'acts' }, h('button', { class: 'btn' }, 'Zmień hasło')))
+  pw.onsubmit = guard(async e => { e.preventDefault(); await post('password', Object.fromEntries(new FormData(pw))); pw.reset(); toast('Hasło zmienione') })
+  const nu = h('form', { class: 'form' }, field('Login', { type: 'text', name: 'name', autocapitalize: 'off', autocomplete: 'off' }), field('Hasło na start (min. 10 znaków)', { type: 'text', name: 'password', minlength: 10, autocomplete: 'off' }),
+    h('label', {}, 'Rola', h('select', { name: 'role' }, h('option', { value: 'podglad' }, 'Podgląd: tylko patrzy'), h('option', { value: 'admin' }, 'Admin: może wszystko'))), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Dodaj konto')))
+  nu.onsubmit = guard(async e => { e.preventDefault(); await post('users', Object.fromEntries(new FormData(nu))); toast('Konto dodane'); again() })
+  const act = (name, action, value, ask) => guard(async () => { if (ask && !confirm(ask)) return; await post('users', { name, action, value }, 'PATCH'); if (name === me.name && !me.sso) { closeAll(); return showLogin() } toast('Zapisano'); again() })
+  const mfaBox = h('div', {})
+  if (dr.hidden) { back = document.activeElement; history.pushState({ d: 1 }, '') }
+  cur = ''
+  dr.replaceChildren(
+    h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, me.name), h('p', { class: 'ip' }, `${ROLE[me.role]}${me.sso ? ', logowanie przez Keycloak' : ''}`)), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
+    h('p', { style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: logout }, 'Wyloguj')),
+    me.sso ? '' : h('section', {}, h('h2', {}, 'MFA'), me.mfa ? h('p', { class: 'soft' }, 'Włączone. Nowy telefon? Poproś admina o wyzerowanie MFA.') : mfaBox),
+    me.sso ? '' : h('section', {}, h('h2', {}, 'Hasło'), h('div', { class: 'panel pad' }, pw)),
+    admin() ? h('section', {}, h('h2', {}, 'Konta lokalne'), h('div', { class: 'panel' }, h('ul', { class: 'list users' }, users.map(u => h('li', {}, h('div', {}, h('b', {}, u.name), h('small', {}, u.mfa ? 'MFA włączone' : 'Bez MFA')),
+      h('select', { 'aria-label': 'Rola konta ' + u.name, onchange: async e => { await act(u.name, 'role', e.target.value)(); if (!dr.hidden) again() } }, Object.entries(ROLE).map(([k, n]) => h('option', { value: k, selected: k === u.role }, n))),
+      u.mfa ? h('button', { class: 'btn plain', onclick: act(u.name, 'mfa', '', `Wyzerować MFA konta ${u.name}? Ustawi je od nowa przy logowaniu.`) }, 'Wyzeruj MFA') : '',
+      h('button', { class: 'btn plain', onclick: act(u.name, 'delete', '', `Usunąć konto ${u.name}?`) }, 'Usuń')))))) : '',
+    admin() ? h('section', {}, h('h2', {}, 'Nowe konto'), h('div', { class: 'panel pad' }, nu)) : '')
+  if (!me.mfa && !me.sso) mfaBox.append(h('button', { class: 'btn main', onclick: guard(async () => mfaBox.replaceChildren(await mfaForm(again))) }, 'Włącz MFA'))
+  dr.hidden = $('#shade').hidden = false; document.body.style.overflow = 'hidden'; dr.focus()
+})
 function connect() {
   es?.close(); es = new EventSource('api/stream')
   const l = $('#live')
@@ -451,10 +508,14 @@ function connect() {
   es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; onLive?.(m) }
 }
 async function start() {
+  try { me = await api('me') } catch (e) { if (e.message !== 'auth') toast('Brak połączenia z serwerem'); return }
+  if (me.setup) return guard(async () => gate(h('p', { class: 'soft' }, 'Jeszcze jedno zabezpieczenie: kod z telefonu przy logowaniu.'), await mfaForm(start)))()
+  main.replaceChildren(); $('#me').textContent = me.name
   $('#top').hidden = false; view = ''
   await go(); if (!$('#top').hidden) connect()
 }
 $('#nav').append(...VIEWS.map(([id, n, ic]) => h('a', { href: '#' + id }, icon(ic), n)))
+$('#me').onclick = openMe
 $('#range').onchange = e => { hrs = +e.target.value; go(false) }
 addEventListener('hashchange', () => go())
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#top').hidden) go(false) })

@@ -47,16 +47,14 @@ func same(a, b string) bool {
 }
 
 type Server struct {
-	st       *Store
-	book     *Book
-	password string
-	token    string
-	demo     bool
-	home     []float64
-	mu       sync.Mutex
-	sessions map[string]time.Time
-	fails    []time.Time
-	clients  map[chan []byte]bool
+	st      *Store
+	book    *Book
+	auth    *Auth
+	token   string
+	demo    bool
+	home    []float64
+	mu      sync.Mutex
+	clients map[chan []byte]bool
 }
 
 func runServer(demo bool) error {
@@ -86,10 +84,9 @@ func runServer(demo bool) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{st: st, book: book, demo: demo, sessions: map[string]time.Time{}, clients: map[chan []byte]bool{}}
-	if s.password = env("PORTIER_PASSWORD", ""); s.password == "" {
-		s.password = st.KV("password", func() string { return randHex(8) })
-		log.Printf("Hasło do panelu (wygenerowane): %s", s.password)
+	s := &Server{st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
+	if s.auth, err = NewAuth(st.db, demo); err != nil {
+		return err
 	}
 	s.token = env("PORTIER_TOKEN", "")
 	if s.token == "" {
@@ -185,17 +182,6 @@ func reply(w http.ResponseWriter, v any, err error) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func (s *Server) authed(r *http.Request) bool {
-	c, err := r.Cookie("portier")
-	if err != nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t, ok := s.sessions[c.Value]
-	return ok && time.Now().Before(t)
-}
-
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
 	web, _ := fs.Sub(assets, "web")
@@ -206,23 +192,36 @@ func (s *Server) routes() http.Handler {
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 	m.HandleFunc("POST /api/ingest", s.ingest)
-	m.HandleFunc("POST /api/login", s.login)
+	m.HandleFunc("POST /api/login", s.auth.login)
+	m.HandleFunc("GET /auth/start", s.auth.oidcStart)
+	m.HandleFunc("GET /auth/callback", s.auth.oidcCallback)
 	m.HandleFunc("GET /dl/{f}", s.download)
 
-	api := func(pat string, f func(*http.Request) (any, error)) {
+	type handler func(*http.Request, *Session) (any, error)
+	guard := func(pat string, allow func(*Session) bool, f handler) {
 		m.HandleFunc(pat, func(w http.ResponseWriter, r *http.Request) {
-			if !s.authed(r) {
+			ses := s.auth.session(r)
+			if ses == nil {
 				w.WriteHeader(401)
 				return
 			}
-			// ciasteczko ma SameSite=Strict; nagłówek domyka ochronę przed cudzymi formularzami
-			if r.Method != "GET" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-				w.WriteHeader(415)
+			if !allow(ses) {
+				w.WriteHeader(403)
+				fmt.Fprint(w, `{"error":"Nie masz do tego uprawnień"}`)
 				return
 			}
-			v, err := f(r)
+			v, err := f(r, ses)
 			reply(w, v, err)
 		})
+	}
+	// anyone: także w trakcie ustawiania MFA; user i api: obie role; admin: tylko admin
+	anyone := func(pat string, f handler) { guard(pat, func(*Session) bool { return true }, f) }
+	user := func(pat string, f handler) { guard(pat, func(x *Session) bool { return !x.Setup }, f) }
+	admin := func(pat string, f handler) {
+		guard(pat, func(x *Session) bool { return !x.Setup && x.Role == roleAdmin }, f)
+	}
+	api := func(pat string, f func(*http.Request) (any, error)) {
+		user(pat, func(r *http.Request, _ *Session) (any, error) { return f(r) })
 	}
 	api("GET /api/state", s.state)
 	api("GET /api/timeline", s.timeline)
@@ -232,19 +231,23 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/web", s.web)
 	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
-	api("GET /api/sources", func(r *http.Request) (any, error) {
+	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {
 		a, b := s.st.Sources()
-		return map[string]any{"sources": a, "agents": b, "token": s.token}, nil
+		out := map[string]any{"sources": a, "agents": b}
+		if x.Role == roleAdmin {
+			out["token"] = s.token
+		}
+		return out, nil
 	})
-	api("PUT /api/addresses", func(r *http.Request) (any, error) {
+	admin("PUT /api/addresses", func(r *http.Request, _ *Session) (any, error) {
 		var a Address
 		if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<16)).Decode(&a); err != nil {
 			return nil, err
 		}
 		return "ok", s.book.Put(a)
 	})
-	api("DELETE /api/addresses", func(r *http.Request) (any, error) { return "ok", s.book.Delete(r.URL.Query().Get("ip")) })
-	api("POST /api/ack", func(r *http.Request) (any, error) {
+	admin("DELETE /api/addresses", func(r *http.Request, _ *Session) (any, error) { return "ok", s.book.Delete(r.URL.Query().Get("ip")) })
+	admin("POST /api/ack", func(r *http.Request, _ *Session) (any, error) {
 		id := r.URL.Query().Get("id")
 		q := `UPDATE alerts SET ack=1 WHERE id=?`
 		if id == "all" {
@@ -253,56 +256,74 @@ func (s *Server) routes() http.Handler {
 		_, err := s.st.db.Exec(q, id)
 		return "ok", err
 	})
-	api("POST /api/logout", func(r *http.Request) (any, error) {
-		c, _ := r.Cookie("portier")
-		s.mu.Lock()
-		delete(s.sessions, c.Value)
-		s.mu.Unlock()
-		return "ok", nil
+	m.HandleFunc("GET /api/options", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]bool{"sso": s.auth.issuer != ""}, nil)
+	})
+	anyone("GET /api/me", func(r *http.Request, x *Session) (any, error) {
+		var mfa bool
+		if !x.SSO {
+			if err := s.st.db.QueryRow(`SELECT totp_on FROM users WHERE name=?`, x.Name).Scan(&mfa); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"name": x.Name, "role": x.Role, "sso": x.SSO, "setup": x.Setup, "mfa": mfa}, nil
+	})
+	anyone("POST /api/logout", func(r *http.Request, x *Session) (any, error) {
+		_, err := s.st.db.Exec(`DELETE FROM sessions WHERE id=?`, x.key)
+		return "ok", err
+	})
+	anyone("POST /api/mfa/start", func(r *http.Request, x *Session) (any, error) { return s.auth.mfaStart(x) })
+	anyone("POST /api/mfa/enable", func(r *http.Request, x *Session) (any, error) {
+		var in struct{ Code string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.auth.mfaEnable(x, in.Code)
+	})
+	user("POST /api/password", func(r *http.Request, x *Session) (any, error) {
+		var in struct{ Old, New string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.auth.changePassword(x, in.Old, in.New)
+	})
+	admin("GET /api/users", func(r *http.Request, _ *Session) (any, error) { return s.auth.users() })
+	admin("POST /api/users", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ Name, Password, Role string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.auth.addUser(in.Name, in.Password, in.Role)
+	})
+	admin("PATCH /api/users", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ Name, Action, Value string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		switch in.Action {
+		case "role":
+			if !validRole(in.Value) {
+				return nil, fmt.Errorf("nieznana rola")
+			}
+			return "ok", s.auth.changeUser(`UPDATE users SET role=? WHERE name=?`, in.Value, in.Name)
+		case "mfa":
+			return "ok", s.auth.changeUser(`UPDATE users SET totp='',totp_on=0,last_step=0 WHERE name=?`, in.Name)
+		case "delete":
+			return "ok", s.auth.changeUser(`DELETE FROM users WHERE name=?`, in.Name)
+		}
+		return nil, fmt.Errorf("nieznana operacja")
 	})
 	m.HandleFunc("GET /api/stream", s.stream)
 
+	// odrzuca zmiany wysyłane przez cudze strony (CSRF); agenci nie są przeglądarkami i przechodzą
+	safe := http.NewCrossOriginProtection().Handler(m)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		m.ServeHTTP(w, r)
+		safe.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Password string }
-	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	keep := s.fails[:0]
-	for _, t := range s.fails {
-		if now.Sub(t) < time.Minute {
-			keep = append(keep, t)
-		}
-	}
-	s.fails = keep
-	if len(s.fails) >= 10 {
-		w.WriteHeader(429)
-		return
-	}
-	if !same(in.Password, s.password) {
-		s.fails = append(s.fails, now)
-		w.WriteHeader(403)
-		return
-	}
-	for k, t := range s.sessions {
-		if now.After(t) {
-			delete(s.sessions, k)
-		}
-	}
-	id := randHex(32)
-	s.sessions[id] = now.Add(30 * 24 * time.Hour)
-	http.SetCookie(w, &http.Cookie{Name: "portier", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", MaxAge: 30 * 86400})
-	fmt.Fprint(w, `"ok"`)
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +366,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
-	if !s.authed(r) {
+	if x := s.auth.session(r); x == nil || x.Setup {
 		w.WriteHeader(401)
 		return
 	}
@@ -377,7 +398,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case d := <-c:
 			fmt.Fprintf(w, "data: %s\n\n", d)
 		case <-tick.C:
-			if !s.authed(r) {
+			if s.auth.session(r) == nil {
 				return
 			}
 			fmt.Fprint(w, ": ping\n\n")

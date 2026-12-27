@@ -21,8 +21,13 @@ func main() {
 		err = runServer(true)
 	case "agent":
 		err = runAgent()
+	case "reset":
+		if len(os.Args) != 3 {
+			log.Fatal("Użycie: portier reset LOGIN")
+		}
+		err = resetAccount(os.Args[2])
 	default:
-		fmt.Println("Użycie: portier server | agent | demo")
+		fmt.Println("Użycie: portier server | agent | demo | reset LOGIN")
 		os.Exit(2)
 	}
 	if err != nil {

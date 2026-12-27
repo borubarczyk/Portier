@@ -1,7 +1,19 @@
 package main
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"github.com/pquerna/otp/totp"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,5 +221,192 @@ func TestWebCodes(t *testing.T) {
 	c, err := s.codes("ip=?", "203.0.113.9")
 	if err != nil || len(c) != 4 || c[0].Code != 200 || c[0].N != 2 {
 		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func panel(t *testing.T) (*Server, *httptest.Server) {
+	s := testStore(t)
+	a, err := NewAuth(s.db, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{st: s, book: s.book, auth: a, token: "tajny", clients: map[chan []byte]bool{}}
+	h := httptest.NewServer(srv.routes())
+	t.Cleanup(h.Close)
+	return srv, h
+}
+
+type browser struct {
+	t *testing.T
+	c *http.Client
+	u string
+}
+
+func newBrowser(t *testing.T, u string) *browser {
+	j, _ := cookiejar.New(nil)
+	return &browser{t, &http.Client{Jar: j}, u}
+}
+
+func (b *browser) do(method, path, body string) (int, string) {
+	b.t.Helper()
+	rq, _ := http.NewRequest(method, b.u+path, strings.NewReader(body))
+	rs, err := b.c.Do(rq)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer rs.Body.Close()
+	x, _ := io.ReadAll(rs.Body)
+	return rs.StatusCode, string(x)
+}
+
+func TestLoginMFARoles(t *testing.T) {
+	t.Setenv("PORTIER_PASSWORD", "haslo-startowe")
+	srv, h := panel(t)
+	b := newBrowser(t, h.URL)
+	want := func(b *browser, code int, method, path, body string) string {
+		t.Helper()
+		c, x := b.do(method, path, body)
+		if c != code {
+			t.Fatalf("%s %s: %d zamiast %d: %s", method, path, c, code, x)
+		}
+		return x
+	}
+	want(b, 401, "GET", "/api/state", "")
+	want(b, 403, "POST", "/api/login", `{"user":"admin","password":"zle"}`)
+	if x := want(b, 200, "POST", "/api/login", `{"user":"Admin","password":"haslo-startowe"}`); !strings.Contains(x, "setup") {
+		t.Fatal(x)
+	}
+	// samo hasło nie wystarcza: do czasu ustawienia MFA nic nie widać
+	want(b, 403, "GET", "/api/state", "")
+	want(b, 403, "GET", "/api/users", "")
+	want(b, 403, "POST", "/api/password", `{"old":"haslo-startowe","new":"inne-dlugie-haslo"}`)
+	want(b, 401, "GET", "/api/stream", "")
+	var q struct{ Secret string }
+	json.Unmarshal([]byte(want(b, 200, "POST", "/api/mfa/start", "")), &q)
+	want(b, 400, "POST", "/api/mfa/enable", `{"code":"000000"}`)
+	code, _ := totp.GenerateCode(q.Secret, time.Now())
+	want(b, 200, "POST", "/api/mfa/enable", `{"code":"`+code+`"}`)
+	want(b, 200, "GET", "/api/state", "")
+	want(b, 400, "POST", "/api/mfa/start", "") // włączonego MFA nie da się podmienić
+
+	c := newBrowser(t, h.URL)
+	if x := want(c, 200, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe"}`); !strings.Contains(x, "code") {
+		t.Fatal(x)
+	}
+	want(c, 401, "GET", "/api/state", "")
+	want(c, 403, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe","code":"`+code+`"}`) // kod już zużyty
+	next, _ := totp.GenerateCode(q.Secret, time.Now().Add(30*time.Second))
+	want(c, 200, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe","code":"`+next+`"}`)
+	want(c, 200, "GET", "/api/state", "")
+
+	// podgląd widzi, ale nie zmienia i nie zna tokenu agentów
+	want(b, 400, "POST", "/api/users", `{"name":"ola","password":"krotkie","role":"podglad"}`)
+	want(b, 200, "POST", "/api/users", `{"name":"ola","password":"dlugie-haslo-oli","role":"podglad"}`)
+	if _, err := srv.st.db.Exec(`UPDATE users SET totp_on=0 WHERE name='ola'`); err != nil {
+		t.Fatal(err)
+	}
+	srv.auth.mfa = false
+	v := newBrowser(t, h.URL)
+	want(v, 200, "POST", "/api/login", `{"user":"ola","password":"dlugie-haslo-oli"}`)
+	want(v, 200, "GET", "/api/state", "")
+	if x := want(v, 200, "GET", "/api/sources", ""); strings.Contains(x, "tajny") {
+		t.Fatal("podgląd dostał token")
+	}
+	if x := want(b, 200, "GET", "/api/sources", ""); !strings.Contains(x, "tajny") {
+		t.Fatal("admin nie dostał tokenu")
+	}
+	for _, x := range [][3]string{{"PUT", "/api/addresses", `{"ip":"1.1.1.1","name":"x"}`}, {"DELETE", "/api/addresses?ip=1.1.1.1", ""}, {"POST", "/api/ack?id=all", ""}, {"GET", "/api/users", ""}, {"POST", "/api/users", "{}"}, {"PATCH", "/api/users", `{"name":"ola","action":"role","value":"admin"}`}} {
+		want(v, 403, x[0], x[1], x[2])
+	}
+	want(b, 400, "PATCH", "/api/users", `{"name":"admin","action":"delete"}`) // ostatni admin
+	want(b, 200, "GET", "/api/state", "")
+	want(b, 200, "PATCH", "/api/users", `{"name":"ola","action":"delete"}`)
+	want(v, 401, "GET", "/api/state", "")
+
+	// żądanie z cudzej strony
+	rq, _ := http.NewRequest("POST", h.URL+"/api/ack?id=all", nil)
+	rq.Header.Set("Origin", "https://zly.example")
+	if rs, _ := b.c.Do(rq); rs.StatusCode != 403 {
+		t.Fatal(rs.StatusCode)
+	}
+	// zgadywanie
+	g := newBrowser(t, h.URL)
+	last := 0
+	for i := 0; i < 11; i++ {
+		last, _ = g.do("POST", "/api/login", `{"user":"nikt","password":"x"}`)
+	}
+	if last != 429 {
+		t.Fatal(last)
+	}
+}
+
+// Udawany Keycloak: role tylko w access tokenie, tak jak domyślnie w prawdziwym.
+func TestOIDC(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	b64 := base64.RawURLEncoding.EncodeToString
+	var iss *httptest.Server
+	role, nonce, challenge := "portier-podglad", "", ""
+	sign := func(c map[string]any) string {
+		c["iss"], c["sub"], c["exp"], c["iat"] = iss.URL, "u1", time.Now().Add(time.Hour).Unix(), time.Now().Unix()
+		p, _ := json.Marshal(c)
+		m := b64([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + b64(p)
+		d := sha256.Sum256([]byte(m))
+		sg, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, d[:])
+		return m + "." + b64(sg)
+	}
+	mux := http.NewServeMux()
+	js := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		js(w, map[string]any{"issuer": iss.URL, "authorization_endpoint": iss.URL + "/auth", "token_endpoint": iss.URL + "/token", "jwks_uri": iss.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
+		js(w, map[string]any{"keys": []any{map[string]string{"kty": "RSA", "kid": "k", "alg": "RS256", "use": "sig", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes())}}})
+	})
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		nonce, challenge = q.Get("nonce"), q.Get("code_challenge")
+		http.Redirect(w, r, q.Get("redirect_uri")+"?code=c&state="+url.QueryEscape(q.Get("state")), 302)
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		d := sha256.Sum256([]byte(r.FormValue("code_verifier")))
+		if b64(d[:]) != challenge {
+			w.WriteHeader(400)
+			return
+		}
+		js(w, map[string]any{"token_type": "Bearer", "access_token": sign(map[string]any{"aud": "account", "realm_access": map[string]any{"roles": []string{role}}}),
+			"id_token": sign(map[string]any{"aud": "portier", "nonce": nonce, "preferred_username": "borys"})})
+	})
+	iss = httptest.NewServer(mux)
+	defer iss.Close()
+	t.Setenv("OIDC_ISSUER", iss.URL)
+	t.Setenv("OIDC_CLIENT_ID", "portier")
+	t.Setenv("PORTIER_PUBLIC_URL", "http://tymczasowy")
+	srv, h := panel(t)
+	srv.auth.oidcCfg.RedirectURL = h.URL + "/auth/callback"
+
+	b := newBrowser(t, h.URL)
+	b.do("GET", "/auth/start", "")
+	if _, x := b.do("GET", "/api/me", ""); !strings.Contains(x, `"role":"podglad"`) || !strings.Contains(x, `"borys"`) {
+		t.Fatal(x)
+	}
+	role = "portier-admin"
+	b.do("GET", "/auth/start", "")
+	if c, x := b.do("GET", "/api/users", ""); c != 200 {
+		t.Fatal(c, x)
+	}
+	role = "inna"
+	n := newBrowser(t, h.URL)
+	n.do("GET", "/auth/start", "")
+	if c, _ := n.do("GET", "/api/me", ""); c != 401 {
+		t.Fatal("wpuszczono bez roli", c)
+	}
+	// podstawiona odpowiedź bez rozpoczętego logowania
+	f := newBrowser(t, h.URL)
+	f.do("GET", "/auth/callback?code=c&state=x", "")
+	if c, _ := f.do("GET", "/api/me", ""); c != 401 {
+		t.Fatal(c)
 	}
 }
