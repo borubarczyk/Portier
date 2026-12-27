@@ -52,6 +52,7 @@ type Server struct {
 	ntfy     *Ntfy
 	updates  *Updates
 	certs    *Certs
+	weekMu   sync.Mutex // jeden raport tygodniowy naraz
 	mu       sync.Mutex
 	clients  map[chan []byte]bool
 }
@@ -110,6 +111,7 @@ func Run(demo bool) error {
 	retention := func() time.Duration { return time.Duration(cfg().Days) * 24 * time.Hour }
 	if demo {
 		st.lists.demo(time.Now())
+		demoWeeks(st, time.Now())
 		go runDemo(ctx, st, book)
 		go st.net.demo(ctx)
 		if err := s.certs.demoData(time.Now()); err != nil {
@@ -146,6 +148,7 @@ func Run(demo bool) error {
 		go s.certs.watch()
 		go s.updates.watch(ctx)
 	}
+	go s.weeklyReports(ctx)
 	go func() {
 		for {
 			select {
@@ -534,6 +537,16 @@ func (s *Server) routes() http.Handler {
 		}
 		return "ok", s.ntfy.Push(x.Title, x.text(), 3)
 	})
+	user("GET /api/reports", func(*http.Request, *Session) (any, error) { return s.weeklyView(time.Now()) })
+	admin("POST /api/reports", func(*http.Request, *Session) (any, error) { return s.weeklyNow(time.Now()) })
+	admin("POST /api/config/reports", func(r *http.Request, _ *Session) (any, error) {
+		var c weeklyConfig
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.saveWeekly(c)
+	})
+	m.HandleFunc("GET /api/reports/{f}", s.weeklyDownload)
 	// kto o co pytał to dane domowników, więc tylko dla admina
 	admin("GET /api/dns", func(r *http.Request, _ *Session) (any, error) {
 		return s.st.dnsTop(cleanIP(r.URL.Query().Get("ip")), since(r), 60)

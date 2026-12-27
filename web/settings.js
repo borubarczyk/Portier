@@ -4,6 +4,7 @@ import { chain } from './details.js'
 import { certSettings } from './certs.js'
 import { threatSettings } from './threats.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
+import { reports } from './raporty.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
 const short = v => v.length > 12 ? v.slice(0, 7) : v
@@ -76,6 +77,7 @@ const SECTIONS = {
     card('Kopie zapasowe', 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj pliki w bezpiecznym miejscu, bo zawierają dane do logowania.', h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią')),
       d.backup_keep ? h('p', { class: 'soft note-s' }, `Codzienna kopia ustawień trafia do ${d.backup_dir}, zostaje ${d.backup_keep} ostatnich.`) : h('p', { class: 'soft note-s' }, 'Codzienna kopia jest wyłączona (PORTIER_BACKUP).'), d.backups.length ? table('bak', [{ t: 'Plik', s: x => x.name, f: x => x.name }, { t: 'Rozmiar', r: 1, s: x => x.bytes, f: x => size(x.bytes) }, { t: 'Utworzona', s: x => x.ts, f: x => exact(x.ts) }], d.backups, null, 5) : null)]
   }],
+  raporty: ['Raporty', false, () => reports(card)],
   kafelek: ['Strona domowa', true, async () => [card('Kafelek dla Homepage', '', tilePanel())]],
   aktualizacje: ['Aktualizacje', true, async () => {
     const [u, g] = await Promise.all([api('update'), api('general')]), run = u.state === 'trwa', own = u.version.length !== 40, cmd = 'git pull && docker compose pull && docker compose up -d'

@@ -204,6 +204,8 @@ Alarmy trafiają do panelu, a po podłączeniu ntfy w „Ustawieniach” także 
 
 **Raport dzienny** przychodzi na ntfy o 8:00; godzinę zmienisz w „Ustawieniach”. Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
 
+**Raport tygodniowy (PDF)** powstaje sam w każdy poniedziałek o 8:00 i obejmuje siedem poprzednich dni. Jest napisany dla osoby nietechnicznej: ogólna ocena, najważniejsze liczby w porównaniu z poprzednim tygodniem, alarmy, logowania z nowych miejsc, najgroźniejsze adresy, usługi otwarte na internet i lista rzeczy do zrobienia. Pobierzesz go w „Ustawieniach” → „Raporty”; tam też zmienisz dzień i godzinę albo utworzysz raport od razu. Pliki leżą w `data/raporty`, po 12 ostatnich. Gdy podłączone jest ntfy, przychodzi krótkie powiadomienie. Sam plik trafi na telefon tylko, gdy to włączysz, bo zawiera adresy i nazwy kont. Raport pominięty przez wyłączony serwer powstanie po jego uruchomieniu.
+
 ## Warto wiedzieć
 
 - **Nie wystawiaj portu 8099 do internetu.** Używaj go w sieci lokalnej, przez VPN albo przez proxy z HTTPS. Panel pokazuje wrażliwe dane i token agentów.

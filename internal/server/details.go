@@ -328,6 +328,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{ownAlert + "devices|", "Wiele nowych urządzeń", "Naraz pojawiło się więcej niż 5 urządzeń, których nie było na liście."},
 	{ownAlert + "cert|", "Certyfikat strony", "Portier raz na dobę czyta certyfikat strony. Alarmuje 21, 7 i 1 dzień przed końcem, po wygaśnięciu oraz gdy certyfikat jest wystawiony na inną nazwę. Przy certyfikatach krótszych niż 84 dni progi są odpowiednio mniejsze. Każdy próg zgłasza się raz, a alarm zamyka się sam po odnowieniu."},
 	{ownAlert + "backup|", "Nieudana kopia", "Codzienna kopia ustawień zakończyła się błędem."},
+	{ownAlert + "weekly|", "Nieudany raport", "Raport tygodniowy nie powstał z powodu błędu. Portier próbuje ponownie co 15 minut."},
 }
 
 func alertKind(key string) (name, why string) {
