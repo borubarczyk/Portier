@@ -30,6 +30,7 @@ const vlabel = v => h('span', { class: 'v' }, mark(v), VERDICT[v] || VERDICT.nor
 const ICON = {
   now: 'M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0M12 7.5V12l3 2', time: 'M4 7h9M7 12h13M4 17h7', people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M3 20c0-3.6 2.6-6 6-6s6 2.4 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M17.5 14.5c2.2.7 3.5 2.8 3.5 5.5',
   key: 'M14.5 4a5.5 5.5 0 1 1-4.9 8L4 17.5V20h3v-2h2v-2h2l1.2-1.6M16 8.5h.01', link: 'M4 8h13l-3.5-3.5M20 16H7l3.5 3.5', plug: 'M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4',
+  globe: 'M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16',
   close: 'M6 6l12 12M18 6L6 18', warn: 'M12 4L2.8 19.5h18.4zM12 10v4.5M12 17v.01'
 }
 const icon = n => s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICON[n] }))
@@ -77,7 +78,7 @@ function tipOn(el, make) {
   return el
 }
 
-const VIEWS = [['teraz', 'Teraz', 'now', viewNow], ['os', 'Oś czasu', 'time', viewTime], ['adresy', 'Adresy', 'people', viewIPs], ['logowania', 'Logowania', 'key', viewLogins], ['polaczenia', 'Połączenia', 'link', viewConns], ['zrodla', 'Źródła', 'plug', viewSources]]
+const VIEWS = [['teraz', 'Teraz', 'now', viewNow], ['os', 'Oś czasu', 'time', viewTime], ['adresy', 'Adresy', 'people', viewIPs], ['strony', 'Strony', 'globe', viewWeb], ['logowania', 'Logowania', 'key', viewLogins], ['polaczenia', 'Połączenia', 'link', viewConns], ['zrodla', 'Źródła', 'plug', viewSources]]
 const main = $('#main')
 let view = '', seq = 0, hrs = 24, onLive = null, liveTimer = 0
 
@@ -95,7 +96,7 @@ const go = guard(async (fresh = true) => {
   if (changed) { onLive = null; if (fresh) scrollTo(0, 0) }
   await v[3](() => my === seq)
 })
-const later = () => { if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = 0; if (!document.hidden && !main.contains(document.activeElement?.closest?.('input'))) go(false) }, 6000) }
+const later = () => { if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = 0; if (!document.hidden && !main.contains(document.activeElement?.closest?.('input,select'))) go(false) }, 6000) }
 
 /* ---------- Teraz ---------- */
 let world, mapEl, home = null, pts = new Map()
@@ -139,18 +140,20 @@ function fly(e) {
     if (d > 2) add(s('path', { class: 'arc', pathLength: 1, 'stroke-dasharray': 1, stroke: c, d: `M${x} ${y}Q${(x + hx) / 2} ${(y + hy) / 2 - d * .28} ${hx} ${hy}` }))
   }
 }
+// kod HTTP: kolor kropki mówi o grupie, sam numer jest zawsze widoczny
+const codeChip = (c, t) => h('span', { class: 'code', title: t || null }, h('i', { class: 'c' + Math.floor(c / 100), 'aria-hidden': 'true' }), String(c))
 const evName = e => e.name || e.ip || e.user || e.agent
 function evRow(e, isNew) {
   const b = h('button', { class: 'ev', onclick: () => e.ip ? openIP(e.ip) : null },
     mark(e.verdict), h('b', {}, evName(e), !e.name && e.cc ? h('span', { class: 'soft' }, ' ' + country(e.cc)) : null),
     h('time', {}, new Date(e.ts).toDateString() === new Date().toDateString() ? clock(e.ts) : when(e.ts)),
-    h('span', { class: 'tx' }, e.text, e.times > 1 ? h('span', { class: 'x' }, ` ×${e.times}`) : null, e.agent ? ` · ${e.agent}` : ''))
+    h('span', { class: 'tx' }, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? h('span', { class: 'x' }, ` ×${e.times}`) : null, e.agent ? ` · ${e.agent}` : ''))
   return h('li', { class: isNew ? 'new' : '' }, b)
 }
 function merge(list) { // kolejne takie same zdarzenia w jednym wierszu
   const out = []
   for (const e of list) {
-    const l = out.slice(-6).find(x => x.ip === e.ip && x.text === e.text && x.agent === e.agent)
+    const l = out.slice(-6).find(x => x.ip === e.ip && x.text === e.text && x.status === e.status && x.agent === e.agent)
     if (l) l.times++; else out.push({ ...e, times: 1 })
   }
   return out
@@ -285,6 +288,53 @@ function addrForm(a, askIP, done) {
   return f
 }
 
+/* ---------- Strony: kody odpowiedzi ---------- */
+const CLASS = { 2: ['2xx', 'Udane'], 3: ['3xx', 'Przekierowane'], 4: ['4xx', 'Odrzucone'], 5: ['5xx', 'Błąd serwera'] }
+let wCode = 0, wSite = ''
+function codeChart(d) {
+  const W = d.chart.length, top = Math.max(1, ...d.chart.map(b => b[2] + b[3] + b[4] + b[5]))
+  const span = d.step * W, t = x => { const a = new Date(x); return span > 2 * 864e5 ? `${a.getDate()}.${p2(a.getMonth() + 1)}` : `${p2(a.getHours())}:${p2(a.getMinutes())}` }
+  const n = innerWidth < 860 ? 3 : 7
+  return h('div', { class: 'codes' }, h('div', { class: 'cols', role: 'img', 'aria-label': 'Kody odpowiedzi w czasie, te same liczby są w tabeli poniżej' }, d.chart.map((b, i) => {
+    const sum = b[2] + b[3] + b[4] + b[5]
+    return tipOn(h('div', { class: 'col' }, h('div', { style: `height:${sum / top * 100}%` }, [5, 4, 3, 2].filter(c => b[c]).map(c => h('i', { class: 'c' + c, style: `flex-grow:${b[c]}` })))),
+      () => [h('b', {}, `Żądania: ${nf.format(sum)}`), ...[2, 3, 4, 5].filter(c => b[c]).map(c => h('span', { style: 'display:block' }, `${CLASS[c][1]}: ${nf.format(b[c])}`)), h('span', {}, when(d.from + i * d.step))])
+  })), h('div', { class: 'axis solo' }, h('div', {}, Array.from({ length: n }, (_, i) => h('span', { style: `left:${i / (n - 1) * 100}%` }, i === n - 1 ? 'teraz' : t(d.from + span * i / (n - 1)))))), h('p', { class: 'soft num' }, `Najwięcej naraz: ${nf.format(top)}`))
+}
+async function viewWeb(ok) {
+  const d = await api(`web?h=${hrs}&code=${wCode}&site=${encodeURIComponent(wSite)}`)
+  if (!ok()) return
+  const sum = c => d.codes.filter(x => Math.floor(x.code / 100) === c).reduce((a, x) => a + x.n, 0)
+  const pickCode = c => { wCode = wCode === c ? 0 : c; go(false) }
+  const known = wCode >= 100 && d.codes.find(x => x.code === wCode)
+  const names = d.sites.map(x => x.name)
+  if (wSite && !names.includes(wSite)) names.unshift(wSite)
+  const sel = h('select', { 'aria-label': 'Strona', onchange: e => { wSite = e.target.value; e.target.blur(); go(false) } }, h('option', { value: '' }, 'Wszystkie strony'), names.map(x => h('option', { value: x, selected: x === wSite }, x)))
+  const list = h('ul', { class: 'list', style: 'padding-bottom:10px' })
+  let reqs = d.requests
+  const paint = k => list.replaceChildren(...reqs.slice(0, 100).map((e, i) => h('li', { class: i < k ? 'new' : '' }, h('button', { class: 'req', onclick: () => openIP(e.ip) },
+    codeChip(e.status), h('b', {}, e.target + e.path), h('time', {}, new Date(e.ts).toDateString() === new Date().toDateString() ? clock(e.ts) : when(e.ts)),
+    h('span', { class: 'tx' }, `${e.code} · ${e.method || '?'} · ${evName(e)}${!e.name && e.cc ? ', ' + country(e.cc) : ''}`)))))
+  paint(0)
+  main.replaceChildren(head('Strony', 'Co serwer odpowiedział na każde żądanie.'),
+    h('div', { class: 'filters' }, sel, h('div', { class: 'seg' }, h('button', { 'aria-pressed': String(!wCode), onclick: () => { wCode = 0; go(false) } }, 'Wszystkie'),
+      [2, 3, 4, 5].map(c => h('button', { 'aria-pressed': String(wCode === c || Math.floor(wCode / 100) === c), onclick: () => pickCode(c) }, h('span', { class: 'code' }, h('i', { class: 'c' + c, 'aria-hidden': 'true' }), `${CLASS[c][1]} ${CLASS[c][0]}: ${nf.format(sum(c))}`))))),
+    d.codes.length ? h('section', { class: 'panel' }, codeChart(d)) : '',
+    h('div', { class: 'two web' },
+      h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, wCode ? `Żądania: ${wCode < 10 ? CLASS[wCode][1].toLowerCase() : wCode + (known ? ', ' + known.text.toLowerCase() : '')}` : 'Ostatnie żądania'), wCode ? h('button', { class: 'btn plain', onclick: () => { wCode = 0; go(false) } }, 'Pokaż wszystkie') : ''), reqs.length ? list : empty('Brak takich żądań w tym okresie.')),
+      h('div', { class: 'stack' },
+        h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kody')), d.codes.length ? h('ul', { class: 'list', style: 'padding-bottom:10px' }, d.codes.map(c => h('li', {}, h('button', { class: 'pick', 'aria-pressed': String(wCode === c.code), onclick: () => pickCode(c.code) }, codeChip(c.code), h('span', {}, c.text), h('b', { class: 'num' }, nf.format(c.n)))))) : empty('Jeszcze nikt nie odwiedził stron.')),
+        h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Według stron')), d.sites.length ? table([
+          { t: 'Strona', f: x => h('button', { class: 'linkish', onclick: () => { wSite = wSite === x.name ? '' : x.name; go(false) } }, x.name) },
+          ...[2, 3, 4, 5].map(c => ({ t: CLASS[c][0], r: 1, l: CLASS[c][0], f: x => nf.format(x['c' + c]) }))
+        ], d.sites) : empty('Brak danych o stronach.')))))
+  onLive = m => {
+    const add = m.events.filter(e => e.code && (!wSite || e.target === wSite) && (!wCode || e.status === wCode || Math.floor(e.status / 100) === wCode))
+    if (add.length) { reqs = [...add.reverse(), ...reqs].slice(0, 200); if (!list.matches(':focus-within')) paint(add.length) }
+    if (m.events.some(e => e.code)) later()
+  }
+}
+
 async function viewLogins(ok) {
   const d = await api('logins?h=' + hrs)
   if (!ok()) return
@@ -361,8 +411,9 @@ async function paintIP() {
     t.lanes.length ? h('section', {}, h('h2', {}, 'Kiedy'), h('div', { class: 'panel' }, soloLane(t))) : '',
     d.conns.length ? h('section', {}, h('h2', {}, 'Podłączony teraz'), kv(d.conns, c => h('li', {}, h('span', {}, `${c.dir === 'in' ? 'Do' : 'Z'}: ${c.container || c.proc || 'nieznany program'} na ${c.agent}`), h('span', {}, `port ${c.port}`)))) : '',
     d.users.length ? h('section', {}, h('h2', {}, 'Konta'), kv(d.users, u => h('li', {}, h('span', {}, u.name), h('span', {}, res(u))))) : '',
+    d.codes.length ? h('section', {}, h('h2', {}, 'Co odpowiedział serwer'), kv(d.codes, c => h('li', {}, h('span', {}, codeChip(c.code), ' ', c.text), h('span', {}, `${nf.format(c.n)}×`)))) : '',
     d.sites.length ? h('section', {}, h('h2', {}, 'Czego chciał od stron'), kv(d.sites, x => h('li', {}, h('span', {}, x.name), h('span', {}, `${nf.format(x.n)} żądań, odrzucone ${nf.format(x.fail)}`)))) : '',
-    h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.')))
+    h('section', {}, h('h2', {}, 'Historia'), d.events.length ? merge(d.events).slice(0, 120).map(e => h('details', { class: 'raw' }, h('summary', {}, h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? ` ×${e.times}` : ''), h('time', {}, when(e.ts))), h('pre', {}, [e.path && `${e.method} ${e.path} → ${e.status}${e.code ? ` (${e.code})` : ''}`, e.ua && 'Program: ' + e.ua, `Maszyna: ${e.agent} · ${e.source}`, e.raw].filter(Boolean).join('\n')))) : h('p', { class: 'soft' }, 'Brak zdarzeń.')))
 }
 function soloLane(t) { const l = lanes(t, 1); const w = l.querySelector('.who'); if (w) { w.remove(); l.querySelector('.lane').style.gridTemplateColumns = l.querySelector('.axis').style.gridTemplateColumns = 'minmax(0,1fr)'; l.querySelector('.axis>i').remove() } return l }
 function closeIP() { if ($('#drawer').hidden) return; $('#drawer').hidden = $('#shade').hidden = true; cur = ''; document.body.style.overflow = ''; tip.hidden = true; if (back?.isConnected) back.focus({ preventScroll: true }) }

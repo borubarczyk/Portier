@@ -40,6 +40,10 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 
 W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”.
 
+## Kody odpowiedzi
+
+Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
+
 ## Kiedy alarmuje
 
 - udane logowanie po serii nieudanych prób

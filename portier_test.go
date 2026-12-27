@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -175,5 +176,38 @@ func TestBook(t *testing.T) {
 	b.SetAuto("192.168.1.9", "Telefon")
 	if n, _, _ := b.Find("192.168.1.9"); n != "Telefon" {
 		t.Fatal(n)
+	}
+}
+
+func TestWebCodes(t *testing.T) {
+	s := testStore(t)
+	b := Batch{Source: "file", Name: "npm"}
+	for _, x := range []struct{ st, host string }{{"200", "a.pl"}, {"200", "a.pl"}, {"400", "a.pl"}, {"404", "b.pl"}, {"502", "b.pl"}} {
+		b.Lines = append(b.Lines, Line{S: "[" + time.Now().Format("02/Jan/2006:15:04:05 -0700") + "] - - " + x.st + " - GET https " + x.host + ` "/x" [Client 203.0.113.9] [Length 1] [Gzip -] [Sent-to x] "M" "-"`})
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+	// logowanie SSH i zapora nie mają kodu HTTP
+	send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	srv := &Server{st: s}
+	for q, want := range map[string]int{"": 5, "code=4": 2, "code=404": 1, "code=2&site=a.pl": 2, "code=5&site=a.pl": 0} {
+		v, err := srv.web(httptest.NewRequest("GET", "/api/web?h=1&"+q, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs := v.(map[string]any)["requests"].([]*Event)
+		if len(reqs) != want {
+			t.Errorf("%q: %d żądań, miało być %d", q, len(reqs), want)
+		}
+		for _, e := range reqs {
+			if e.Code == "" {
+				t.Errorf("brak opisu kodu %d", e.Status)
+			}
+		}
+	}
+	c, err := s.codes("ip=?", "203.0.113.9")
+	if err != nil || len(c) != 4 || c[0].Code != 200 || c[0].N != 2 {
+		t.Fatalf("%v %+v", err, c)
 	}
 }

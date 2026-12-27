@@ -51,7 +51,10 @@ func demoLines(d demoIP, t time.Time, n int) (Batch, string) {
 		if d.role != "friend" && n%23 == 0 {
 			return ssh(fmt.Sprintf("Accepted publickey for admin from %s port 50122 ssh2: ED25519 SHA256:demo", d.ip))
 		}
-		return npm(200, "GET", pick("immich", "nextcloud", "plex", "overseerr")+".example.com", pick("/", "/api/assets", "/photos", "/status"), browser)
+		if n%17 == 0 {
+			return npm(502, "GET", "outline.example.com", "/api/documents.list", browser)
+		}
+		return npm([]int{200, 200, 200, 304, 302}[rand.IntN(5)], "GET", pick("immich", "nextcloud", "plex", "overseerr")+".example.com", pick("/", "/api/assets", "/photos", "/status"), browser)
 	case "visitor":
 		return npm(200, "GET", "blog.example.com", pick("/", "/o-mnie", "/wpis/12"), browser)
 	case "bot":
@@ -67,7 +70,7 @@ func demoLines(d demoIP, t time.Time, n int) (Batch, string) {
 	case "new":
 		return ssh(fmt.Sprintf("Accepted password for admin from %s port 50122 ssh2", d.ip))
 	}
-	return npm(404, "GET", pick("blog", "immich")+".example.com", pick("/.env", "/.git/config", "/wp-login.php", "/phpmyadmin/", "/backup.zip", "/boaform/admin"), "Mozilla/5.0 zgrab/0.x")
+	return npm([]int{404, 404, 403, 400}[rand.IntN(4)], "GET", pick("blog", "immich")+".example.com", pick("/.env", "/.git/config", "/wp-login.php", "/phpmyadmin/", "/backup.zip", "/boaform/admin"), "Mozilla/5.0 zgrab/0.x")
 }
 
 func runDemo(ctx context.Context, st *Store, book *Book) {

@@ -189,6 +189,9 @@ func (s *Store) view(i *IPInfo) IPInfo {
 }
 
 func (s *Store) decorate(e *Event) {
+	if e.Status > 0 && e.Path != "" && (e.Kind == "web" || e.Kind == "login") {
+		e.Code = codeName(e.Status)
+	}
 	if e.IP == "" {
 		return
 	}

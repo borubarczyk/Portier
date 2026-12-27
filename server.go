@@ -229,6 +229,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/ips", func(r *http.Request) (any, error) { return s.st.IPs(since(r)), nil })
 	api("GET /api/ip", s.ip)
 	api("GET /api/logins", s.loginList)
+	api("GET /api/web", s.web)
 	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	api("GET /api/sources", func(r *http.Request) (any, error) {
@@ -550,6 +551,10 @@ func (s *Server) ip(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	codes, err := s.st.codes("ip=?", ip)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for _, u := range users {
 		names = append(names, u.Name)
@@ -560,7 +565,7 @@ func (s *Server) ip(r *http.Request) (any, error) {
 			conns = append(conns, c)
 		}
 	}
-	return map[string]any{"info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "conns": conns}, nil
+	return map[string]any{"info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
 }
 
 func (s *Server) loginList(r *http.Request) (any, error) {

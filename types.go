@@ -58,4 +58,5 @@ type Event struct {
 	Name    string `json:"name,omitempty"`    // uzupełniane przy odczycie
 	Verdict string `json:"verdict,omitempty"` // uzupełniane przy odczycie
 	CC      string `json:"cc,omitempty"`
+	Code    string `json:"code,omitempty"` // opis kodu HTTP, uzupełniany przy odczycie
 }
