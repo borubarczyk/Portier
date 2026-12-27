@@ -34,6 +34,7 @@ type Payload struct {
 	HasConn bool       `json:"has_conn,omitempty"`
 	Net     *NetSample `json:"net,omitempty"`
 	Neigh   []Neigh    `json:"neigh,omitempty"`
+	shared  bool       // przysłane ze wspólnym tokenem
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

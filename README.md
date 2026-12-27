@@ -32,13 +32,18 @@ docker run --rm -p 8099:8099 -e PORTIER_PASSWORD=demo portier demo
 Na jednym serwerze z Linuksem:
 
 ```sh
-cp .env.example .env      # ustaw PORTIER_PASSWORD i PORTIER_TOKEN
-docker compose up -d --build
+cp .env.example .env      # ustaw PORTIER_PASSWORD, PORTIER_TOKEN i PORTIER_NAME
+docker compose pull
+docker compose up -d
 ```
+
+Repozytorium jest prywatne, więc obraz też. Serwer loguje się raz tokenem GitHuba z uprawnieniem `read:packages`: `docker login ghcr.io -u TWOJ_LOGIN`. Bez tego możesz zbudować obraz na miejscu: `docker compose up -d --build`.
+
+**Aktualizacja:** `git pull && docker compose pull && docker compose up -d`
 
 Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
 
-**Kolejne maszyny:** w panelu otwórz „Źródła” i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
+**Kolejne maszyny:** w panelu otwórz „Źródła”, wpisz nazwę maszyny i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
 
 **UniFi:**
 1. W ustawieniach UniFi Network włącz wysyłanie logów do serwera SIEM: adres Portiera, port 5514. Stąd biorą się logowania administratorów, zagrożenia i zapora.
@@ -66,6 +71,29 @@ Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia 
 - **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin po kliknięciu swojej nazwy w rogu.
 - **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
 - **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
+
+## Tokeny maszyn
+
+Każda maszyna dodana w panelu dostaje własny token. Może nim wysyłać dane tylko pod swoją nazwą, a Ty możesz go w każdej chwili odebrać. Gdy wszystkie maszyny mają już własne, wyłącz w „Źródłach” wspólny token z `.env`.
+
+## Kopia zapasowa
+
+- **Codziennie** Portier zapisuje kopię ustawień do `data/kopie` (konta, tokeny, urządzenia, oceny) i trzyma 14 ostatnich. Ten katalog leży na tym samym dysku, więc kopiuj go też w inne miejsce, np. na NAS.
+- **Ręcznie:** „Źródła” → „Kopia zapasowa”, same ustawienia albo wszystko z historią.
+- **Przywracanie:**
+
+```sh
+docker compose stop portier
+docker compose run --rm -v "$PWD/kopia.zip:/kopia.zip:ro" portier restore /kopia.zip
+docker compose up -d
+```
+
+Dotychczasowe dane zostają w `data/przed-przywroceniem-…`. Pliki kopii zawierają dane do logowania, więc trzymaj je w bezpiecznym miejscu. Pliku `.env` w nich nie ma.
+
+## Aplikacja na telefon i kafelek
+
+- **Telefon:** otwórz Portiera przez HTTPS, kliknij swoją nazwę w rogu i „Zainstaluj aplikację”. Na iPhonie: Udostępnij → Do ekranu początkowego. Bez HTTPS przeglądarka pozwoli najwyżej na skrót.
+- **Strona domowa (Homepage):** „Źródła” → „Kafelek na stronę domową” pokaże gotowy fragment `services.yaml`.
 
 ## Ruch na żywo
 
@@ -96,7 +124,9 @@ Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (20
 
 ## AdGuard
 
-Wpisz `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env` (kilka serwerów po przecinku). Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
+W panelu otwórz „Źródła” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
+
+Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
 
 ## Ocena adresów
 

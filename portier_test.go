@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -318,12 +319,14 @@ func TestLoginMFARoles(t *testing.T) {
 	v := newBrowser(t, h.URL)
 	want(v, 200, "POST", "/api/login", `{"user":"ola","password":"dlugie-haslo-oli"}`)
 	want(v, 200, "GET", "/api/state", "")
-	if x := want(v, 200, "GET", "/api/sources", ""); strings.Contains(x, "tajny") {
-		t.Fatal("podgląd dostał token")
+	for _, x := range []*browser{v, b} {
+		if x := want(x, 200, "GET", "/api/sources", ""); strings.Contains(x, "tajny") {
+			t.Fatal("wspólny token nie powinien wychodzić z serwera")
+		}
 	}
-	if x := want(b, 200, "GET", "/api/sources", ""); !strings.Contains(x, "tajny") {
-		t.Fatal("admin nie dostał tokenu")
-	}
+	want(v, 403, "GET", "/api/backup", "")
+	want(v, 403, "GET", "/api/tile", "")
+	want(v, 403, "POST", "/api/tokens", `{"name":"SRV"}`)
 	for _, x := range [][3]string{{"PUT", "/api/addresses", `{"ip":"1.1.1.1","name":"x"}`}, {"DELETE", "/api/addresses?ip=1.1.1.1", ""}, {"POST", "/api/ack?id=all", ""}, {"GET", "/api/users", ""}, {"POST", "/api/users", "{}"}, {"PATCH", "/api/users", `{"name":"ola","action":"role","value":"admin"}`}} {
 		want(v, 403, x[0], x[1], x[2])
 	}
@@ -889,5 +892,222 @@ func TestUnifiDevices(t *testing.T) {
 	d, err := s.Devices()
 	if err != nil || len(d) != 1 || d[0].Name != "iPhone Ani" || d[0].How != "Wi-Fi" || !d[0].Guest {
 		t.Fatalf("%v %+v", err, d)
+	}
+}
+
+func post(t *testing.T, u, token, agent string) int {
+	t.Helper()
+	rq, _ := http.NewRequest("POST", u+"/api/ingest", strings.NewReader(`{"agent":"`+agent+`","os":"linux"}`))
+	rq.Header.Set("Authorization", "Bearer "+token)
+	rs, err := http.DefaultClient.Do(rq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs.Body.Close()
+	return rs.StatusCode
+}
+
+func TestMachineTokens(t *testing.T) {
+	srv, h := panel(t)
+	want := func(code int, token, agent string) {
+		t.Helper()
+		if c := post(t, h.URL, token, agent); c != code {
+			t.Fatalf("%s jako %s: %d, miało być %d", token, agent, c, code)
+		}
+	}
+	want(401, "", "SRV01")
+	want(401, "zly", "SRV01")
+	want(204, "tajny", "SRV01")
+	own, err := srv.st.NewToken("SRV01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(204, "tajny", "srv01") // stary agent działa, póki nowy token nie wejdzie do użycia
+	want(204, own, "PODSZYWAM-SIE")
+	if _, a := srv.st.Sources(); len(a) != 2 { // SRV01 i srv01, bez podszywającego się
+		t.Fatalf("%+v", a)
+	}
+	want(401, "tajny", "SRV01")
+	want(204, "tajny", "SRV02")
+	if err := srv.st.setKV("shared_off", "1"); err != nil {
+		t.Fatal(err)
+	}
+	want(401, "tajny", "SRV02")
+	want(204, own, "SRV01")
+	again, _ := srv.st.NewToken("SRV01")
+	want(401, own, "SRV01")
+	want(204, again, "SRV01")
+	srv.st.db.Exec(`DELETE FROM agent_tokens`)
+	want(401, again, "SRV01")
+	for _, n := range []string{"", "a b", "$(id)", "-x", "x;y"} {
+		if _, err := srv.st.NewToken(n); err == nil {
+			t.Errorf("przyjęto nazwę %q", n)
+		}
+	}
+}
+
+func TestTile(t *testing.T) {
+	srv, h := panel(t)
+	get := func(key string) (int, string) {
+		rq, _ := http.NewRequest("GET", h.URL+"/api/status", nil)
+		rq.Header.Set("Authorization", "Bearer "+key)
+		rs, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Body.Close()
+		b, _ := io.ReadAll(rs.Body)
+		return rs.StatusCode, string(b)
+	}
+	if c, _ := get(""); c != 401 { // klucza jeszcze nie ma
+		t.Fatal(c)
+	}
+	srv.st.setKV("status_key", "klucz")
+	if c, _ := get("zly"); c != 401 {
+		t.Fatal(c)
+	}
+	send(t, srv.st, "Accepted password for bob from 203.0.113.50 port 5 ssh2")
+	if c, b := get("klucz"); c != 200 || !strings.Contains(b, `"sprawy":1`) || strings.Contains(b, "203.0.113.50") {
+		t.Fatal(c, b)
+	}
+}
+
+func TestBackupRestore(t *testing.T) {
+	s := testStore(t)
+	if _, err := NewAuth(s.db, false); err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := s.NewToken("SRV01")
+	if err := s.book.Put(Address{IP: "203.0.113.9", Name: "Biuro", Rating: "watch"}); err != nil {
+		t.Fatal(err)
+	}
+	send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	if err := s.SeeDevices([]Neigh{{MAC: "00:16:6c:00:00:01", IP: "192.168.1.5"}}, "x", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, full := range []bool{false, true} {
+		f := filepath.Join(dir, fmt.Sprint(full)+".zip")
+		if err := s.Backup(f, full); err != nil {
+			t.Fatal(err)
+		}
+		data := filepath.Join(dir, fmt.Sprint(full))
+		t.Setenv("PORTIER_DATA", data)
+		os.MkdirAll(data, 0o700)
+		os.WriteFile(filepath.Join(data, "adresy.yaml"), []byte("stare"), 0o600)
+		if err := restore(f); err != nil {
+			t.Fatal(err)
+		}
+		if old, _ := filepath.Glob(filepath.Join(data, "przed-przywroceniem-*", "adresy.yaml")); len(old) != 1 {
+			t.Fatal("poprzednie dane zginęły")
+		}
+		b, err := OpenBook(filepath.Join(data, "adresy.yaml"))
+		if err != nil || b.Rating("203.0.113.9") != "watch" {
+			t.Fatal(err)
+		}
+		r, err := OpenStore(filepath.Join(data, "portier.db"), b, &GeoDB{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, _ := r.Events("1=1", 10)
+		dv, _ := r.Devices()
+		var users int
+		r.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users)
+		rq := httptest.NewRequest("POST", "/", nil)
+		rq.Header.Set("Authorization", "Bearer "+tok)
+		name, ok := (&Server{st: r}).agentAuth(rq)
+		if len(dv) != 1 || users != 1 || !ok || name != "SRV01" || (len(ev) == 1) != full {
+			t.Fatalf("pełna=%v urządzenia=%d konta=%d token=%v zdarzenia=%d", full, len(dv), users, ok, len(ev))
+		}
+		r.db.Close()
+	}
+	bad := filepath.Join(dir, "zla.zip")
+	os.WriteFile(bad, []byte("to nie zip"), 0o600)
+	if restore(bad) == nil {
+		t.Fatal("przyjęto uszkodzoną kopię")
+	}
+
+	kop := filepath.Join(dir, "kopie")
+	os.MkdirAll(kop, 0o700)
+	os.WriteFile(filepath.Join(kop, "zdjecia.zip"), nil, 0o600)
+	for d := 1; d <= 5; d++ {
+		if err := s.backupOnce(kop, 3, time.Date(2026, 12, d, 3, 0, 0, 0, time.Local)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, _ := filepath.Glob(filepath.Join(kop, "*"))
+	if len(l) != 4 || !strings.HasSuffix(l[0], "2026-12-03.zip") || !strings.HasSuffix(l[3], "zdjecia.zip") {
+		t.Fatal(l)
+	}
+}
+
+func TestAdGuardPanel(t *testing.T) {
+	s := testStore(t)
+	fake := func(pass string) *httptest.Server {
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, p, _ := r.BasicAuth(); p != pass {
+				w.WriteHeader(403)
+				return
+			}
+			switch r.URL.Path {
+			case "/control/querylog":
+				io.WriteString(w, `{"data":[{"time":"`+time.Now().Format(time.RFC3339Nano)+`","client":"192.168.1.5","question":{"name":"a.example.com"},"answer":[],"reason":"NotFilteredNotFound"}],"oldest":""}`)
+			case "/control/querylog/config":
+				io.WriteString(w, `{"enabled":false}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}))
+		t.Cleanup(h.Close)
+		return h
+	}
+	a, b := fake("dobre"), fake("envowe")
+	t.Setenv("ADGUARD_URL", b.URL)
+	t.Setenv("ADGUARD_PASSWORD", "envowe")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	m := NewAdGuards(ctx, s)
+	if err := m.Load(); err != nil {
+		t.Fatal(err)
+	}
+	save := func(c agConfig) error { _, err := m.Save(ctx, c); return err }
+	if save(agConfig{URL: a.URL, Password: "zle"}) == nil || save(agConfig{URL: "ftp://x"}) == nil || save(agConfig{URL: b.URL, Password: "envowe"}) == nil {
+		t.Fatal("zapisano błędne ustawienia")
+	}
+	if l := m.List(); len(l) != 1 || !l[0].Env {
+		t.Fatalf("%+v", l)
+	}
+	w, err := m.Save(ctx, agConfig{URL: a.URL + "/login.html", Name: "Dom", Password: "dobre"})
+	if err != nil || !strings.Contains(w, "dziennik") {
+		t.Fatal(w, err)
+	}
+	if err := save(agConfig{URL: a.URL, Name: "Dom 2"}); err != nil { // puste hasło = bez zmian
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if l := m.List(); len(l) == 2 && l[0].OK && l[1].OK {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	l := m.List()
+	raw, _ := json.Marshal(l)
+	if len(l) != 2 || !l[0].OK || !l[1].OK || strings.Contains(string(raw), "dobre") {
+		t.Fatal(string(raw))
+	}
+	m2 := NewAdGuards(ctx, s) // po restarcie wraca z bazy
+	if err := m2.Load(); err != nil || len(m2.List()) != 2 {
+		t.Fatal(err)
+	}
+	if m.Delete(b.URL) == nil {
+		t.Fatal("usunięto wpis z .env")
+	}
+	if err := m.Delete(a.URL); err != nil || len(m.List()) != 1 {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"192.168.1.5:3000": "http://192.168.1.5:3000", " https://AG.dom.pl/ ": "https://ag.dom.pl", "http://x/#dns": "http://x", "https://x/adguard/login.html": "https://x/adguard"} {
+		if got, _, err := cleanAdGuardURL(in); got != want || err != nil {
+			t.Errorf("%q → %q %v", in, got, err)
+		}
 	}
 }

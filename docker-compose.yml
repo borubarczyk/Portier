@@ -1,7 +1,8 @@
 services:
   portier:
+    # gotowy obraz z GitHuba; „docker compose up -d --build” zbuduje go na miejscu
+    image: ghcr.io/borubarczyk/portier:latest
     build: .
-    image: portier
     container_name: portier
     restart: unless-stopped
     env_file: .env
@@ -16,7 +17,7 @@ services:
 
   # Czyta logi i połączenia tej maszyny. Ma wgląd w cały system (tylko do odczytu).
   agent:
-    image: portier
+    image: ghcr.io/borubarczyk/portier:latest
     container_name: portier-agent
     command: agent
     restart: unless-stopped
@@ -25,6 +26,7 @@ services:
     environment:
       PORTIER_URL: http://127.0.0.1:8099
       PORTIER_ROOT: /host
+      PORTIER_TOKEN: ${PORTIER_AGENT_TOKEN:-${PORTIER_TOKEN}}
     network_mode: host
     pid: host
     cap_add: [SYS_PTRACE]

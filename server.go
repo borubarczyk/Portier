@@ -9,9 +9,11 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -47,15 +49,16 @@ func same(a, b string) bool {
 }
 
 type Server struct {
-	st      *Store
-	book    *Book
-	auth    *Auth
-	token   string
-	demo    bool
-	home    []float64
-	ntfy    *Ntfy
-	mu      sync.Mutex
-	clients map[chan []byte]bool
+	adguards *AdGuards // nil w trybie demo
+	st       *Store
+	book     *Book
+	auth     *Auth
+	token    string
+	demo     bool
+	home     []float64
+	ntfy     *Ntfy
+	mu       sync.Mutex
+	clients  map[chan []byte]bool
 }
 
 func runServer(demo bool) error {
@@ -130,14 +133,18 @@ func runServer(demo bool) error {
 			}
 		}
 		go pollUnifi(ctx, st, book)
-		ag, err := adguards()
+		s.adguards = NewAdGuards(ctx, st)
+		if err := s.adguards.Load(); err != nil {
+			return err
+		}
+		go st.watch(ctx)
+		keep, err := backupKeep()
 		if err != nil {
 			return err
 		}
-		for _, a := range ag {
-			go a.run(ctx, st)
+		if keep > 0 {
+			go st.dailyBackup(ctx, keep)
 		}
-		go st.watch(ctx)
 		h, m, on, err := reportTime()
 		if err != nil {
 			return err
@@ -211,6 +218,7 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 func (s *Server) routes() http.Handler {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	m := http.NewServeMux()
 	web, _ := fs.Sub(assets, "web")
 	files := http.FileServerFS(web)
@@ -265,7 +273,11 @@ func (s *Server) routes() http.Handler {
 		a, b := s.st.Sources()
 		out := map[string]any{"sources": a, "agents": b}
 		if x.Role == roleAdmin {
-			out["token"] = s.token
+			t, err := s.st.Tokens()
+			if err != nil {
+				return nil, err
+			}
+			out["tokens"], out["shared"] = t, s.sharedOn()
 		}
 		return out, nil
 	})
@@ -331,6 +343,56 @@ func (s *Server) routes() http.Handler {
 	admin("DELETE /api/devices", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.ForgetDevice(r.URL.Query().Get("mac"))
 	})
+	admin("GET /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		if s.adguards == nil {
+			return []agConfig{}, nil
+		}
+		return s.adguards.List(), nil
+	})
+	admin("POST /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		var c agConfig
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		if s.adguards == nil {
+			return nil, errors.New("w trybie demo nie można podłączyć AdGuarda")
+		}
+		w, err := s.adguards.Save(r.Context(), c)
+		return map[string]string{"warning": w}, err
+	})
+	admin("DELETE /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		if s.adguards == nil {
+			return "ok", nil
+		}
+		return "ok", s.adguards.Delete(r.URL.Query().Get("url"))
+	})
+	admin("POST /api/tokens", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ Name string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		t, err := s.st.NewToken(in.Name)
+		return map[string]string{"token": t, "name": strings.TrimSpace(in.Name)}, err
+	})
+	admin("DELETE /api/tokens", func(r *http.Request, _ *Session) (any, error) {
+		_, err := s.st.db.Exec(`DELETE FROM agent_tokens WHERE name=?`, r.URL.Query().Get("name"))
+		return "ok", err
+	})
+	admin("POST /api/shared", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ On bool }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.setKV("shared_off", map[bool]string{true: "0", false: "1"}[in.On])
+	})
+	m.HandleFunc("GET /api/status", s.tile)
+	admin("GET /api/tile", func(r *http.Request, _ *Session) (any, error) {
+		return map[string]string{"key": s.st.KV("status_key", func() string { return randHex(20) })}, nil
+	})
+	admin("POST /api/tile", func(r *http.Request, _ *Session) (any, error) {
+		return "ok", s.st.setKV("status_key", randHex(20))
+	})
+	m.HandleFunc("GET /api/backup", s.backup)
 	admin("DELETE /api/agents", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.forgetAgent(r.URL.Query().Get("name"))
 	})
@@ -389,7 +451,8 @@ func (s *Server) routes() http.Handler {
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
-	if !same(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), s.token) {
+	own, ok := s.agentAuth(r)
+	if !ok {
 		w.WriteHeader(401)
 		return
 	}
@@ -399,6 +462,12 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Agent = clip(p.Agent, 60)
+	if own != "" {
+		p.Agent = own // własny token pozwala mówić tylko we własnym imieniu
+	} else if p.shared = true; s.reserved(p.Agent) {
+		w.WriteHeader(401)
+		return
+	}
 	if err := s.st.Ingest(&p); err != nil {
 		log.Println("ingest:", err)
 		w.WriteHeader(500)
@@ -482,8 +551,62 @@ func since(r *http.Request) int64 {
 	return time.Now().Add(-time.Duration(hours(r)) * time.Hour).UnixMilli()
 }
 
-func (s *Server) state(r *http.Request) (any, error) {
-	from := since(r)
+// backup wydaje kopię do pobrania. Zawiera skróty haseł i sekrety MFA, więc tylko admin.
+func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
+	x := s.auth.session(r)
+	if x == nil || x.Setup || x.Role != roleAdmin {
+		w.WriteHeader(403)
+		return
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(s.book.path), ".pobieranie")
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	defer os.RemoveAll(dir)
+	full := r.URL.Query().Get("full") == "1"
+	f := filepath.Join(dir, "k.zip")
+	if err := s.st.Backup(f, full); err != nil {
+		log.Println("kopia:", err)
+		reply(w, nil, errors.New("kopia się nie udała, szczegóły są w logach serwera"))
+		return
+	}
+	kind := "ustawienia"
+	if full {
+		kind = "calosc"
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="portier-%s-%s.zip"`, kind, time.Now().Format("2006-01-02")))
+	http.ServeFile(w, r, f)
+}
+
+// tile: krótki stan dla strony domowej. Osobny klucz pokazuje tylko te liczby.
+func (s *Server) tile(w http.ResponseWriter, r *http.Request) {
+	key := s.st.getKV("status_key")
+	if key == "" || !same(bearer(r), key) {
+		w.WriteHeader(401)
+		return
+	}
+	v, err := s.stateSince(time.Now().Add(-24 * time.Hour).UnixMilli())
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	devs, err := s.st.Devices()
+	fresh := 0
+	for _, d := range devs {
+		if !d.Known {
+			fresh++
+		}
+	}
+	reply(w, map[string]any{"stan": v["head"], "opis": v["sub"], "sprawy": len(v["alerts"].([]Alert)), "atakuje": v["counts"].(map[string]int)["attack"],
+		"zalogowani": v["logins_ok"], "nieudane": v["logins_fail"], "nowe_urzadzenia": fresh}, err)
+}
+
+func (s *Server) state(r *http.Request) (any, error) { return s.stateSince(since(r)) }
+
+func (s *Server) stateSince(from int64) (map[string]any, error) {
 	ips := s.st.IPs(from)
 	alerts, err := s.st.Alerts()
 	if err != nil {
