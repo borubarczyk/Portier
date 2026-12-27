@@ -3,6 +3,7 @@
 import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, codeChip, cap, tip, span } from './ui.js'
 import { F, FIELDS, addTerm, hash, params, valueLabel } from './filter.js'
 import { addrForm, ratingOf } from './forms.js'
+import { threatPart } from './threats.js'
 
 const dr = $('#drawer'), shade = $('#shade')
 let stack = [], back = null, seq = 0
@@ -82,6 +83,7 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
     part('Z czego wynika ocena', h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` }), h('b', { style: 'left:20%' }), h('b', { style: 'left:60%' })), h('span', { class: 'num' }, `${i.score}/100`)),
       d.why.length ? h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Powód'), h('th', { class: 'r' }, 'Ile razy'), h('th', { class: 'r' }, 'Punkty'))), h('tbody', {}, d.why.map(x => h('tr', {}, h('td', {}, x.text), h('td', { class: 'r' }, nf.format(x.count)), h('td', { class: 'r' }, x.points.toLocaleString('pl-PL')))), h('tr', {}, h('td', {}, h('b', {}, 'Razem')), h('td', {}), h('td', { class: 'r' }, h('b', {}, `${Math.min(100, Math.round(sum))}`))))) : h('p', { class: 'soft' }, 'Nic podejrzanego, więc zero punktów.'),
       h('p', { class: 'soft note-s' }, i.manual ? 'Tę ocenę ustawiono ręcznie, więc punkty jej nie zmieniają.' : `Od 20 punktów adres jest podejrzany, od 60 uznajemy, że atakuje. Punkty słabną o połowę co ${d.half.toLocaleString('pl-PL')} dni bez nowych zdarzeń.`)),
+    d.lists.length ? part('Na listach zagrożeń', threatPart(d.lists)) : null,
     admin() ? part(saved ? 'Twoje oznaczenie' : 'Oznacz ten adres', addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)) : saved ? part('Oznaczenie', h('p', {}, [saved.name, saved.group, VERDICT[ratingOf(saved)]].filter(Boolean).join(' · '))) : null,
     t.n ? part('Kiedy', bars({ data: t.chart, from: t.from, step: t.step, series: SEVS, height: 70, label: 'Zdarzenia w czasie' })) : null,
     part('Dane', facts(fact('Położenie', place(i.geo), { f: 'country', v: i.geo.cc, l: country(i.geo.cc) }), fact('Operator', i.geo.org, { f: 'org' }), fact('Sieć', i.private ? 'Lokalna' : 'Internet', { f: 'scope', v: i.private ? 'lan' : 'wan' }), fact('Pierwszy raz', exact(i.first)), fact('Ostatnio', exact(i.last)), fact('Żądania WWW', i.web ? `${nf.format(i.web)}, odrzucone ${nf.format(i.web_err)}` : ''), fact('Logowania', i.login_ok + i.login_fail ? `udane ${nf.format(i.login_ok)}, nieudane ${nf.format(i.login_fail)}` : ''))),

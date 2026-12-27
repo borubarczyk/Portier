@@ -113,6 +113,12 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 		return mk(e, f)
 	}
 	s = reANSI.ReplaceAllString(s, "")
+	if e, f := parseQBittorrent(s, tz); f != "" {
+		return mk(e, f)
+	}
+	if e, f := parseVNC(s, tz); f != "" {
+		return mk(e, f)
+	}
 	if e, ok := parseAccess(s); ok {
 		if b.Source == "container" && skipContainerWeb(b, e) {
 			return nil, "HTTP (pominięte, widać je w proxy)"
@@ -521,6 +527,9 @@ func parseGeneric(s, service string) *Event {
 
 type winEvent struct {
 	System struct {
+		Provider struct {
+			Name string `xml:"Name,attr"`
+		} `xml:"Provider"`
 		EventID     int `xml:"EventID"`
 		TimeCreated struct {
 			SystemTime string `xml:"SystemTime,attr"`
@@ -556,6 +565,16 @@ func (p *Parser) parseWindows(agent, s string) (*Event, string) {
 		e.Ts = t.UnixMilli()
 	}
 	switch id := w.System.EventID; {
+	case w.System.Channel == "Application":
+		var txt []string
+		for _, x := range w.Data {
+			txt = append(txt, strings.TrimSpace(x.Value))
+		}
+		x, f := parseVNC(strings.Join(txt, " "), 0)
+		if x != nil {
+			x.Ts = e.Ts
+		}
+		return x, orHost(f, "Windows: VNC")
 	case strings.HasPrefix(w.System.Channel, "OpenSSH"):
 		x := p.parseSSH(agent, "", strings.TrimSpace(d["payload"]), time.Now())
 		if x != nil {

@@ -97,6 +97,10 @@ func serviceLabel(s string) string {
 		return "Windows (RDP lub udziały)"
 	case "unifi":
 		return "UniFi"
+	case "vnc":
+		return "VNC"
+	case "qbittorrent":
+		return "qBittorrent"
 	}
 	return titleCase(s)
 }
@@ -293,6 +297,7 @@ func score(i *IPInfo, at int64) int {
 	if manyErrors(i, f) {
 		s += 20
 	}
+	s += threatPoints(i.Lists)
 	return int(math.Min(100, s))
 }
 

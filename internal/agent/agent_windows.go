@@ -27,6 +27,9 @@ func defaultState() string {
 
 func (a *Agent) discoverSystem() {
 	a.glob("file", "", `C:\nginx\logs\*access*.log`)
+	for _, home := range []string{`C:\Users\*`, `C:\Windows\System32\config\systemprofile`} { // agent działa jako SYSTEM, a program zwykle na koncie człowieka
+		a.qbittorrent("Panel qBittorrent", home, `\AppData\Local\qBittorrent\logs`)
+	}
 }
 
 type system struct {
@@ -40,6 +43,7 @@ var winLogs = []struct{ channel, name, filter string }{
 	{"Security", "Windows: nieudane logowania", "EventID=4625"},
 	{"Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Windows: sesje RDP", "(EventID=21 or EventID=24 or EventID=25)"},
 	{"OpenSSH/Operational", "Windows: SSH", "EventID=4"},
+	{"Application", "Windows: logowania VNC", "Provider[@Name='tvnserver' or @Name='UltraVNC' or @Name='VNC Server']"}, // TightVNC, UltraVNC, RealVNC
 }
 
 var (

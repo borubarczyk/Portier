@@ -108,9 +108,16 @@ func explain(e *Event) []string {
 	if e.Kind == "login" {
 		switch {
 		case e.Outcome == "fail":
+			if e.Service == "vnc" {
+				add("Program VNC odrzucił hasło lub konto. Samo połączenie bez podania hasła nie jest liczone jako logowanie.")
+			}
 			add("Nieudane logowanie. Od 5 świeżych prób adres dostaje ocenę „Podejrzany”, od 20 „Atakuje”.")
 		case e.Outcome == "ok":
-			add("System potwierdził udane logowanie.")
+			if e.Service == "qbittorrent" || e.Service == "vnc" {
+				add("Program %s zapisał udane logowanie.", serviceLabel(e.Service))
+			} else {
+				add("System potwierdził udane logowanie.")
+			}
 		case e.Path != "":
 			add("To wysłany formularz logowania. Serwer WWW nie wie, czy hasło było dobre, wie to tylko aplikacja.")
 		}
@@ -309,7 +316,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{"marked|", "Logowanie z groźnego adresu", "Zalogowano się z adresu, który ktoś ręcznie oznaczył jako podejrzany lub atakujący."},
 	{"hour|", "Nietypowa pora logowania", "Konto ma co najmniej 20 logowań z ostatnich dwóch tygodni lub dłużej i żadne nie było w tych godzinach (z dokładnością do 2 godzin)."},
 	{"leak|", "Możliwy wyciek pliku", "Ktoś poprosił o plik, który zwykle zawiera sekrety, a serwer odpowiedział kodem 200. Aplikacje, które na każdy adres zwracają stronę główną, wywołują fałszywy alarm."},
-	{"outbad|", "Połączenie z podejrzanym adresem", "Program na Twojej maszynie sam otworzył połączenie do adresu ocenionego jako podejrzany lub atakujący."},
+	{"outbad|", "Połączenie z podejrzanym adresem", "Program na Twojej maszynie sam otworzył połączenie do adresu ocenionego jako podejrzany lub atakujący, także z powodu wpisu na liście zagrożeń. Torrenty nie wywołują tego alarmu."},
 	{"threat|", "Zagrożenie z UniFi", "Alarm przekazało UniFi w swoich logach."},
 	{"inside|", "Zagrożenie w sieci lokalnej", "Adres z sieci lokalnej przekroczył próg oceny „Atakuje”."},
 	{ownAlert + "exposed|", "Usługa otwarta na internet", "Z publicznego adresu ktoś połączył się z usługą, która zwykle nie powinna być dostępna z internetu: VNC, RDP, baza danych, udziały plików, Docker, WinRM, RPC, Telnet, FTP albo panel programu do torrentów. Decyduje nazwa programu, a dopiero potem numer portu. Każda usługa na danej maszynie zgłasza się raz, dopóki alarm jest w historii. Adresy zaufane nie wywołują alarmu."},
@@ -440,6 +447,11 @@ func (i *IPInfo) why(at int64) []scorePart {
 	if manyErrors(i, f) {
 		out = append(out, scorePart{"Większość żądań o strony, których nie ma", i.WebErr, math.Round(i.W[wWebErr] * f), 20})
 	}
+	for _, id := range i.Lists {
+		if l := threatByID(id); l != nil && l.points > 0 {
+			out = append(out, scorePart{"Jest na liście zagrożeń " + l.name, 1, 1, l.points})
+		}
+	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Points > out[b].Points })
 	return out
 }
@@ -447,10 +459,12 @@ func (i *IPInfo) why(at int64) []scorePart {
 func (s *Store) why(ip string) []scorePart {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := s.ips[ip]; i != nil {
-		return i.why(time.Now().UnixMilli())
+	i := IPInfo{}
+	if x := s.ips[ip]; x != nil {
+		i = *x
 	}
-	return []scorePart{}
+	i.Lists = s.lists.hits(ip)
+	return i.why(time.Now().UnixMilli())
 }
 
 func ago(ts int64) time.Duration { return time.Since(time.UnixMilli(ts)) }

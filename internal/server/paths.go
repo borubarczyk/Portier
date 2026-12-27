@@ -184,7 +184,7 @@ func (s *Server) paths(r *http.Request) (any, error) {
 		// wszystkie źródła zostają w wyborze, filtr zawęża resztę
 		peer := look(p.IP).verdict
 		g := look(p.IP)
-		if !flt.row(&IPInfo{IP: p.IP, Verdict: g.verdict, Geo: g.geo, Private: isPrivate(p.IP)}, "", "", p.Src, p.Dst, p.SrcName, p.DstName, fmt.Sprint(p.Port)) {
+		if !flt.row(&IPInfo{IP: p.IP, Verdict: g.verdict, Geo: g.geo, Private: isPrivate(p.IP), Lists: s.st.lists.hits(p.IP)}, "", "", p.Src, p.Dst, p.SrcName, p.DstName, fmt.Sprint(p.Port)) {
 			continue
 		}
 		if only != "" && p.Src != only {

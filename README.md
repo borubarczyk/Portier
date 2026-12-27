@@ -71,11 +71,15 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 | Nginx Proxy Manager, nginx, Apache, Caddy, Traefik | odwiedzane strony, szukanie luk, próby logowania |
 | Linux | SSH, sudo |
 | Windows Server | sesje RDP, SSH, nieudane logowania |
+| qBittorrent | logowania do panelu: skąd, na jakie konto, z jakim wynikiem |
+| VNC na Windows (TightVNC, UltraVNC, RealVNC) | udane i nieudane logowania |
 | Kontenery Dockera | logowania w aplikacjach, np. Keycloak, Guacamole, Vaultwarden |
 | Ruch sieciowy (Linux) | prędkość, rozmowy, zużycie danych, nazwy stron |
 | Połączenia TCP | kto jest podłączony teraz i który program łączy się na zewnątrz |
 
 W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”: pogrupowane według wzoru, z wyjaśnieniem, czego dotyczą. Źródła bez informacji o dostępie można tam pominąć i agent przestanie je wysyłać.
+
+**Panel torrentów i VNC** działają bez ustawień. Agent sam znajduje log qBittorrenta w katalogach domowych i w kontenerach, a wysyła z niego tylko linie o logowaniu, bez nazw torrentów. Zdarzenia VNC bierze z Dziennika zdarzeń Windows. Samego połączenia z VNC Portier nie nazywa logowaniem, a gdy wyniku nie ma w logach, mówi to wprost. x11vnc i TigerVNC nie zapisują wyniku razem z adresem, więc przy nich widać tylko połączenie. Log qBittorrenta po arabsku, persku i litewsku nie jest rozpoznawany.
 
 Rozpoznaje też blokady CrowdSec i żądania w logach HAProxy, w tym docker-socket-proxy.
 
@@ -167,6 +171,18 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - **Automatyczna:** wynika z zachowania i z czasem słabnie. Po każdych 3 dniach spokoju (`PORTIER_FADE`) podejrzenia tracą połowę wagi.
 - **Ręczna:** w szczegółach adresu wybierz Znany, Zwykły, Podejrzany lub Atakuje. Taka ocena nie zmienia się sama, zapisuje się w `data/adresy.yaml` i można ją nadać całej sieci.
 
+## Listy zagrożeń
+
+Raz na dobę Portier pobiera publiczne listy i porównuje z nimi adresy u siebie. Żaden adres nie wychodzi na zewnątrz. Listy działają od razu, a wyłączysz je w „Ustawieniach” → „Ocena i alarmy”.
+
+| Lista | Co zawiera | Punkty |
+|---|---|---|
+| [IPsum](https://github.com/stamparm/ipsum) | adresy obecne na co najmniej 3 listach skanerów i napastników | 20 |
+| [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | sieci należące do przestępców | 25 |
+| [Sieć Tor](https://check.torproject.org/api/bulk) | wyjścia z sieci Tor, tylko informacja | 0 |
+
+Sama lista daje najwyżej ocenę „Podejrzany” i nie zmienia ocen ręcznych ani zaufanych adresów. Gdy pobieranie się nie uda albo plik wygląda na uszkodzony, działa poprzednia wersja. Serwer musi mieć wyjście HTTPS do `raw.githubusercontent.com`, `www.spamhaus.org` i `check.torproject.org`.
+
 ## Kiedy alarmuje
 
 - udane logowanie po serii nieudanych prób albo z adresu, który sam oznaczysz jako groźny
@@ -178,7 +194,7 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - na maszynie pojawił się nowy otwarty port wysokiego ryzyka, np. bazy danych
 - maszyna z agentem milczy od 5 minut
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
-- Twój program łączy się z adresem, który wcześniej atakował
+- Twój program łączy się z adresem, który wcześniej atakował albo jest na liście zagrożeń (nie dotyczy torrentów)
 - urządzenie w sieci lokalnej zachowuje się jak napastnik
 - UniFi zgłosiło zagrożenie
 
@@ -212,7 +228,7 @@ Bez Dockera: `go build -o portier . && PORTIER_PASSWORD=… ./portier server`. B
 
 Testy: `go test ./...`
 
-Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause).
+Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause). Listy zagrożeń: IPsum (Unlicense), The Spamhaus Project (DROP), The Tor Project.
 
 ## Układ katalogów
 

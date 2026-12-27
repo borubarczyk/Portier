@@ -129,6 +129,8 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	st.demoPorts(now)
 	conns := []Conn{{Dir: "in", Proc: "sshd", Container: "", IP: "192.168.1.20", Port: 22, Open: 1}, {Dir: "out", Proc: "Plex Media Serv", Container: "plex", IP: "192.0.2.15", Port: 443, Open: 3}, {Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.10", Port: 443, Open: 4}, {Dir: "out", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "203.0.113.77", Port: 51413, Open: 2}}
 	vnc := []Conn{{Dir: "in", Proc: "winvnc", Container: "", IP: "198.51.100.91", Port: 5900, Open: 1}}
+	conns = append(conns, Conn{Dir: "in", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "192.168.1.20", Port: 8080, Open: 1})
+	demoPanels(st, now)
 	for i := 0; ; i++ {
 		if i%5 == 0 {
 			peers := slices.Clone(conns)
@@ -151,6 +153,21 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 		if d := demoIPs[rand.IntN(len(demoIPs))]; d.role != "new" {
 			emit(d, time.Now())
 		}
+	}
+}
+
+// demoPanels: logowania do panelu qBittorrenta i do VNC.
+func demoPanels(st *Store, now time.Time) {
+	at := now.UTC().Format("2006-01-02T15:04:05")
+	vnc := func(txt string) Line {
+		return Line{S: fmt.Sprintf(`<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='tvnserver'/><EventID>257</EventID><TimeCreated SystemTime='%sZ'/><Channel>Application</Channel></System><EventData><Data>%s</Data></EventData></Event>`, at, txt)}
+	}
+	if err := errors.Join(
+		st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", Batches: []Batch{{Source: "file", Name: "Panel qbittorrent", Lines: []Line{
+			{S: "(W) " + at + " - WebAPI login failure. Reason: invalid credentials, attempt count: 1, IP: 192.168.1.20, username: admin"}, {S: "(N) " + at + " - WebAPI login success. IP: 192.168.1.20"}}}}}),
+		st.Ingest(&Payload{Agent: "serwer-win", OS: "windows", Batches: []Batch{{Source: "winevent", Name: "Windows: logowania VNC", Lines: []Line{
+			vnc("Authentication failed from 198.51.100.91"), vnc("Authentication failed from 198.51.100.91")}}}})); err != nil {
+		log.Println(err)
 	}
 }
 

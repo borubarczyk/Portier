@@ -35,7 +35,10 @@ type Agent struct {
 	off              map[string]bool // źródła wyłączone w panelu
 }
 
-type source struct{ kind, name, image, path string }
+type source struct {
+	kind, name, image, path string
+	want                    *regexp.Regexp // wysyłaj tylko takie linie
+}
 
 type tail struct {
 	src  source
@@ -228,7 +231,7 @@ func (a *Agent) add(s source) {
 	if a.off[s.name] {
 		return
 	}
-	f, err := os.Open(s.path)
+	f, err := s.open()
 	if err != nil {
 		return
 	}
@@ -320,6 +323,7 @@ func (a *Agent) discoverDocker() {
 					a.add(source{kind: "file", name: "Logi " + name, path: p})
 				}
 			}
+			a.qbittorrent("Panel "+name, a.root+m.Source, "/qBittorrent/logs", "/qBittorrent/data/logs", "/data/qBittorrent/logs")
 		}
 	}
 }
@@ -344,7 +348,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 		}
 		if st.Size() == t.off {
 			if now, err := os.Stat(k); err == nil && !os.SameFile(now, st) { // rotacja
-				if f, err := os.Open(k); err == nil {
+				if f, err := t.src.open(); err == nil {
 					t.f.Close()
 					t.f, t.off, t.next = f, 0, 0
 				}
@@ -384,6 +388,9 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 				if !ReWorth.MatchString(ln.S) { // bez adresu nie ma o czym mówić
 					continue
 				}
+			}
+			if t.src.want != nil && !t.src.want.MatchString(ln.S) {
+				continue
 			}
 			b.Lines = append(b.Lines, ln)
 		}
