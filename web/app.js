@@ -516,13 +516,14 @@ function adguardPanel(list) {
       h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
       h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'SRV04' })),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: !!c?.insecure }), 'Zaakceptuj własny certyfikat (HTTPS)'))
-    const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz')
-    f.append(h('div', { class: 'acts' }, go1, (c || list.length) && h('button', { class: 'btn plain', type: 'button', onclick: () => box.replaceChildren(addBtn()) }, 'Anuluj')))
+    const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz'), bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' })
+    f.append(bad, h('div', { class: 'acts' }, go1, (c || list.length > 0) && h('button', { class: 'btn plain', type: 'button', onclick: () => box.replaceChildren(addBtn()) }, 'Anuluj')))
     f.onsubmit = guard(async e => {
-      e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = 'Sprawdzam połączenie'
+      e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = 'Sprawdzam połączenie'; bad.hidden = true
       try {
         const { warning } = await post('adguard', { url: v.get('url'), user: v.get('user'), password: v.get('password'), name: v.get('name'), insecure: v.has('insecure') })
         agNote = warning; toast('AdGuard podłączony'); setTimeout(() => view === 'zrodla' && go(false), 1500)
+      } catch (e) { if (e.message === 'auth') throw e; bad.textContent = (e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'; bad.hidden = false
       } finally { go1.disabled = false; go1.textContent = 'Sprawdź i zapisz' }
     })
     box.replaceChildren(f); f.querySelector(c ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
