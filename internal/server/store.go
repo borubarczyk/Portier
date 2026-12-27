@@ -77,6 +77,7 @@ type Store struct {
 	skipMu   sync.Mutex
 	busy     atomic.Bool // trwa porządkowanie bazy
 	devMu    sync.Mutex
+	portMu   sync.Mutex
 	mu       sync.Mutex
 	db       *sql.DB
 	book     *Book
@@ -528,6 +529,9 @@ func (s *Store) Flush(retention time.Duration) error {
 	}
 	now := time.Now()
 	if _, err := tx.Exec(`DELETE FROM conns WHERE last<?1 OR (last<?2 AND class='p2p') OR (last<?3 AND lan=1)`, cut, now.Add(-keepP2P).UnixMilli(), now.Add(-keepLAN).UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM ports WHERE gone>0 AND gone<? AND ok_by=''`, cut); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

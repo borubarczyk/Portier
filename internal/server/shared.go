@@ -19,6 +19,7 @@ type (
 	NetFlow   = proto.NetFlow
 	NetSample = proto.NetSample
 	Neigh     = proto.Neigh
+	Listen    = proto.Listen
 )
 
 var (

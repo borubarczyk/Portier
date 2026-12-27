@@ -312,7 +312,9 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{"outbad|", "Połączenie z podejrzanym adresem", "Program na Twojej maszynie sam otworzył połączenie do adresu ocenionego jako podejrzany lub atakujący."},
 	{"threat|", "Zagrożenie z UniFi", "Alarm przekazało UniFi w swoich logach."},
 	{"inside|", "Zagrożenie w sieci lokalnej", "Adres z sieci lokalnej przekroczył próg oceny „Atakuje”."},
-	{ownAlert + "exposed|", "Usługa otwarta na internet", "Z publicznego adresu ktoś połączył się z usługą, która zwykle nie powinna być dostępna z internetu: VNC, RDP, baza danych, udziały plików, Docker, WinRM, Telnet albo panel programu do torrentów. Decyduje nazwa programu, a dopiero potem numer portu. Każda usługa na danej maszynie zgłasza się raz, dopóki alarm jest w historii. Adresy zaufane nie wywołują alarmu."},
+	{ownAlert + "exposed|", "Usługa otwarta na internet", "Z publicznego adresu ktoś połączył się z usługą, która zwykle nie powinna być dostępna z internetu: VNC, RDP, baza danych, udziały plików, Docker, WinRM, RPC, Telnet, FTP albo panel programu do torrentów. Decyduje nazwa programu, a dopiero potem numer portu. Każda usługa na danej maszynie zgłasza się raz, dopóki alarm jest w historii. Adresy zaufane nie wywołują alarmu."},
+	{ownAlert + "port|", "Nowy otwarty port", "Na maszynie pojawił się port usługi wysokiego ryzyka, którego wcześniej na niej nie było, i jest dostępny spoza niej. Przez pierwszą dobę po zgłoszeniu się maszyny Portier zapamiętuje porty bez alarmu. Każdy port zgłasza się raz, a oznaczony „Tak ma być” wcale."},
+	{ownAlert + "ports|", "Wiele nowych portów", "Naraz pojawiło się więcej niż 5 nowych portów wysokiego ryzyka."},
 	{ownAlert + "silent|", "Milcząca maszyna", "Agent nie odezwał się dłużej niż ustawiony czas. Próg zmienisz w Ustawieniach."},
 	{ownAlert + "upload|", "Nietypowe wysyłanie", "W tej godzinie urządzenie wysłało więcej niż ustawiony próg, co najmniej 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord z 14 dni."},
 	{ownAlert + "device|", "Nowe urządzenie", "Adresu sprzętowego (MAC) nie było wcześniej na liście urządzeń, a doba uczenia już minęła."},
@@ -394,7 +396,7 @@ func (s *Server) alertOne(r *http.Request) (any, error) {
 	}
 	a := l[0]
 	_, why := alertKind(a.Key)
-	out := map[string]any{"alert": a, "why": why, "events": []*Event{}}
+	out := map[string]any{"alert": a, "why": why, "events": []*Event{}, "port": portOfAlert(a.Key)}
 	if x, ok := strings.CutPrefix(a.Key, ownAlert+"cert|"); ok {
 		out["cert"], _, _ = strings.Cut(x, "|")
 	}

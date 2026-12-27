@@ -104,23 +104,29 @@ func fromUTF16(b []byte) string {
 	return string(utf16.Decode(u))
 }
 
-var procTCP = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
+var (
+	iphlpapi = windows.NewLazySystemDLL("iphlpapi.dll")
+	procTCP  = iphlpapi.NewProc("GetExtendedTcpTable")
+	procUDP  = iphlpapi.NewProc("GetExtendedUdpTable")
+)
 
-func tcpTable(family uint32) ([]byte, error) {
+// 5 = TCP_TABLE_OWNER_PID_ALL
+func tcpTable(family uint32) ([]byte, error) { return ipTable(procTCP, family, 5) }
+
+func ipTable(proc *windows.LazyProc, family, class uint32) ([]byte, error) {
 	size := uint32(1 << 16)
 	for i := 0; i < 5; i++ {
 		buf := make([]byte, size)
-		// 5 = TCP_TABLE_OWNER_PID_ALL
-		r, _, _ := procTCP.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), 5, 0)
+		r, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), uintptr(class), 0)
 		if r == 0 {
 			return buf, nil
 		}
 		if r != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
-			return nil, fmt.Errorf("GetExtendedTcpTable: %d", r)
+			return nil, fmt.Errorf("%s: %d", proc.Name, r)
 		}
 		size += 4096
 	}
-	return nil, fmt.Errorf("GetExtendedTcpTable: tabela rośnie zbyt szybko")
+	return nil, fmt.Errorf("%s: tabela rośnie zbyt szybko", proc.Name)
 }
 
 func (s *system) conns() ([]proto.Conn, error) {
