@@ -107,7 +107,7 @@ func titleCase(s string) string {
 	return strings.ToUpper(string(r[0])) + string(r[1:])
 }
 
-// siteName: "immich.ebkk.pl" → "Immich"
+// siteName: "immich.example.com" → "Immich"
 func siteName(host string) string {
 	host, _, _ = strings.Cut(host, ":")
 	if host == "" {

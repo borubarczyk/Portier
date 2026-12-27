@@ -40,10 +40,10 @@ func demoGeo() map[string]Geo {
 func demoLines(d demoIP, t time.Time, n int) (Batch, string) {
 	pick := func(x ...string) string { return x[rand.IntN(len(x))] }
 	npm := func(st int, meth, host, path, ua string) (Batch, string) {
-		return Batch{Source: "file", Name: "Logi npm", Lines: []Line{{S: fmt.Sprintf(`[%s] - %d %d - %s https %s "%s" [Client %s] [Length 512] [Gzip -] [Sent-to 192.168.1.5] "%s" "-"`, t.Format("02/Jan/2006:15:04:05 -0700"), st, st, meth, host, path, d.ip, ua)}}}, "SRV01"
+		return Batch{Source: "file", Name: "Logi npm", Lines: []Line{{S: fmt.Sprintf(`[%s] - %d %d - %s https %s "%s" [Client %s] [Length 512] [Gzip -] [Sent-to 192.168.1.5] "%s" "-"`, t.Format("02/Jan/2006:15:04:05 -0700"), st, st, meth, host, path, d.ip, ua)}}}, "serwer-www"
 	}
 	ssh := func(msg string) (Batch, string) {
-		return Batch{Source: "auth", Name: "Logowania systemowe", Lines: []Line{{S: fmt.Sprintf("%s srv04 sshd[%d]: %s", t.Format(time.RFC3339), 1000+n, msg)}}}, "SRV04"
+		return Batch{Source: "auth", Name: "Logowania systemowe", Lines: []Line{{S: fmt.Sprintf("%s serwer sshd[%d]: %s", t.Format(time.RFC3339), 1000+n, msg)}}}, "serwer-dom"
 	}
 	browser := "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"
 	switch d.role {
@@ -66,7 +66,7 @@ func demoLines(d demoIP, t time.Time, n int) (Batch, string) {
 		}
 		return ssh(fmt.Sprintf("Failed password for invalid user %s from %s port 41022 ssh2", u, d.ip))
 	case "rdp":
-		return Batch{Source: "winevent", Name: "Windows: nieudane logowania", Lines: []Line{{S: fmt.Sprintf(`<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>4625</EventID><TimeCreated SystemTime='%s'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>%s</Data><Data Name='SubStatus'>0xc0000064</Data><Data Name='LogonType'>10</Data><Data Name='IpAddress'>%s</Data></EventData></Event>`, t.UTC().Format(time.RFC3339Nano), pick("Administrator", "admin", "biuro"), d.ip)}}}, "MARS"
+		return Batch{Source: "winevent", Name: "Windows: nieudane logowania", Lines: []Line{{S: fmt.Sprintf(`<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>4625</EventID><TimeCreated SystemTime='%s'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>%s</Data><Data Name='SubStatus'>0xc0000064</Data><Data Name='LogonType'>10</Data><Data Name='IpAddress'>%s</Data></EventData></Event>`, t.UTC().Format(time.RFC3339Nano), pick("Administrator", "admin", "biuro"), d.ip)}}}, "serwer-win"
 	case "new":
 		return ssh(fmt.Sprintf("Accepted password for admin from %s port 50122 ssh2", d.ip))
 	}
@@ -86,7 +86,7 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 		n++
 		b, ag := demoLines(d, t, n)
 		os := "linux"
-		if ag == "MARS" {
+		if ag == "serwer-win" {
 			os = "windows"
 		}
 		if err := st.Ingest(&Payload{Agent: ag, OS: os, Batches: []Batch{b}}); err != nil {
@@ -126,7 +126,7 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	conns := []Conn{{"in", "sshd", "", "192.168.1.20", 22, 1}, {"out", "Plex Media Serv", "plex", "192.0.2.15", 443, 3}, {"in", "nginx", "npm", "203.0.113.10", 443, 4}, {"out", "qbittorrent-nox", "qbittorrent", "203.0.113.77", 51413, 2}}
 	for i := 0; ; i++ {
 		if i%5 == 0 {
-			if err := st.Ingest(&Payload{Agent: "SRV04", OS: "linux", HasConn: true, Conns: conns}); err != nil {
+			if err := st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", HasConn: true, Conns: conns}); err != nil {
 				log.Println(err)
 			}
 		}

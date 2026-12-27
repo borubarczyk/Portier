@@ -494,7 +494,7 @@ async function viewConns(ok) {
 
 function addMachine(d, cmd) {
   const url = location.origin, out = h('div', {})
-  const f = h('form', { class: 'form' }, h('label', {}, 'Nazwa maszyny', h('input', { type: 'text', name: 'name', required: true, maxlength: 60, pattern: '[A-Za-z0-9][A-Za-z0-9._\\-]*', title: 'Litery bez polskich znaków, cyfry oraz . _ -', placeholder: 'SRV02', autocapitalize: 'off', autocomplete: 'off' })),
+  const f = h('form', { class: 'form' }, h('label', {}, 'Nazwa maszyny', h('input', { type: 'text', name: 'name', required: true, maxlength: 60, pattern: '[A-Za-z0-9][A-Za-z0-9._\\-]*', title: 'Litery bez polskich znaków, cyfry oraz . _ -', placeholder: 'serwer-2', autocapitalize: 'off', autocomplete: 'off' })),
     h('label', {}, 'System', h('select', { name: 'os' }, h('option', { value: 'l' }, 'Linux'), h('option', { value: 'w' }, 'Windows Server'), h('option', { value: 'd' }, 'Docker (plik .env)'))), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Utwórz polecenie')))
   f.onsubmit = guard(async e => {
     e.preventDefault()
@@ -514,7 +514,7 @@ function adguardPanel(list) {
       h('label', { style: 'grid-column:1/-1' }, 'Adres', h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
       h('label', {}, 'Login', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
       h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
-      h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'SRV04' })),
+      h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'serwer-dom' })),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: !!c?.insecure }), 'Zaakceptuj własny certyfikat (HTTPS)'))
     const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz'), bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' })
     f.append(bad, h('div', { class: 'acts' }, go1, (c || list.length > 0) && h('button', { class: 'btn plain', type: 'button', onclick: () => box.replaceChildren(addBtn()) }, 'Anuluj')))

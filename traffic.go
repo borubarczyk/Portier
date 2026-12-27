@@ -266,7 +266,7 @@ func (n *NetLive) demo(ctx context.Context) {
 			}
 			s.Flows = append(s.Flows, f)
 		}
-		n.Add("SRV04", s, t)
+		n.Add("serwer-dom", s, t)
 	}
 	for i := netPoints; i > 0; i-- {
 		step(time.Now().Add(-time.Duration(i) * 3 * time.Second))
