@@ -2,6 +2,7 @@
 import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, bars, SEVS, sev, mark, vlabel, VERDICT, ORDER, country, place, nf, when, clock, stamp, size, rate, codeChip, narrow, tip } from './ui.js'
 import { F, params, commit, show, hasTerm, toggleTerm, active, HOURS } from './filter.js'
 import { openEvent, openIP, openEntity, openAlert, ack, openConn, openP2P, connCols, openFlow, openDevice, devName, openSource, stateChip, openGroup, openReport, isOpen, goTo } from './details.js'
+import { certPanel } from './certs.js'
 import { makeMap } from './map.js'
 import { makeGraph } from './graph.js'
 import { lanes, sankey, speed } from './charts.js'
@@ -112,15 +113,16 @@ export async function addresses(ok) {
 /* ---------- Strony ---------- */
 const CLS = [{ i: 2, name: 'Udane 2xx', color: 'var(--c2)' }, { i: 3, name: 'Przekierowane 3xx', color: 'var(--c3)' }, { i: 4, name: 'Odrzucone 4xx', color: 'var(--c4)' }, { i: 5, name: 'Błąd serwera 5xx', color: 'var(--c5)' }]
 export async function web(ok) {
-  const d = await api('web?' + params())
+  const [d, certs] = await Promise.all([api('web?' + params()), certPanel()])
   if (!ok()) return
   const sum = c => d.codes.filter(x => Math.floor(x.code / 100) === c).reduce((a, x) => a + x.n, 0)
   main.replaceChildren(...kids([head('Strony', 'Co serwery WWW odpowiedziały na każde żądanie.'),
+    certs.urgent ? certs.el : null,
     h('div', { class: 'kpis' }, CLS.map(c => h('button', { type: 'button', class: 'kpi', 'aria-pressed': String(hasTerm('code', c.i + 'xx')), onclick: () => toggleTerm('code', c.i + 'xx') }, h('span', {}, h('i', { class: 'sw', style: `background:${c.color}` }), c.name), h('strong', {}, nf.format(sum(c.i)))))),
-    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), h('div', { class: 'two side' },
+    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), certs.urgent ? null : certs.el, h('div', { class: 'two side' },
       panel('Ostatnie żądania', btn('W rejestrze zdarzeń', () => goTo('zdarzenia', [['kind', 'web']]), 'plain'), table('req', [{ t: 'Kod', s: e => e.status, f: e => codeChip(e.status, e.code) }, { t: 'Żądanie', s: e => e.target + e.path, f: e => two(e.target + e.path, `${e.method} · ${e.code}`), c: 'grow' }, { t: 'Adres', s: evName, f: e => h('span', { class: 'v' }, mark(e.verdict), evName(e)) }, { t: 'Czas', s: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }], d.requests, e => openEvent(e.id), 60)),
       h('div', { class: 'stack' }, panel('Kody', null, h('ul', { class: 'pick' }, d.codes.map(c => h('li', {}, h('button', { type: 'button', 'aria-pressed': String(hasTerm('code', c.code)), onclick: () => toggleTerm('code', c.code, `${c.code} ${c.text}`) }, codeChip(c.code), h('span', {}, c.text), h('b', { class: 'num' }, nf.format(c.n))))))),
-        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, x.name) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : nothing()]))
+        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, x.name) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : [nothing(), certs.urgent ? null : certs.el]]))
   return m => m.events.some(e => e.code) && app.later()
 }
 

@@ -156,7 +156,7 @@ h3{font-size:15.5px;font-weight:640}
 .kpi[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
 .kpi span{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:13px}
 .kpi strong{font-size:25px;font-weight:680;font-stretch:106%;line-height:1.15}
-.kpis+.panel{margin-top:0}
+.kpis+.panel{margin-top:0}.panel+.kpis{margin-top:16px}
 .alerts{padding:2px 8px 8px}
 .alert{display:flex;align-items:center;gap:8px;border-radius:7px}
 .alert+.alert{border-top:1px solid var(--line)}

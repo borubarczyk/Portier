@@ -1,6 +1,7 @@
 // Ustawienia: cała konfiguracja w jednym miejscu, podzielona na sekcje.
 import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT } from './ui.js'
 import { chain } from './details.js'
+import { certSettings } from './certs.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
@@ -47,6 +48,7 @@ const SECTIONS = {
     const [ags, c] = await Promise.all([api('adguard'), api('config')])
     return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
+  certyfikaty: ['Certyfikaty', true, async () => (await certSettings()).map(x => card(...x))],
   adresy: ['Książka adresowa', true, async () => {
     const book = await api('addresses')
     return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true))]

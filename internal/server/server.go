@@ -51,6 +51,7 @@ type Server struct {
 	demo     bool
 	ntfy     *Ntfy
 	updates  *Updates
+	certs    *Certs
 	mu       sync.Mutex
 	clients  map[chan []byte]bool
 }
@@ -104,10 +105,14 @@ func Run(demo bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	s.certs = NewCerts(ctx, st, demo)
 	retention := func() time.Duration { return time.Duration(cfg().Days) * 24 * time.Hour }
 	if demo {
 		go runDemo(ctx, st, book)
 		go st.net.demo(ctx)
+		if err := s.certs.demoData(time.Now()); err != nil {
+			return err
+		}
 	} else {
 		if a := env("PORTIER_SYSLOG", ":5514"); a != "off" {
 			if err := listenSyslog(ctx, a, st); err != nil {
@@ -135,6 +140,7 @@ func Run(demo bool) error {
 			go st.dailyBackup(ctx, keep)
 		}
 		go s.dailyReport(ctx)
+		go s.certs.watch()
 		go s.updates.watch(ctx)
 	}
 	go func() {
@@ -384,6 +390,9 @@ func (s *Server) routes() http.Handler {
 	admin("DELETE /api/devices", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.ForgetDevice(r.URL.Query().Get("mac"))
 	})
+	if s.certs != nil {
+		s.certs.routes(api, func(p string, f func(*http.Request, *Session) (any, error)) { admin(p, f) })
+	}
 	noDemo := errors.New("w trybie demo tego nie zmienisz")
 	admin("GET /api/config", func(r *http.Request, _ *Session) (any, error) {
 		out := map[string]any{"ntfy": s.ntfy.Info(), "unifi": map[string]any{"url": "", "from": ""}}

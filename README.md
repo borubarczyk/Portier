@@ -136,6 +136,16 @@ Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Masz
 
 Widok „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
 
+## Certyfikaty stron
+
+Portier sam bierze z logów serwera WWW domeny, z których ktoś naprawdę korzysta, i raz na dobę czyta ich certyfikaty. Nic nie trzeba ustawiać. Alarm przychodzi 21, 7 i 1 dzień przed końcem, po wygaśnięciu i gdy certyfikat jest wystawiony na inną nazwę, a po odnowieniu zamyka się sam. Przy certyfikatach krótszych niż 84 dni progi są odpowiednio mniejsze. Let's Encrypt odnawia się zwykle około 30 dni przed końcem, więc alarm na 21 dni oznacza, że automatyczne odnowienie chyba nie działa.
+
+Lista jest w widoku „Strony”. W „Ustawieniach” → „Certyfikaty” dodasz stronę spoza logów (np. `nas.example.com:5001`) i wyłączysz te, które Cię nie obchodzą.
+
+- **Nowa domena** trafia na listę po 3 udanych żądaniach z zaufanego adresu albo po 20 z dowolnych, rozłożonych na ponad dobę. Śledzonych jest do 50 domen z logów.
+- **Sieć domowa:** nazwa z logów może prowadzić do prywatnego adresu tylko wtedy, gdy to maszyna z agentem. Inne dodaj ręcznie.
+- **Serwer Portiera łączy się z tymi stronami** na porcie 443 i kończy na powitaniu TLS. Nie wysyła żadnego żądania.
+
 ## AdGuard
 
 W panelu otwórz „Ustawienia” → „Integracje” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
@@ -154,6 +164,7 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - logowanie o porze, o której dane konto nigdy się nie logowało (po dwóch tygodniach i 20 logowaniach)
 - urządzenie wysyła dużo więcej danych niż zwykle: ponad 200 MB w godzinę, 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord (po dwóch dobach obserwacji)
 - w sieci pojawiło się nowe urządzenie
+- certyfikat strony kończy się, wygasł albo jest na inną nazwę
 - maszyna z agentem milczy od 5 minut
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
 - Twój program łączy się z adresem, który wcześniej atakował

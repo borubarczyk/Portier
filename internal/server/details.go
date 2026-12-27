@@ -317,6 +317,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{ownAlert + "upload|", "Nietypowe wysyłanie", "W tej godzinie urządzenie wysłało więcej niż ustawiony próg, co najmniej 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord z 14 dni."},
 	{ownAlert + "device|", "Nowe urządzenie", "Adresu sprzętowego (MAC) nie było wcześniej na liście urządzeń, a doba uczenia już minęła."},
 	{ownAlert + "devices|", "Wiele nowych urządzeń", "Naraz pojawiło się więcej niż 5 urządzeń, których nie było na liście."},
+	{ownAlert + "cert|", "Certyfikat strony", "Portier raz na dobę czyta certyfikat strony. Alarmuje 21, 7 i 1 dzień przed końcem, po wygaśnięciu oraz gdy certyfikat jest wystawiony na inną nazwę. Przy certyfikatach krótszych niż 84 dni progi są odpowiednio mniejsze. Każdy próg zgłasza się raz, a alarm zamyka się sam po odnowieniu."},
 	{ownAlert + "backup|", "Nieudana kopia", "Codzienna kopia ustawień zakończyła się błędem."},
 }
 
@@ -394,6 +395,9 @@ func (s *Server) alertOne(r *http.Request) (any, error) {
 	a := l[0]
 	_, why := alertKind(a.Key)
 	out := map[string]any{"alert": a, "why": why, "events": []*Event{}}
+	if x, ok := strings.CutPrefix(a.Key, ownAlert+"cert|"); ok {
+		out["cert"], _, _ = strings.Cut(x, "|")
+	}
 	if a.IP != "" {
 		out["info"] = s.st.IP(a.IP)
 		ev, err := s.st.Events("ip=? AND ts BETWEEN ? AND ?", 40, a.IP, a.Ts-3600000, a.Ts+60000)
