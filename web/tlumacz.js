@@ -15,8 +15,15 @@ function core(s) {
 }
 // „1 234,5 MB” to po angielsku „1,234.5 MB”.
 const number = s => {
-  const m = s.match(/^([\d\u00a0]+(?:,\d+)?)([ \u00a0]?(?:B|kB|MB|GB|TB|%)?)$/)
+  const m = s.match(/^([\d\u00a0]+(?:,\d{1,2})?)([ \u00a0]?(?:B|kB|MB|GB|TB|%)?)$/)
   return m ? m[1].replace(',', '.').replace(/\u00a0(?=\d)/g, ',') + m[2] : s
+}
+
+// „27.12 o 14:05” albo „27.12.2026 o 14:05” w środku zdania.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const date = s => {
+  const m = s.match(/^(\d\d)\.(0[1-9]|1[0-2])(?:\.(\d{4}))? o (\d\d:\d\d)$/)
+  return m && { text: `${MONTHS[m[2] - 1]} ${+m[1]}${m[3] ? ', ' + m[3] : ''} at ${m[4]}`, left: 0 }
 }
 
 // countries: funkcja zwracająca słownik krajów, liczony dopiero przy pierwszym użyciu.
@@ -101,7 +108,7 @@ export function translator(dict, countries = () => new Map()) {
     if (!n) return { text: pre + number(mid) + post, left: 0 }
     let r = cache.get(mid)
     if (!r) {
-      r = whole(mid, depth)
+      r = date(mid) || whole(mid, depth)
       if (!r || r.left) {
         const x = parts(mid, depth)
         r = r ? x.left < r.left ? x : r : x.left < n ? x : { text: number(mid), left: n }

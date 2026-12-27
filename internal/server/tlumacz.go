@@ -3,9 +3,11 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -172,6 +174,11 @@ func (t *translator) run(s string, depth int) trResult {
 }
 
 func (t *translator) find(s string, n, depth int) trResult {
+	if m := reDatePL.FindStringSubmatch(s); m != nil {
+		if d, err := time.Parse("02.01.2006", m[1]+orHost(m[2], ".2000")); err == nil {
+			return trResult{d.Format(map[bool]string{true: "Jan 2", false: "Jan 2, 2006"}[m[2] == ""]) + " at " + m[3], 0}
+		}
+	}
 	if r, ok := t.whole(s, depth); ok && r.left == 0 {
 		return r
 	} else if ok {
@@ -301,11 +308,17 @@ func (t *translator) parts(s string, depth int) trResult {
 	return best
 }
 
+// Data w zdaniu, np. „27.12 o 14:05” albo „27.12.2026 o 14:05”.
+var reDatePL = regexp.MustCompile(`^(\d\d\.\d\d)(\.\d{4})? o (\d\d:\d\d)$`)
+
 // trNumber: „1 234,5 MB” to po angielsku „1,234.5 MB”.
 func trNumber(s string) string {
 	num, unit := s, ""
 	if i := strings.IndexFunc(s, func(r rune) bool { return !(r >= '0' && r <= '9' || r == ',' || r == '\u00a0') }); i >= 0 {
 		num, unit = s[:i], s[i:]
+	}
+	if _, dec, ok := strings.Cut(num, ","); ok && len(strings.TrimSuffix(dec, "\u00a0")) > 2 {
+		return s // przeglądarka zapisała już tysiące po angielsku: 1,234
 	}
 	num, gap := strings.TrimSuffix(num, "\u00a0"), strings.HasSuffix(num, "\u00a0")
 	if !strings.ContainsAny(num, ",\u00a0") || strings.Count(num, ",") > 1 || strings.HasPrefix(num, ",") || strings.HasSuffix(num, ",") {
