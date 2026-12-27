@@ -15,6 +15,8 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Filtr działa wszędzie.** Pole „Szukaj wszędzie” i przycisk „Filtr” zawężają każdy widok: po adresie lub sieci, ocenie, kraju, operatorze, maszynie, koncie, usłudze, stronie, kodzie HTTP i innych. Każdy warunek można odwrócić („nie jest”). Filtr zostaje przy zmianie widoku i zapisuje się w adresie strony. Alarmy i nagłówek na Przeglądzie celowo go ignorują, żeby nie ukryć trwającego ataku.
 - **Każdą pozycję można otworzyć:** zdarzenie, adres, konto, stronę, maszynę, połączenie, przepływ, urządzenie, alarm i źródło.
 - **Widać, z czego co wynika:** ocena adresu rozbita na punkty, warunek każdego alarmu i oryginalny wpis z logu przy każdym zdarzeniu.
+- **Historia połączeń:** kto się połączył, z którym programem, kiedy, na jak długo, ile danych przesłał i czy się zalogował. Gdy czegoś nie da się ustalić, panel pisze dlaczego. Torrenty są zebrane w jednym wierszu.
+- **Alarm o usłudze otwartej na internet:** VNC, RDP, baza danych, udziały plików, Docker, WinRM, Telnet lub panel programu do torrentów. Rozstrzyga nazwa programu, nie sam port.
 - **Mapa i sieć połączeń** z przybliżaniem.
 - **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
 
@@ -48,6 +50,8 @@ docker compose up -d
 Gotowy obraz pobiera się z GitHuba (`ghcr.io`) i nie wymaga logowania. Możesz też zbudować go na miejscu: `docker compose up -d --build`.
 
 **Aktualizacja:** `git pull && docker compose pull && docker compose up -d`
+
+Portier sam sprawdza dwa razy na dobę, czy na GitHubie jest nowsza wersja (można to wyłączyć w „Ustawieniach” → „Aktualizacje”). Żeby aktualizować przyciskiem w panelu, wpisz w `.env` `COMPOSE_PROFILES=aktualizacja` i uruchom `docker compose up -d`. Włącza to osobny kontener z dostępem do Dockera, czyli z pełną władzą nad serwerem. Nie ma on sieci, a panel może go tylko poprosić o start. Gdy nowa wersja nie wstanie, wraca poprzednia. Zmiany w samym `docker-compose.yml` wymagają `git pull`.
 
 Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
 
@@ -187,3 +191,7 @@ Bez Dockera: `go build -o portier . && PORTIER_PASSWORD=… ./portier server`. B
 Testy: `go test ./...`
 
 Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause).
+
+## Licencja
+
+© 2026 borubarczyk. Wszelkie prawa zastrzeżone. Z programu można korzystać tylko za wyraźną zgodą autora, szczegóły w pliku [LICENSE](LICENSE). Cudze biblioteki i dane mają własne licencje: [web/licencje.txt](web/licencje.txt).

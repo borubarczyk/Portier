@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"slices"
 	"time"
 )
 
@@ -123,11 +125,20 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	}
 	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20", Name: "Laptop w salonie", How: "Wi-Fi"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31", Name: "NAS", How: "kabel"}}, "UniFi", now.Add(-48*time.Hour))
 	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31"}, {MAC: "00:16:6c:aa:10:03", IP: "192.168.1.57", How: "Wi-Fi"}}, "UniFi", now)
+	st.demoConns(now)
 	conns := []Conn{{"in", "sshd", "", "192.168.1.20", 22, 1}, {"out", "Plex Media Serv", "plex", "192.0.2.15", 443, 3}, {"in", "nginx", "npm", "203.0.113.10", 443, 4}, {"out", "qbittorrent-nox", "qbittorrent", "203.0.113.77", 51413, 2}}
+	vnc := []Conn{{"in", "winvnc", "", "198.51.100.91", 5900, 1}}
 	for i := 0; ; i++ {
 		if i%5 == 0 {
-			if err := st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", HasConn: true, Conns: conns}); err != nil {
+			peers := slices.Clone(conns)
+			for range 6 {
+				peers = append(peers, Conn{"in", "qbittorrent-nox", "qbittorrent", fmt.Sprintf("203.0.113.%d", 100+rand.IntN(120)), 51413, 1})
+			}
+			if err := errors.Join(st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", IPs: []string{"192.168.1.31"}, HasConn: true, Conns: peers}), st.Ingest(&Payload{Agent: "serwer-win", OS: "windows", HasConn: true, Conns: vnc})); err != nil {
 				log.Println(err)
+			}
+			if i > 10 {
+				vnc = nil
 			}
 		}
 		select {
@@ -139,4 +150,22 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 			emit(d, time.Now())
 		}
 	}
+}
+
+// demoConns dopisuje zakończone połączenia, żeby historia nie była pusta.
+func (st *Store) demoConns(now time.Time) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	add := func(agent string, c Conn, ago, dur time.Duration, down, up int64) {
+		f := now.Add(-ago).UnixMilli()
+		l := f + dur.Milliseconds()
+		st.connQ = append(st.connQ, &ConnRow{Conn: c, Agent: agent, Class: connClass(&c), First: f, Last: l, Ended: l, N: 1, Peak: 1, Down: down, Up: up})
+	}
+	add("serwer-dom", Conn{"in", "sshd", "", "192.0.2.80", 22, 0}, 41*time.Minute, 12*time.Minute, 84e3, 1.2e6)
+	add("serwer-win", Conn{"in", "svchost", "", "198.51.100.91", 3389, 0}, 3*time.Hour, 8*time.Second, -1, -1)
+	for i := range 5 {
+		add("serwer-dom", Conn{"in", "sshd", "", "198.51.100.4", 22, 0}, time.Duration(50+i*170)*time.Minute, time.Duration(4+i*9)*time.Second, int64(2100+i*300), int64(3900+i*200))
+		add("serwer-www", Conn{"in", "nginx", "npm", "203.0.113.24", 443, 0}, time.Duration(70+i*200)*time.Minute, time.Duration(2+i*6)*time.Minute, int64(240e3*(i+1)), int64(18e6*(i+1)))
+	}
+	st.saveConnsOrLog(true)
 }

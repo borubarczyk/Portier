@@ -37,7 +37,7 @@ func (s *Store) saveAgents() error {
 func (s *Store) forgetAgent(name string) error {
 	s.mu.Lock()
 	delete(s.agents, name)
-	delete(s.conns, name)
+	s.dropConns(name)
 	for k, x := range s.sources {
 		if x.Agent == name {
 			delete(s.sources, k)

@@ -139,6 +139,15 @@ func (s *Server) event(r *http.Request) (any, error) {
 		}
 		out["near"] = near
 	}
+	if e.Kind == "conn" {
+		l, err := s.st.scanConns("ip=? AND agent=? AND port=? AND dir=? AND first<=? ORDER BY first DESC LIMIT 1", e.IP, e.Agent, e.Status, e.Method, e.Ts+5000)
+		if err != nil {
+			return nil, err
+		}
+		if len(l) > 0 {
+			out["conn"] = l[0].ID
+		}
+	}
 	return out, nil
 }
 
@@ -303,6 +312,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{"outbad|", "Połączenie z podejrzanym adresem", "Program na Twojej maszynie sam otworzył połączenie do adresu ocenionego jako podejrzany lub atakujący."},
 	{"threat|", "Zagrożenie z UniFi", "Alarm przekazało UniFi w swoich logach."},
 	{"inside|", "Zagrożenie w sieci lokalnej", "Adres z sieci lokalnej przekroczył próg oceny „Atakuje”."},
+	{ownAlert + "exposed|", "Usługa otwarta na internet", "Z publicznego adresu ktoś połączył się z usługą, która zwykle nie powinna być dostępna z internetu: VNC, RDP, baza danych, udziały plików, Docker, WinRM, Telnet albo panel programu do torrentów. Decyduje nazwa programu, a dopiero potem numer portu. Każda usługa na danej maszynie zgłasza się raz, dopóki alarm jest w historii. Adresy zaufane nie wywołują alarmu."},
 	{ownAlert + "silent|", "Milcząca maszyna", "Agent nie odezwał się dłużej niż ustawiony czas. Próg zmienisz w Ustawieniach."},
 	{ownAlert + "upload|", "Nietypowe wysyłanie", "W tej godzinie urządzenie wysłało więcej niż ustawiony próg, co najmniej 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord z 14 dni."},
 	{ownAlert + "device|", "Nowe urządzenie", "Adresu sprzętowego (MAC) nie było wcześniej na liście urządzeń, a doba uczenia już minęła."},

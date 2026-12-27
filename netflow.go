@@ -305,7 +305,15 @@ func (n *NetFlowIn) flush(st *Store, now time.Time) {
 		}
 		name += " (NetFlow)"
 		if e.version != "" && e.records > 0 {
-			st.net.Add(name, e.tick(), now)
+			smp := e.tick()
+			st.net.Add(name, smp, now)
+			st.mu.Lock()
+			for a := range st.conns { // maszyny, które same nie mierzą ruchu, np. Windows
+				if !st.metered[a] {
+					st.creditConns(a, smp, now)
+				}
+			}
+			st.mu.Unlock()
 		}
 		for k, t := range e.seen {
 			if now.Sub(t) > 5*time.Second {

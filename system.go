@@ -24,6 +24,7 @@ type General struct {
 	UploadMB int     `json:"upload_mb"` // od ilu MB na godzinę dziwi wysyłanie
 	Silent   int     `json:"silent"`    // po ilu minutach ciszy agent alarmuje
 	Home     string  `json:"home"`      // położenie na mapie: szerokość,długość
+	Updates  bool    `json:"updates"`   // sprawdzaj nowe wersje na GitHubie
 }
 
 var general atomic.Pointer[General]
@@ -31,7 +32,7 @@ var general atomic.Pointer[General]
 const generalKey = "cfg|general"
 
 func defaults() General {
-	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", "")}
+	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true}
 	if n, err := strconv.Atoi(env("PORTIER_DAYS", "30")); err == nil {
 		g.Days = n
 	}
@@ -122,7 +123,7 @@ type dbInfo struct {
 	Checked int64       `json:"checked"`
 }
 
-var tableNames = map[string]string{"events": "Zdarzenia", "netflow": "Ruch sieciowy", "dns": "Zapytania DNS", "ips": "Adresy", "alerts": "Alarmy", "devices": "Urządzenia",
+var tableNames = map[string]string{"events": "Zdarzenia", "netflow": "Ruch sieciowy", "conns": "Połączenia", "dns": "Zapytania DNS", "ips": "Adresy", "alerts": "Alarmy", "devices": "Urządzenia",
 	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "kv": "Ustawienia"}
 
 var dbCache struct {

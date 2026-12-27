@@ -1360,3 +1360,156 @@ func TestSourcesAndSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConnHistory(t *testing.T) {
+	s := testStore(t)
+	t0 := time.Now().Add(-time.Hour)
+	step := func(d time.Duration, os string, net *NetSample, c ...Conn) []*Alert {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		p := &Payload{Agent: "srv", Conns: c, HasConn: true}
+		s.agents["srv"] = &AgentStat{Name: "srv", OS: os, Last: t0.Add(d).UnixMilli()}
+		_, al := s.updateConns(p, t0.Add(d))
+		if net != nil {
+			s.creditConns("srv", net, t0.Add(d))
+		}
+		if err := s.saveConns(true); err != nil {
+			t.Fatal(err)
+		}
+		return s.saveAlerts(al)
+	}
+	s.agentIPs["srv"] = map[string]bool{"192.168.1.5": true}
+	ssh := Conn{Dir: "in", Proc: "sshd", IP: "203.0.113.9", Port: 22, Open: 1}
+	db := Conn{Dir: "in", Proc: "postgres", Container: "keycloak-db", IP: "203.0.113.9", Port: 5432, Open: 1}
+	bt := Conn{Dir: "in", Proc: "qbittorrent", IP: "203.0.113.10", Port: 5900, Open: 1}
+	flow := func(port int, down, up int64) *NetSample {
+		return &NetSample{Flows: []NetFlow{{In: "192.168.1.5", Out: "203.0.113.9", Port: port, Proto: "TCP", Served: true, Down: down, Up: up}}}
+	}
+	if al := step(0, "linux", flow(22, 100, 200), ssh, bt); len(al) != 0 {
+		t.Fatalf("torrent na porcie VNC i SSH nie alarmują: %+v", al)
+	}
+	// inny port niż w połączeniu (mapowanie), ale z adresem rozmawia tylko jeden program
+	step(3*time.Second, "linux", flow(2222, 1, 2), ssh, bt)
+	step(6*time.Second, "linux", nil) // koniec obu
+	l, err := s.Conns("ip='203.0.113.9'")
+	if err != nil || len(l) != 1 || l[0].Ended != t0.Add(3*time.Second).UnixMilli() || l[0].Down != 101 || l[0].Up != 202 || l[0].Lost || l[0].State != "ended" {
+		t.Fatalf("%v %+v", err, l[0])
+	}
+	// powrót przed upływem minuty to to samo połączenie, po dłuższej przerwie nowe
+	step(30*time.Second, "linux", nil, ssh)
+	step(33*time.Second, "linux", nil)
+	step(20*time.Minute, "linux", nil, ssh)
+	if l, _ = s.Conns("ip='203.0.113.9' ORDER BY id"); len(l) != 2 || l[0].N != 2 || l[1].N != 1 || l[1].Ended != 0 {
+		t.Fatalf("%+v", l)
+	}
+	if l[1].State != "unknown" {
+		t.Fatal("agent milczy od 40 minut, więc stan jest nieznany", l[1].State)
+	}
+	// restart serwera: otwarte połączenia wracają, a koniec w czasie przerwy jest oznaczony
+	s2, err := OpenStore(dbPath(t, s), s.book, s.geo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.db.Close()
+	if len(s2.conns["srv"]) != 1 {
+		t.Fatalf("%+v", s2.conns)
+	}
+	s2.updateConns(&Payload{Agent: "srv", HasConn: true}, t0.Add(25*time.Minute))
+	for _, x := range s2.conns["srv"] {
+		if !x.Lost || x.Ended != t0.Add(20*time.Minute).UnixMilli() {
+			t.Fatalf("%+v", x)
+		}
+	}
+	// baza otwarta na internet: jeden alarm, bez powtórek
+	if al := step(21*time.Minute, "linux", nil, db); len(al) != 1 || !strings.Contains(al[0].Title, "Baza") {
+		t.Fatalf("%+v", al)
+	}
+	db.IP = "203.0.113.77"
+	if al := step(22*time.Minute, "linux", nil, db); len(al) != 0 {
+		t.Fatalf("%+v", al)
+	}
+}
+
+func dbPath(t *testing.T, s *Store) (p string) {
+	t.Helper()
+	var a, b any
+	if err := s.db.QueryRow(`PRAGMA database_list`).Scan(&a, &b, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestConnClassAndLogin(t *testing.T) {
+	for _, x := range []struct {
+		c    Conn
+		want string
+	}{
+		{Conn{Dir: "in", Proc: "qbittorrent", Port: 5913}, "p2p"}, {Conn{Dir: "in", Proc: "qbittorrent-nox", Port: 8080}, "p2ppanel"}, {Conn{Dir: "out", Proc: "qbittorrent", Port: 8080}, "p2p"},
+		{Conn{Dir: "in", Proc: "tvnserver", Port: 5999}, "vnc"}, {Conn{Dir: "in", Proc: "svchost", Port: 3389}, "rdp"}, {Conn{Dir: "in", Proc: "nginx", Port: 3306}, "db"},
+		{Conn{Dir: "in", Proc: "nginx", Port: 9443}, "web"}, {Conn{Dir: "in", Proc: "sshd", Port: 443}, "ssh"}, {Conn{Dir: "out", Proc: "psql", Port: 5432}, ""},
+	} {
+		if g := connClass(&x.c); g != x.want {
+			t.Errorf("%+v: %q, ma być %q", x.c, g, x.want)
+		}
+	}
+	s := testStore(t)
+	ssh := Conn{Dir: "in", Proc: "sshd", IP: "203.0.113.50", Port: 22, Open: 1}
+	bad := Conn{Dir: "in", Proc: "sshd", IP: "203.0.113.51", Port: 22, Open: 1}
+	vnc := Conn{Dir: "in", Proc: "winvnc", IP: "203.0.113.50", Port: 5900, Open: 1}
+	if err := s.Ingest(&Payload{Agent: "srv", OS: "linux", HasConn: true, Conns: []Conn{ssh, bad, vnc}}); err != nil {
+		t.Fatal(err)
+	}
+	send(t, s, "Accepted password for bob from 203.0.113.50 port 5 ssh2", "Failed password for root from 203.0.113.51 port 5 ssh2")
+	r := httptest.NewRequest("GET", "/api/conns?side=in&h=24", nil)
+	v, err := (&Server{st: s, book: s.book}).connList(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, x := range v.(map[string]any)["rows"].([]*ConnRow) {
+		got[x.IP+"/"+x.Class] = x.State + " " + x.Login.State
+	}
+	want := map[string]string{"203.0.113.50/ssh": "live ok", "203.0.113.51/ssh": "live fail", "203.0.113.50/vnc": "live unknown"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestUpdates(t *testing.T) {
+	own, next := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	status := "ahead"
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/compare/") {
+			fmt.Fprintf(w, `{"status":%q,"commits":[{"commit":{"message":"Stare\n\nopis"}},{"commit":{"message":"Merge pull request #1"}},{"commit":{"message":"Nowe"}}]}`, status)
+			return
+		}
+		fmt.Fprintf(w, `{"workflow_runs":[{"head_sha":%q,"updated_at":"2026-12-27T10:00:00Z"}]}`, next)
+	}))
+	defer gh.Close()
+	u := NewUpdates()
+	u.base, u.dir = gh.URL, t.TempDir()
+	x, newer, err := u.find(t.Context(), own)
+	if err != nil || !newer || fmt.Sprint(x.Notes) != "[Nowe Stare]" {
+		t.Fatalf("%v %v %+v", err, newer, x)
+	}
+	if _, newer, _ = u.find(t.Context(), next); newer {
+		t.Fatal("ta sama wersja nie jest nowsza")
+	}
+	if status = "behind"; true {
+		if _, newer, _ = u.find(t.Context(), own); newer {
+			t.Fatal("starsza wersja nie jest nowsza")
+		}
+	}
+	if u.start() == nil {
+		t.Fatal("bez aktualizatora nie ma kogo prosić")
+	}
+	os.WriteFile(filepath.Join(u.dir, "zyje"), nil, 0o600)
+	if err := u.start(); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(u.dir, "stan"), []byte("trwa|Pobieram\n"), 0o600)
+	if s, tx, _ := u.progress(); s != "trwa" || tx != "Pobieram" || u.start() == nil {
+		t.Fatal(s, tx)
+	}
+}

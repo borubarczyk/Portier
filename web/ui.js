@@ -61,6 +61,13 @@ export function when(t) {
   return `${d.getDate()}.${p2(d.getMonth() + 1)} ${hm}`
 }
 export const exact = t => t ? new Date(t).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'medium' }) : ''
+export function span(ms) {
+  const s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24)
+  if (s < 4) return 'kilka sekund'
+  if (m < 1) return `${s} s`
+  if (h < 1) return m < 10 && s % 60 ? `${m} min ${s % 60} s` : `${m} min`
+  return d < 1 ? `${h} godz. ${m % 60} min` : `${d} ${d === 1 ? 'dzień' : 'dni'} ${h % 24} godz.`
+}
 export const stamp = t => new Date(t).toDateString() === new Date().toDateString() ? clock(t) : when(t)
 const units = (u, d) => b => { let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < d && i ? 1 : 0 })} ${u[i]}` }
 export const size = units(['B', 'kB', 'MB', 'GB', 'TB'], 10), rate = units(['b/s', 'kb/s', 'Mb/s', 'Gb/s'], 10)

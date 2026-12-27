@@ -1,9 +1,23 @@
 // Ustawienia: cała konfiguracja w jednym miejscu, podzielona na sekcje.
-import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, VERDICT } from './ui.js'
+import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT } from './ui.js'
 import { chain } from './details.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
+const short = v => v.length > 12 ? v.slice(0, 7) : v
+// W trakcie aktualizacji serwer znika, więc pytamy cierpliwie, aż wróci.
+let following = false
+async function follow(old) {
+  if (following) return
+  following = true
+  for (let i = 0; i < 200; i++) {
+    await new Promise(r => setTimeout(r, 3000))
+    const u = await fetch('api/update').then(r => r.ok ? r.json() : null).catch(() => null)
+    if (u && u.version !== old && u.state !== 'trwa') return location.reload()
+    if (u && u.state && u.state !== 'trwa') break
+  }
+  following = false; if (st.view === 'ustawienia') app.reload()
+}
 const ROLE = { admin: 'Admin', podglad: 'Podgląd' }
 
 const SECTIONS = {
@@ -60,10 +74,25 @@ const SECTIONS = {
       d.backup_keep ? h('p', { class: 'soft note-s' }, `Codzienna kopia ustawień trafia do ${d.backup_dir}, zostaje ${d.backup_keep} ostatnich.`) : h('p', { class: 'soft note-s' }, 'Codzienna kopia jest wyłączona (PORTIER_BACKUP).'), d.backups.length ? table('bak', [{ t: 'Plik', s: x => x.name, f: x => x.name }, { t: 'Rozmiar', r: 1, s: x => x.bytes, f: x => size(x.bytes) }, { t: 'Utworzona', s: x => x.ts, f: x => exact(x.ts) }], d.backups, null, 5) : null)]
   }],
   kafelek: ['Strona domowa', true, async () => [card('Kafelek dla Homepage', '', tilePanel())]],
+  aktualizacje: ['Aktualizacje', true, async () => {
+    const [u, g] = await Promise.all([api('update'), api('general')]), run = u.state === 'trwa', own = u.version.length !== 40, cmd = 'git pull && docker compose pull && docker compose up -d'
+    if (run) follow(u.version)
+    const auto = h('input', { type: 'checkbox', checked: g.updates, onchange: guard(async e => { await post('general', { ...await api('general'), updates: e.target.checked }); toast('Zapisano') }) })
+    const old = u.agents.filter(a => (a.os === 'linux' || a.os === 'windows') && a.version !== u.version)
+    return [card(run ? 'Aktualizacja trwa' : u.newer ? 'Jest nowa wersja' : own ? 'Wersja zbudowana samodzielnie' : u.latest ? 'Masz najnowszą wersję' : 'Wersja', '',
+      h('dl', { class: 'facts' }, [['Działa teraz', short(u.version)], u.latest && ['Najnowsza na GitHubie', `${short(u.latest.version)}, ${exact(u.latest.date)}`], ['Sprawdzono', u.checked ? when(u.checked) : 'Jeszcze nie'], u.state && ['Ostatnia aktualizacja', `${u.text} (${when(u.at)})`]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v)))),
+      u.error ? h('p', { class: 'err' }, cap(u.error) + '.') : null,
+      u.newer && u.latest.notes.length ? h('div', { class: 'd-part' }, h('h3', {}, 'Co nowego'), chain(u.latest.notes.map(n => ({ d: n })))) : null,
+      h('div', { class: 'acts' }, u.newer && u.ready && !run ? btn('Aktualizuj teraz', guard(async () => { if (!confirm('Panel zniknie na chwilę i wróci w nowej wersji. Dane i ustawienia zostają. Zaktualizować?')) return; await post('update/start'); follow(u.version); toast('Zaczynam aktualizację') }), 'main') : null, btn('Sprawdź teraz', guard(async () => { await post('update/check'); app.version(); app.reload() }))),
+      h('label', { class: 'check' }, auto, 'Sprawdzaj nowe wersje dwa razy na dobę')),
+    u.ready ? null : card('Aktualizacja z panelu', 'Przycisk jest wyłączony, bo wymaga dostępu do Dockera, a to pełna władza nad serwerem. Panel nie dostaje go nigdy: ma go osobny kontener bez sieci, który umie tylko pobrać oficjalną wersję i wrócić do poprzedniej, gdy nowa nie wstanie.', chain([{ d: 'W pliku .env na serwerze ustaw COMPOSE_PROFILES=aktualizacja' }, { d: 'W katalogu Portiera uruchom: docker compose up -d' }]), h('p', { class: 'soft lead' }, 'Albo aktualizuj ręcznie, w katalogu Portiera:'), h('pre', {}, cmd)),
+    card('Agenci na innych maszynach', old.length ? 'Te maszyny mają inną wersję agenta niż serwer. Działają dalej, ale mogą nie umieć wszystkiego. Agent uruchomiony razem z serwerem aktualizuje się sam.' : 'Wszyscy agenci mają tę samą wersję co serwer.', old.length ? [table('oldag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, a.name) }, { t: 'Wersja agenta', f: a => a.version ? short(a.version) : 'Starsza' }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], old), h('div', { class: 'acts' }, h('a', { class: 'btn', href: '#ustawienia/maszyny' }, 'Utwórz polecenie dla maszyny'))] : null)]
+  }],
   system: ['O systemie', false, async () => {
     const [a, d] = await Promise.all([api('about'), admin() ? api('system') : null])
-    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', a.version.length > 12 ? a.version.slice(0, 7) : a.version], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v))))),
-      card('Źródła i licencje', '', h('p', {}, 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
+    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', short(a.version)], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v))))),
+      card('Prawa autorskie', '', h('p', {}, '© 2026 borubarczyk. Wszelkie prawa zastrzeżone. Z programu można korzystać tylko za wyraźną zgodą autora.'), h('p', {}, h('a', { href: 'https://github.com/borubarczyk/Portier', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/borubarczyk/Portier'))),
+      card('Cudze biblioteki i dane', '', h('p', {}, h('a', { href: 'licencje.txt', target: '_blank' }, 'Pełna lista licencji'), '. ', 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
   }]
 }
 export async function settings(ok, sub) {

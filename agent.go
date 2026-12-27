@@ -77,7 +77,7 @@ func runAgent() error {
 			lastScan = time.Now()
 		}
 		_, tz := time.Now().Zone()
-		p := &Payload{Agent: a.name, OS: osName, TZ: tz, IPs: localIPs()}
+		p := &Payload{Agent: a.name, OS: osName, TZ: tz, IPs: localIPs(), Version: version}
 		more := a.collect(p)
 		sysBatches, commitSys, sysMore := sys.logs()
 		p.Batches = append(p.Batches, sysBatches...)

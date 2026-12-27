@@ -66,41 +66,34 @@ type SourceStat struct {
 }
 
 type AgentStat struct {
-	Name   string `json:"name"`
-	OS     string `json:"os"`
-	Last   int64  `json:"last"`
-	Shared bool   `json:"shared,omitempty"` // używa wspólnego tokenu
-}
-
-type OpenConn struct {
-	Conn
-	Agent   string `json:"agent"`
-	First   int64  `json:"first"`
-	Last    int64  `json:"last"`
 	Name    string `json:"name"`
-	Verdict string `json:"verdict"`
-	Private bool   `json:"private"`
-	Geo     Geo    `json:"geo"`
+	OS      string `json:"os"`
+	Last    int64  `json:"last"`
+	Shared  bool   `json:"shared,omitempty"` // używa wspólnego tokenu
+	Version string `json:"version,omitempty"`
 }
 
 type Store struct {
-	skipMu  sync.Mutex
-	busy    atomic.Bool // trwa porządkowanie bazy
-	devMu   sync.Mutex
-	mu      sync.Mutex
-	db      *sql.DB
-	book    *Book
-	geo     *GeoDB
-	parser  *Parser
-	ips     map[string]*IPInfo
-	sources map[string]*SourceStat
-	agents  map[string]*AgentStat
-	conns   map[string]map[string]*OpenConn // agent → klucz → połączenie
-	seen    map[string]int64                // ostatnie zgłoszenie połączenia
-	logins  map[string]bool                 // ip|konto, z których już się logowano
-	onLive  func([]*Event, []*Alert)
-	started time.Time
-	net     *NetLive
+	skipMu   sync.Mutex
+	busy     atomic.Bool // trwa porządkowanie bazy
+	devMu    sync.Mutex
+	mu       sync.Mutex
+	db       *sql.DB
+	book     *Book
+	geo      *GeoDB
+	parser   *Parser
+	ips      map[string]*IPInfo
+	sources  map[string]*SourceStat
+	agents   map[string]*AgentStat
+	conns    map[string]map[string]*ConnRow // agent → klucz → połączenie, także niedawno zakończone
+	connQ    []*ConnRow                     // zastąpione nowszymi, czekają na zapis
+	agentIPs map[string]map[string]bool
+	metered  map[string]bool  // agent sam mierzy ruch
+	seen     map[string]int64 // ostatnie zgłoszenie połączenia
+	logins   map[string]bool  // ip|konto, z których już się logowano
+	onLive   func([]*Event, []*Alert)
+	started  time.Time
+	net      *NetLive
 }
 
 const schema = `
@@ -131,7 +124,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		}
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
-		agents: map[string]*AgentStat{}, conns: map[string]map[string]*OpenConn{}, seen: map[string]int64{}, logins: map[string]bool{},
+		agents: map[string]*AgentStat{}, conns: map[string]map[string]*ConnRow{}, agentIPs: map[string]map[string]bool{}, metered: map[string]bool{}, seen: map[string]int64{}, logins: map[string]bool{},
 		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}
 	if err := s.loadGeneral(); err != nil {
 		return nil, err
@@ -180,6 +173,9 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		if err := json.Unmarshal([]byte(v), &s.agents); err != nil {
 			log.Println("agenci:", err)
 		}
+	}
+	if err := s.loadConns(); err != nil {
+		return nil, err
 	}
 	return s, s.loadDeviceNames()
 }
@@ -277,7 +273,14 @@ func (s *Store) Ingest(p *Payload) error {
 	for _, ip := range p.IPs {
 		s.book.SetAuto(ip, p.Agent)
 	}
-	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.shared}
+	if len(p.IPs) > 0 {
+		own := map[string]bool{}
+		for _, ip := range p.IPs {
+			own[cleanIP(ip)] = true
+		}
+		s.agentIPs[p.Agent] = own
+	}
+	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.shared, Version: p.Version}
 
 	type res struct {
 		stat   *SourceStat
@@ -286,6 +289,7 @@ func (s *Store) Ingest(p *Payload) error {
 		sample string
 	}
 	var evs []*Event
+	var alerts []*Alert
 	var results []res
 	for bi := range p.Batches {
 		b := &p.Batches[bi]
@@ -311,7 +315,9 @@ func (s *Store) Ingest(p *Payload) error {
 		}
 	}
 	if p.HasConn {
-		evs = append(evs, s.updateConns(p, now)...)
+		var ev []*Event
+		ev, alerts = s.updateConns(p, now)
+		evs = append(evs, ev...)
 	}
 
 	tx, err := s.db.Begin()
@@ -350,7 +356,6 @@ func (s *Store) Ingest(p *Payload) error {
 			r.stat.Events++
 		}
 	}
-	var alerts []*Alert
 	for _, e := range evs {
 		alerts = append(alerts, s.judge(e)...)
 	}
@@ -365,6 +370,14 @@ func (s *Store) Ingest(p *Payload) error {
 	}
 	if p.Net != nil {
 		s.net.Add(p.Agent, p.Net, now)
+		if s.metered[p.Agent] = p.Net.Error == ""; s.metered[p.Agent] {
+			s.creditConns(p.Agent, p.Net, now)
+		}
+	} else if p.HasConn {
+		s.metered[p.Agent] = false
+	}
+	if p.HasConn {
+		s.saveConnsOrLog(false)
 	}
 	if len(live) > 100 {
 		live = live[len(live)-100:]
@@ -373,48 +386,6 @@ func (s *Store) Ingest(p *Payload) error {
 		s.onLive(live, alerts)
 	}
 	return nil
-}
-
-func (s *Store) updateConns(p *Payload, now time.Time) []*Event {
-	ms := now.UnixMilli()
-	old := s.conns[p.Agent]
-	cur := map[string]*OpenConn{}
-	var evs []*Event
-	for _, c := range p.Conns {
-		c.IP = usableIP(c.IP)
-		if c.IP == "" {
-			continue
-		}
-		k := fmt.Sprintf("%s|%s|%s|%s|%d", c.Dir, c.Proc, c.Container, c.IP, c.Port)
-		if x := cur[k]; x != nil {
-			x.Open += c.Open
-			continue
-		}
-		o := &OpenConn{Conn: c, Agent: p.Agent, First: ms, Last: ms}
-		if x := old[k]; x != nil {
-			o.First = x.First
-		}
-		cur[k] = o
-		full := p.Agent + "|" + k
-		last := s.seen[full]
-		s.seen[full] = ms
-		if isPrivate(c.IP) || ms-last < 30*60000 || (c.Dir == "in" && (c.Port == 80 || c.Port == 443)) {
-			continue // ruch WWW opisują już logi
-		}
-		who := c.Proc
-		if c.Container != "" {
-			who = c.Container
-		}
-		e := &Event{Ts: ms, Agent: p.Agent, Source: "Połączenia", Kind: "conn", Service: who, IP: c.IP, Status: c.Port, Method: c.Dir}
-		if c.Dir == "in" {
-			e.Text = "Połączenie przychodzące do " + portName(c.Port) + " na " + p.Agent
-		} else {
-			e.Text = orHost(who, "Program") + " na " + p.Agent + " łączy się na zewnątrz do " + portName(c.Port)
-		}
-		evs = append(evs, e)
-	}
-	s.conns[p.Agent] = cur
-	return evs
 }
 
 // judge aktualizuje obraz adresu i decyduje, czy warto kogoś obudzić.
@@ -555,12 +526,17 @@ func (s *Store) Flush(retention time.Duration) error {
 	if _, err := tx.Exec(`DELETE FROM alerts WHERE ts<?`, cut); err != nil {
 		return err
 	}
+	now := time.Now()
+	if _, err := tx.Exec(`DELETE FROM conns WHERE last<?1 OR (last<?2 AND class='p2p') OR (last<?3 AND lan=1)`, cut, now.Add(-keepP2P).UnixMilli(), now.Add(-keepLAN).UnixMilli()); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	for _, i := range saved {
 		i.dirty = false
 	}
+	s.saveConnsOrLog(true)
 	for k, t := range s.seen {
 		if time.Now().UnixMilli()-t > 3600000 {
 			delete(s.seen, k)
@@ -636,35 +612,6 @@ func (s *Store) IP(ip string) *IPInfo {
 	}
 	v := s.view(i)
 	return &v
-}
-
-func (s *Store) OpenConns() []OpenConn {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := []OpenConn{}
-	now := time.Now().UnixMilli()
-	for agent, m := range s.conns {
-		if a := s.agents[agent]; a == nil || now-a.Last > 60000 {
-			continue // agent milczy, więc nie wiemy, co jest otwarte
-		}
-		for _, c := range m {
-			o := *c
-			i := s.ips[c.IP]
-			if i == nil {
-				i = &IPInfo{IP: c.IP}
-			}
-			v := s.view(i)
-			o.Name, o.Verdict, o.Private, o.Geo = v.Name, v.Verdict, v.Private, v.Geo
-			out = append(out, o)
-		}
-	}
-	sort.Slice(out, func(a, b int) bool {
-		if out[a].First != out[b].First {
-			return out[a].First > out[b].First
-		}
-		return out[a].IP < out[b].IP
-	})
-	return out
 }
 
 func (s *Store) Sources() ([]SourceStat, []AgentStat) {

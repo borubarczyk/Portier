@@ -21,6 +21,8 @@ func main() {
 		err = runServer(true)
 	case "agent":
 		err = runAgent()
+	case "health":
+		err = health()
 	case "restore":
 		if len(os.Args) != 3 {
 			log.Fatal("Użycie: portier restore KOPIA.zip (przy zatrzymanym serwerze)")

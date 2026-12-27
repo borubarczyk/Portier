@@ -59,6 +59,7 @@ type Server struct {
 	token    string
 	demo     bool
 	ntfy     *Ntfy
+	updates  *Updates
 	mu       sync.Mutex
 	clients  map[chan []byte]bool
 }
@@ -90,7 +91,7 @@ func runServer(demo bool) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
+	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
 	}
@@ -142,6 +143,7 @@ func runServer(demo bool) error {
 			go st.dailyBackup(ctx, keep)
 		}
 		go s.dailyReport(ctx)
+		go s.updates.watch(ctx)
 	}
 	go func() {
 		for {
@@ -278,6 +280,16 @@ func (s *Server) routes() http.Handler {
 	admin("GET /api/system", func(r *http.Request, _ *Session) (any, error) { return s.system(r.URL.Query().Get("fresh") == "1") })
 	admin("POST /api/system/vacuum", func(*http.Request, *Session) (any, error) { return "ok", s.st.Vacuum() })
 	admin("GET /api/general", func(*http.Request, *Session) (any, error) { return cfg(), nil })
+	admin("GET /api/update", func(*http.Request, *Session) (any, error) {
+		v := s.updates.view()
+		_, v["agents"] = s.st.Sources()
+		return v, nil
+	})
+	admin("POST /api/update/check", func(r *http.Request, _ *Session) (any, error) { return "ok", s.updates.check(r.Context()) })
+	admin("POST /api/update/start", func(r *http.Request, x *Session) (any, error) {
+		log.Println("Aktualizację zlecił:", x.Name)
+		return "ok", s.updates.start()
+	})
 	admin("POST /api/general", func(r *http.Request, _ *Session) (any, error) {
 		var g General
 		if err := decode(r, &g); err != nil {
@@ -300,20 +312,8 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/web", s.web)
 	api("GET /api/net", s.netState)
 	api("GET /api/paths", s.paths)
-	api("GET /api/conns", func(r *http.Request) (any, error) {
-		f, err := s.st.newFilter(r)
-		if err != nil {
-			return nil, err
-		}
-		out := []OpenConn{}
-		for _, c := range s.st.OpenConns() {
-			i := IPInfo{IP: c.IP, Name: c.Name, Verdict: c.Verdict, Private: c.Private, Geo: c.Geo}
-			if f.row(&i, c.Agent, orHost(c.Container, c.Proc), c.Proc, fmt.Sprint(c.Port)) {
-				out = append(out, c)
-			}
-		}
-		return out, nil
-	})
+	api("GET /api/conns", s.connList)
+	api("GET /api/conn", s.connOne)
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {
 		a, b := s.st.sourceViews()
@@ -899,11 +899,12 @@ func (s *Server) ip(r *http.Request) (any, error) {
 	for _, u := range users {
 		names = append(names, u.Name)
 	}
-	conns := []OpenConn{}
-	for _, c := range s.st.OpenConns() {
-		if c.IP == ip {
-			conns = append(conns, c)
-		}
+	conns, err := s.st.Conns("ip=? ORDER BY ended=0 DESC,last DESC LIMIT 60", ip)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.st.fillLogins(conns); err != nil {
+		return nil, err
 	}
 	var moved struct{ Down, Up int64 } // z punktu widzenia tego adresu
 	if err := s.st.db.QueryRow(`SELECT COALESCE(MAX(d),0),COALESCE(MAX(u),0) FROM (SELECT SUM(CASE WHEN inip=?1 THEN down ELSE up END) d,SUM(CASE WHEN inip=?1 THEN up ELSE down END) u FROM netflow WHERE (inip=?1 OR peer=?1) AND hour>=?2 GROUP BY agent)`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {

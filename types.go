@@ -34,6 +34,7 @@ type Payload struct {
 	HasConn bool       `json:"has_conn,omitempty"`
 	Net     *NetSample `json:"net,omitempty"`
 	Neigh   []Neigh    `json:"neigh,omitempty"`
+	Version string     `json:"version,omitempty"`
 	shared  bool       // przysłane ze wspólnym tokenem
 }
 
