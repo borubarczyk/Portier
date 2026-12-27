@@ -19,6 +19,7 @@ type Address struct {
 	Name    string `yaml:"name" json:"name"`
 	Group   string `yaml:"group,omitempty" json:"group"`
 	Trusted bool   `yaml:"trusted" json:"trusted"`
+	Rating  string `yaml:"rating,omitempty" json:"rating"` // attack | watch | normal, puste = ocena automatyczna
 	Note    string `yaml:"note,omitempty" json:"note"`
 	prefix  netip.Prefix
 }
@@ -79,6 +80,9 @@ func (b *Book) reload() error {
 		if err != nil {
 			return errors.New(f.Addresses[i].IP + ": " + err.Error())
 		}
+		if !validRating(f.Addresses[i].Rating) {
+			return errors.New(f.Addresses[i].IP + ": rating musi być jednym z: attack, watch, normal")
+		}
 		f.Addresses[i].prefix = p
 	}
 	b.list = f.Addresses
@@ -99,7 +103,7 @@ func (b *Book) save() error {
 	if err != nil {
 		return err
 	}
-	head := "# Twoje adresy. Możesz edytować tu lub w panelu (panel nie zachowuje własnych komentarzy).\n# ip: adres albo sieć, np. 192.168.1.0/24; trusted: true = bez alarmów\n"
+	head := "# Twoje adresy. Możesz edytować tu lub w panelu (panel nie zachowuje własnych komentarzy).\n# ip: adres albo sieć, np. 192.168.1.0/24; trusted: true = bez alarmów\n# rating: attack, watch lub normal = ocena ustawiona ręcznie (bez tego Portier ocenia sam)\n"
 	tmp := b.path + ".tmp"
 	if err := os.WriteFile(tmp, append([]byte(head), out...), 0o600); err != nil {
 		return err
@@ -118,8 +122,15 @@ func (b *Book) Put(a Address) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(a.Name) == "" {
-		return errors.New("podaj nazwę")
+	a.Name, a.Group = strings.TrimSpace(a.Name), strings.TrimSpace(a.Group)
+	if !validRating(a.Rating) {
+		return errors.New("nieznana ocena")
+	}
+	if a.Trusted {
+		a.Rating = ""
+	}
+	if a.Name == "" && a.Rating == "" && !a.Trusted {
+		return errors.New("podaj nazwę albo wybierz ocenę")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -174,6 +185,45 @@ func (b *Book) SetAuto(ip, name string) {
 	b.mu.Unlock()
 }
 
+// SuggestAuto podpowiada nazwę, ale nie nadpisuje już znanej (np. z UniFi).
+func (b *Book) SuggestAuto(ip, name string) {
+	if ip = cleanIP(ip); ip == "" || name == "" {
+		return
+	}
+	b.mu.Lock()
+	if b.auto[ip] == "" {
+		b.auto[ip] = clip(name, 80)
+	}
+	b.mu.Unlock()
+}
+
+func validRating(r string) bool {
+	return r == "" || r == "attack" || r == "watch" || r == "normal"
+}
+
+// Rating zwraca ocenę ustawioną ręcznie; "" oznacza automatyczną.
+func (b *Book) Rating(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for i := range b.list { // od najdokładniejszego wpisu
+		x := &b.list[i]
+		if !x.prefix.Contains(a) {
+			continue
+		}
+		if x.Trusted {
+			return "known"
+		}
+		if x.Rating != "" || x.prefix.IsSingleIP() {
+			return x.Rating
+		}
+	}
+	return ""
+}
+
 // Find: najpierw dokładny wpis, potem nazwa automatyczna, na końcu sieć.
 func (b *Book) Find(ip string) (name string, trusted bool, labelled bool) {
 	a, err := netip.ParseAddr(ip)
@@ -186,22 +236,27 @@ func (b *Book) Find(ip string) (name string, trusted bool, labelled bool) {
 	for i := range b.list {
 		x := &b.list[i]
 		if x.prefix.Contains(a) {
-			if auto != "" && !x.prefix.IsSingleIP() {
-				return auto, x.Trusted, true
+			if !labelled { // o zaufaniu decyduje najdokładniejszy wpis
+				trusted, labelled = x.Trusted, true
 			}
-			return x.Name, x.Trusted, true
+			if auto != "" && !x.prefix.IsSingleIP() {
+				return auto, trusted, true
+			}
+			if x.Name != "" { // wpis z samą oceną nie ma nazwy, szukamy dalej
+				return x.Name, trusted, true
+			}
 		}
 	}
 	if auto != "" {
-		return auto, false, false
+		return auto, trusted, labelled
 	}
 	if dockerNet.Contains(a) {
-		return "Sieć lokalna lub Docker", false, false
+		return "Sieć lokalna lub Docker", trusted, labelled
 	}
 	if isPrivate(ip) {
-		return "Sieć lokalna", false, false
+		return "Sieć lokalna", trusted, labelled
 	}
-	return "", false, false
+	return "", trusted, labelled
 }
 
 type Geo struct {

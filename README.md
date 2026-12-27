@@ -94,16 +94,30 @@ Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Masz
 
 Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
 
+## AdGuard
+
+Wpisz `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env` (kilka serwerów po przecinku). Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
+
+## Ocena adresów
+
+- **Automatyczna:** wynika z zachowania i z czasem słabnie. Po każdych 3 dniach spokoju (`PORTIER_FADE`) podejrzenia tracą połowę wagi.
+- **Ręczna:** w szczegółach adresu wybierz Znany, Zwykły, Podejrzany lub Atakuje. Taka ocena nie zmienia się sama, zapisuje się w `data/adresy.yaml` i można ją nadać całej sieci.
+
 ## Kiedy alarmuje
 
-- udane logowanie po serii nieudanych prób
+- udane logowanie po serii nieudanych prób albo z adresu, który sam oznaczysz jako groźny
 - logowanie z nowego, nieoznaczonego adresu publicznego
+- logowanie o porze, o której dane konto nigdy się nie logowało (po dwóch tygodniach i 20 logowaniach)
+- urządzenie wysyła dużo więcej danych niż zwykle: ponad 200 MB w godzinę, 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord (po dwóch dobach obserwacji)
+- maszyna z agentem milczy od 5 minut
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
 - Twój program łączy się z adresem, który wcześniej atakował
 - urządzenie w sieci lokalnej zachowuje się jak napastnik
 - UniFi zgłosiło zagrożenie
 
-Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Adresy oznaczone jako zaufane nie alarmują. Ocena opiera się na stałych regułach (`rules.go`), nie na modelu AI.
+Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Zaufane adresy nie alarmują, z wyjątkiem dwóch spraw dotyczących Twoich maszyn: nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
+
+**Raport dzienny** przychodzi na ntfy o 8:00 (`PORTIER_REPORT`). Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
 
 ## Warto wiedzieć
 

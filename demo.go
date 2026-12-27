@@ -108,6 +108,19 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 			}
 		}
 	}
+	ag := &AdGuard{base: "demo", last: now}
+	var dns []agEntry
+	for i := 0; i < 900; i++ {
+		x := agEntry{Time: now.Add(-time.Duration(rand.IntN(1400)) * time.Minute).Format(time.RFC3339Nano), Client: []string{"192.168.1.20", "192.168.1.31"}[rand.IntN(2)]}
+		x.Question.Name = []string{"video.example.com", "cdn.example.net", "updates.example.org", "poczta.example.com", "reklamy.example.net", "sledzenie.example.org"}[rand.IntN(6)]
+		if x.Question.Name[0] == 'r' || x.Question.Name[0] == 's' {
+			x.Reason = "FilteredBlackList"
+		}
+		dns = append(dns, x)
+	}
+	if err := ag.store(st, dns); err != nil {
+		log.Println(err)
+	}
 	conns := []Conn{{"in", "sshd", "", "192.168.1.20", 22, 1}, {"out", "Plex Media Serv", "plex", "192.0.2.15", 443, 3}, {"in", "nginx", "npm", "203.0.113.10", 443, 4}, {"out", "qbittorrent-nox", "qbittorrent", "203.0.113.77", 51413, 2}}
 	for i := 0; ; i++ {
 		if i%5 == 0 {

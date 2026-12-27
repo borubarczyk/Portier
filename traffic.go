@@ -145,6 +145,17 @@ func (n *NetLive) Save(st *Store, before int64) error {
 	return err
 }
 
+func (n *NetLive) SetNames(m map[string]string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.names) > 20000 {
+		clear(n.names)
+	}
+	for ip, d := range m {
+		n.names[ip] = d
+	}
+}
+
 func (n *NetLive) domain(ip string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()

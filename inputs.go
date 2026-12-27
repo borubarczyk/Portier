@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -199,57 +198,6 @@ func pollUnifi(ctx context.Context, st *Store, book *Book) {
 		case <-ctx.Done():
 			return
 		case <-time.After(30 * time.Second):
-		}
-	}
-}
-
-// Ntfy wysyła ważne alerty na telefon.
-type Ntfy struct{ ch chan *Alert }
-
-func NewNtfy() *Ntfy {
-	u, tok := env("NTFY_URL", ""), env("NTFY_TOKEN", "")
-	if u == "" {
-		return &Ntfy{}
-	}
-	n := &Ntfy{ch: make(chan *Alert, 20)}
-	cl := &http.Client{Timeout: 10 * time.Second}
-	go func() {
-		for a := range n.ch {
-			rq, err := http.NewRequest("POST", u, bytes.NewReader([]byte(a.Title+"\n"+a.Text)))
-			if err != nil {
-				log.Println("ntfy:", err)
-				continue
-			}
-			rq.Header.Set("Title", "Portier")
-			rq.Header.Set("Priority", map[bool]string{true: "urgent", false: "default"}[a.Sev >= 3])
-			if tok != "" {
-				rq.Header.Set("Authorization", "Bearer "+tok)
-			}
-			rs, err := cl.Do(rq)
-			if err != nil {
-				log.Println("ntfy:", err)
-				continue
-			}
-			rs.Body.Close()
-			if rs.StatusCode >= 300 {
-				log.Println("ntfy:", rs.Status)
-			}
-		}
-	}()
-	return n
-}
-
-func (n *Ntfy) Send(al []*Alert) {
-	if n.ch == nil {
-		return
-	}
-	for _, a := range al {
-		if a.Sev < 2 || time.Now().UnixMilli()-a.Ts > 3600000 { // historia z pierwszego uruchomienia nie dzwoni
-			continue
-		}
-		select {
-		case n.ch <- a:
-		default:
 		}
 	}
 }

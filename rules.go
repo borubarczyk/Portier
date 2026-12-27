@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -259,50 +260,95 @@ func portName(p int) string {
 	return fmt.Sprintf("portu %d", p)
 }
 
-// score: 0–100, jak bardzo adres zachowuje się jak napastnik.
-func score(i *IPInfo) int {
-	s := 0.0
-	add := func(w float64, n int) {
-		if n > 0 {
-			s += w * math.Min(2, 1+0.25*math.Log2(float64(n)))
-		}
+// Podejrzane zachowanie traci na wadze o połowę co tyle dni (PORTIER_FADE).
+var fadeHalf = sync.OnceValue(func() float64 {
+	d, err := strconv.ParseFloat(env("PORTIER_FADE", "3"), 64)
+	if err != nil || d <= 0 {
+		log.Println("PORTIER_FADE musi być liczbą dni większą od zera, przyjmuję 3")
+		d = 3
 	}
-	for t, n := range i.Tags {
+	return d * 24 * 3600 * 1000
+})
+
+func fade(ms int64) float64 {
+	if ms <= 0 {
+		return 1
+	}
+	return math.Exp2(-float64(ms) / fadeHalf())
+}
+
+// weigh dolicza zdarzenie do wag, które z czasem słabną.
+func (i *IPInfo) weigh(what string, ts int64) {
+	if i.W == nil {
+		i.W = map[string]float64{}
+	}
+	if ts > i.WAt {
+		f := fade(ts - i.WAt)
+		for k := range i.W {
+			i.W[k] *= f
+		}
+		i.WAt = ts
+	}
+	i.W[what] += fade(i.WAt - ts)
+}
+
+// score: 0–100, jak bardzo adres zachowuje się jak napastnik w danej chwili.
+func score(i *IPInfo, at int64) int {
+	s, f := 0.0, fade(at-i.WAt)
+	for t, raw := range i.W {
+		n := raw * f
+		w := 0.0
 		switch t {
+		case wFail:
+			switch {
+			case n >= 100:
+				s += 80
+			case n >= 20:
+				s += 62
+			case n >= 5:
+				s += 28
+			default:
+				s += n * 3
+			}
+			continue
+		case wWeb, wWebErr:
+			continue
 		case "scanner":
-			add(22, n)
+			w = 22
 		case "threat":
-			add(45, n)
+			w = 45
 		case "no_user":
-			add(6, n)
+			w = 6
 		case "fw_block":
-			add(4, n)
+			w = 4
 		default:
 			if r := ruleBy[t]; r != nil {
-				add(r.weight, n)
+				w = r.weight
 			}
 		}
+		if n >= 1 {
+			n = math.Min(2, 1+0.25*math.Log2(n))
+		}
+		s += w * n
 	}
-	switch f := i.LoginFail; {
-	case f >= 100:
-		s += 80
-	case f >= 20:
-		s += 62
-	case f >= 5:
-		s += 28
-	default:
-		s += float64(f) * 3
-	}
-	if i.WebErr >= 30 && i.WebErr*10 > i.Web*6 {
+	if e := i.W[wWebErr] * f; e >= 30 && e > i.W[wWeb]*f*0.6 {
 		s += 20
 	}
 	return int(math.Min(100, s))
 }
 
-func verdict(i *IPInfo, trusted bool) string {
-	switch s := score(i); {
-	case trusted:
-		return "known"
+const (
+	wFail   = "login_fail"
+	wWeb    = "web"
+	wWebErr = "web_err"
+)
+
+// verdict: ocena ręczna wygrywa z wyliczoną.
+func verdict(i *IPInfo, manual string, at int64) string {
+	if manual != "" {
+		return manual
+	}
+	switch s := score(i, at); {
 	case s >= 60:
 		return "attack"
 	case s >= 20:

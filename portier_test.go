@@ -642,3 +642,157 @@ func TestNetFlow(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+func TestRatingFadesAndManual(t *testing.T) {
+	i := &IPInfo{Tags: map[string]int{}}
+	day := int64(24 * 3600000)
+	for n := 0; n < 25; n++ {
+		i.weigh(wFail, 100*day)
+	}
+	for _, c := range []struct {
+		days int64
+		want string
+	}{{0, "attack"}, {2, "watch"}, {6, "watch"}, {9, "normal"}} {
+		if v := verdict(i, "", (100+c.days)*day); v != c.want {
+			t.Errorf("po %d dniach %s (%d), miało być %s", c.days, v, score(i, (100+c.days)*day), c.want)
+		}
+	}
+	i.weigh(wFail, 90*day) // zdarzenie doczytane z historii nie cofa zegara
+	if i.WAt != 100*day || i.W[wFail] > 25.2 {
+		t.Fatalf("%+v", i)
+	}
+
+	s := testStore(t)
+	for n := 0; n < 25; n++ {
+		send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	}
+	put := func(a Address) {
+		t.Helper()
+		if err := s.book.Put(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(Address{IP: "203.0.113.9", Rating: "normal"})
+	if v := s.IP("203.0.113.9"); v.Verdict != "normal" || !v.Manual || v.Score < 60 || v.Name != "" {
+		t.Fatalf("%+v", v)
+	}
+	put(Address{IP: "203.0.113.0/24", Name: "Hosting", Rating: "attack"})
+	if v := s.IP("203.0.113.77"); v.Verdict != "attack" || v.Name != "Hosting" {
+		t.Fatalf("%+v", v)
+	}
+	if v := s.IP("203.0.113.9"); v.Verdict != "normal" || v.Name != "Hosting" { // dokładny wpis wygrywa, nazwa z sieci
+		t.Fatalf("%+v", v)
+	}
+	b, err := OpenBook(s.book.path) // przeżywa restart
+	if err != nil || b.Rating("203.0.113.9") != "normal" || b.Rating("203.0.113.77") != "attack" {
+		t.Fatal(err)
+	}
+	if s.book.Put(Address{IP: "203.0.113.5"}) == nil || s.book.Put(Address{IP: "203.0.113.5", Rating: "zly"}) == nil {
+		t.Fatal("przyjęto pusty lub błędny wpis")
+	}
+	send(t, s, "Accepted password for bob from 203.0.113.77 port 5 ssh2")
+	if a, _ := s.Alerts(); len(a) != 1 || a[0].Sev != 3 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestOldDatabaseFades(t *testing.T) {
+	i := &IPInfo{Tags: map[string]int{"secrets": 3}, LoginFail: 200, Last: time.Now().Add(-30 * 24 * time.Hour).UnixMilli()}
+	i.adopt()
+	if v := verdict(i, "", i.Last); v != "attack" {
+		t.Fatal(v)
+	}
+	if v := verdict(i, "", time.Now().UnixMilli()); v != "normal" {
+		t.Fatal(v)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	s := testStore(t)
+	now := time.Now()
+	s.started = now.Add(-time.Hour)
+	if err := s.Ingest(&Payload{Agent: "SRV_1", OS: "linux"}); err != nil {
+		t.Fatal(err)
+	}
+	s.silent(now)
+	if a, _ := s.Alerts(); len(a) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	s.silent(now.Add(10 * time.Minute))
+	s.silent(now.Add(11 * time.Minute)) // drugi raz nie dzwoni
+	if a, _ := s.Alerts(); len(a) != 1 || !strings.Contains(a[0].Title, "SRV_1") {
+		t.Fatalf("%+v", a)
+	}
+	s.silent(now) // wróciła
+	if a, _ := s.Alerts(); len(a) != 0 {
+		t.Fatalf("%+v", a)
+	}
+
+	hour := now.Truncate(time.Hour)
+	ins := func(ip string, ago int, up int64) {
+		if _, err := s.db.Exec(`INSERT INTO netflow VALUES(?,?,?,?,?,?,?,?,?)`, hour.Add(-time.Duration(ago)*time.Hour).UnixMilli(), "r", ip, "203.0.113.9", 443, 0, "", 0, up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for h := 1; h <= 60; h++ {
+		ins("192.168.1.8", h, 1<<20)   // kamera: zwykle mało
+		ins("192.168.1.9", h, 300<<20) // NAS: zawsze dużo
+	}
+	ins("192.168.1.8", 0, 900<<20)
+	ins("192.168.1.9", 0, 900<<20)
+	ins("192.168.1.10", 1, 1)
+	ins("192.168.1.10", 0, 900<<20) // nowe urządzenie, brak porównania
+	if err := s.book.Put(Address{IP: "192.168.1.0/24", Name: "Dom", Trusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.unusualUpload(now); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := s.Alerts(); len(a) != 1 || a[0].IP != "192.168.1.8" { // mimo zaufania do sieci
+		t.Fatalf("%+v", a)
+	}
+
+	at := time.Date(2026, 12, 20, 3, 0, 0, 0, time.Local)
+	for d := 1; d <= 25; d++ {
+		if _, err := s.db.Exec(`INSERT INTO events(ts,kind,outcome,user,service) VALUES(?,'login','ok','bob','ssh')`, at.Add(-time.Duration(d)*24*time.Hour).Add(12*time.Hour).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &Event{Ts: at.UnixMilli(), User: "bob", Service: "ssh"}
+	if !s.oddHour(e, at) {
+		t.Fatal("logowanie o 3 w nocy powinno dziwić")
+	}
+	e.Ts = at.Add(11 * time.Hour).UnixMilli()
+	if s.oddHour(e, at.Add(11*time.Hour)) {
+		t.Fatal("zwykła pora")
+	}
+	e.User, e.Ts = "nowy", at.UnixMilli()
+	if s.oddHour(e, at) {
+		t.Fatal("brak historii to nie powód do alarmu")
+	}
+}
+
+func TestReport(t *testing.T) {
+	d := func(h, m int) time.Time { return time.Date(2026, 12, 27, h, m, 0, 0, time.Local) }
+	for _, c := range []struct {
+		at   time.Time
+		last string
+		want bool
+	}{{d(7, 59), "", false}, {d(8, 0), "", true}, {d(8, 1), "2026-12-27", false}, {d(8, 0), "2026-12-26", true}, {d(12, 0), "", false}} {
+		if dueReport(c.at, 8, 0, c.last) != c.want {
+			t.Errorf("%v %q", c.at, c.last)
+		}
+	}
+	s := testStore(t)
+	send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2", "Accepted password for bob from 192.168.1.4 port 5 ssh2")
+	r, err := (&Server{st: s, book: s.book}).report(time.Now())
+	if err != nil || !strings.Contains(r.text(), "bob przez SSH (192.168.1.4)") || !strings.Contains(r.text(), "1 nieudane logowanie") {
+		t.Fatalf("%v %+v", err, r)
+	}
+	var got url.Values
+	n := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.URL.Query() }))
+	defer n.Close()
+	if err := (&Ntfy{url: n.URL + "/portier", http: n.Client()}).Push("Zażółć", "x", 3); err != nil || got.Get("title") != "Zażółć" {
+		t.Fatal(err, got)
+	}
+}

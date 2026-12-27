@@ -53,6 +53,7 @@ type Server struct {
 	token   string
 	demo    bool
 	home    []float64
+	ntfy    *Ntfy
 	mu      sync.Mutex
 	clients map[chan []byte]bool
 }
@@ -102,10 +103,10 @@ func runServer(demo bool) error {
 	if demo && s.home == nil {
 		s.home = []float64{52.23, 21.01}
 	}
-	ntfy := NewNtfy()
+	s.ntfy = NewNtfy()
 	st.onLive = func(ev []*Event, al []*Alert) {
 		s.broadcast(map[string]any{"events": ev, "alerts": al})
-		ntfy.Send(al)
+		s.ntfy.Send(al)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -129,6 +130,21 @@ func runServer(demo bool) error {
 			}
 		}
 		go pollUnifi(ctx, st, book)
+		ag, err := adguards()
+		if err != nil {
+			return err
+		}
+		for _, a := range ag {
+			go a.run(ctx, st)
+		}
+		go st.watch(ctx)
+		h, m, on, err := reportTime()
+		if err != nil {
+			return err
+		}
+		if on && s.ntfy.url != "" {
+			go s.dailyReport(ctx, h, m)
+		}
 	}
 	go func() {
 		for {
@@ -300,6 +316,24 @@ func (s *Server) routes() http.Handler {
 			return nil, err
 		}
 		return "ok", s.auth.changePassword(x, in.Old, in.New)
+	})
+	admin("DELETE /api/agents", func(r *http.Request, _ *Session) (any, error) {
+		return "ok", s.st.forgetAgent(r.URL.Query().Get("name"))
+	})
+	api("GET /api/report", func(r *http.Request) (any, error) {
+		x, err := s.report(time.Now())
+		return map[string]any{"report": x, "ntfy": s.ntfy.url != "", "at": env("PORTIER_REPORT", "08:00")}, err
+	})
+	admin("POST /api/report", func(r *http.Request, _ *Session) (any, error) {
+		x, err := s.report(time.Now())
+		if err != nil {
+			return nil, err
+		}
+		return "ok", s.ntfy.Push(x.Title, x.text(), 3)
+	})
+	// kto o co pytał to dane domowników, więc tylko dla admina
+	admin("GET /api/dns", func(r *http.Request, _ *Session) (any, error) {
+		return s.st.dnsTop(cleanIP(r.URL.Query().Get("ip")), since(r), 60)
 	})
 	admin("GET /api/users", func(r *http.Request, _ *Session) (any, error) { return s.auth.users() })
 	admin("POST /api/users", func(r *http.Request, _ *Session) (any, error) {
