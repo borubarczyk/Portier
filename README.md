@@ -1,1 +1,132 @@
-# new
+# Portier
+
+Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co, oraz dokąd płynie ruch w sieci. Opisuje to po polsku, zamiast pokazywać surowe logi. Jedno narzędzie zamiast GoAccess i podstawowego podglądu z ntopng.
+
+![Ekran główny: mapa ataków i lista zdarzeń na żywo](docs/teraz.png)
+
+| Ruch: skąd dokąd | Strony: kody odpowiedzi | Telefon |
+|---|---|---|
+| ![Wykres przepływu ruchu od źródeł do celów](docs/ruch.png) | ![Kody odpowiedzi HTTP w czasie](docs/strony.png) | ![Widok na telefonie](docs/telefon.png) |
+
+Zrzuty pochodzą z trybu demo, dane są zmyślone.
+
+## Jak to działa
+
+- **Serwer** zbiera zdarzenia, ocenia je i pokazuje panel. Wystarczy jeden.
+- **Agent** działa na każdej maszynie z Linuksem lub Windows, sam znajduje logi i wysyła je do serwera.
+- **UniFi, router, NAS** wysyłają logi przez syslog, bez agenta.
+
+Dane zostają u Ciebie, w katalogu `data`.
+
+## Wypróbuj
+
+Bez podłączania czegokolwiek (dane zmyślone, login `admin`, hasło `demo`):
+
+```sh
+docker build -t portier .
+docker run --rm -p 8099:8099 -e PORTIER_PASSWORD=demo portier demo
+```
+
+## Uruchomienie
+
+Na jednym serwerze z Linuksem:
+
+```sh
+cp .env.example .env      # ustaw PORTIER_PASSWORD i PORTIER_TOKEN
+docker compose up -d --build
+```
+
+Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
+
+**Kolejne maszyny:** w panelu otwórz „Źródła” i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
+
+**UniFi:**
+1. W ustawieniach UniFi Network włącz wysyłanie logów do serwera SIEM: adres Portiera, port 5514. Stąd biorą się logowania administratorów, zagrożenia i zapora.
+2. Utwórz klucz API w ustawieniach integracji i wpisz `UNIFI_URL` oraz `UNIFI_KEY` w `.env`. Urządzenia w sieci dostaną wtedy swoje nazwy.
+
+**Cokolwiek innego:** skieruj syslog na port 5514 (UDP lub TCP).
+
+## Co rozpoznaje
+
+| Skąd | Co |
+|---|---|
+| Nginx Proxy Manager, nginx, Apache, Caddy, Traefik | odwiedzane strony, szukanie luk, próby logowania |
+| Linux | SSH, sudo |
+| Windows Server | sesje RDP, SSH, nieudane logowania |
+| Kontenery Dockera | logowania w aplikacjach, np. Keycloak, Guacamole, Vaultwarden |
+| Ruch sieciowy (Linux) | prędkość, rozmowy, zużycie danych, nazwy stron |
+| Połączenia TCP | kto jest podłączony teraz i który program łączy się na zewnątrz |
+
+W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”.
+
+## Kto może wejść do panelu
+
+Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia adresów, nie widzi tokenu agentów ani kont).
+
+- **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin po kliknięciu swojej nazwy w rogu.
+- **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
+- **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
+
+## Ruch na żywo
+
+Zakładka „Ruch” pokazuje prędkość na żywo, wykres **skąd dokąd** płyną dane i ile zużyło każde urządzenie. Mierzy to agent na Linuksie.
+
+- **Wykres skąd dokąd:** teraz albo z wybranego okresu, z podziałem na adresy docelowe, strony lub kraje. Im grubsza wstęga, tym więcej danych. Czerwone prowadzą do adresów, które wcześniej atakowały. Kliknij źródło, żeby zostawić tylko je.
+
+Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Maszyna”):
+
+| Sposób | Co widać | Co trzeba zrobić |
+|---|---|---|
+| Agent, domyślnie | tylko maszynę, na której działa | nic |
+| NetFlow z routera | ruch przechodzący przez router, czyli całą sieć z internetem | włączyć eksport w routerze |
+| Port lustrzany | wszystko, co skopiuje przełącznik | osobna karta sieciowa i jej nazwa w `PORTIER_NET` |
+
+**NetFlow w UniFi (np. UCG Max):** Settings → CyberSecure → Traffic Logging → NetFlow (IPFIX). Adres Portiera, port 2055, wersja 10, próbkowanie wyłączone. Skróć „Timeout”, np. do 1 minuty, bo o tyle spóźnia się obraz. Według Ubiquiti ta funkcja wymaga pamięci (SSD) w bramie. Nazwy menu zależą od wersji.
+
+- **IPv6:** jeśli masz je w domu, wpisz swój prefiks w `PORTIER_LAN`. Bez tego ruch IPv6 z routera nie będzie policzony.
+- **NetFlow a agent:** router podaje adresy i ilość danych, bez nazw stron. Nazwy pojawią się, jeśli agent działa na serwerze z AdGuard, bo widzi tam odpowiedzi DNS.
+- **Prywatność:** agent czyta nagłówki pakietów i nazwy domen z DNS oraz TLS. Treści nie zapisuje.
+- **Windows** wymagałby dodatkowego sterownika, więc tam jest tylko lista połączeń.
+- Portier nie rozpoznaje setek protokołów jak ntopng, tylko nazwy domen i typowe porty.
+- Historia ma dokładność do godziny. Po dwóch dobach znikają z niej połączenia, które przesłały mniej niż 100 kB na godzinę.
+
+## Kody odpowiedzi
+
+Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
+
+## Kiedy alarmuje
+
+- udane logowanie po serii nieudanych prób
+- logowanie z nowego, nieoznaczonego adresu publicznego
+- serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
+- Twój program łączy się z adresem, który wcześniej atakował
+- urządzenie w sieci lokalnej zachowuje się jak napastnik
+- UniFi zgłosiło zagrożenie
+
+Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Adresy oznaczone jako zaufane nie alarmują. Ocena opiera się na stałych regułach (`rules.go`), nie na modelu AI.
+
+## Warto wiedzieć
+
+- **Nie wystawiaj portu 8099 do internetu.** Używaj go w sieci lokalnej, przez VPN albo przez proxy z HTTPS. Panel pokazuje wrażliwe dane i token agentów.
+- **Agent widzi cały system.** Działa jako root i czyta pliki tylko do odczytu, a także nagłówki pakietów. To nadal duże zaufanie. Pomiar ruchu wyłącza `PORTIER_NET=off`.
+- **Prawdziwy adres gościa.** Jeśli przed nginx stoi Cloudflare lub inne proxy, skonfiguruj `real_ip` w nginx. Inaczej wszyscy będą mieli adres tego proxy.
+- **Guacamole i Nexterm.** Serwer docelowy widzi adres bramki, nie osoby. Osobę widać w logach samej bramki.
+- **Bardzo krótkie połączenia** (poniżej 3 sekund) mogą nie trafić na listę połączeń. Logi stron i logowań są kompletne.
+- **Geolokalizacja jest przybliżona** i działa lokalnie, więc adresy nie są nigdzie wysyłane.
+- **Windows z włączonym NLA** nie odróżnia nieudanego RDP od nieudanego wejścia na udziały, stąd nazwa „Windows (RDP lub udziały)”.
+
+## Ustawienia
+
+Wszystkie są opisane w `.env.example`. Książka adresowa to `data/adresy.yaml`; można ją zmieniać ręcznie lub w panelu:
+
+```yaml
+addresses:
+  - {ip: 192.168.1.0/24, name: Dom, group: Dom, trusted: true}
+  - {ip: 203.0.113.7, name: Biuro, group: Praca, trusted: true}
+```
+
+Bez Dockera: `go build -o portier . && PORTIER_PASSWORD=… ./portier server`. Bazy geolokalizacji (pliki `.mmdb` pobierane w `Dockerfile`) umieść wtedy w katalogu `geo`.
+
+Testy: `go test ./...`
+
+Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL).

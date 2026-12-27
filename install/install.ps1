@@ -1,0 +1,29 @@
+# Instaluje agenta Portier jako zadanie uruchamiane przy starcie systemu.
+param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Token, [string]$Name = $env:COMPUTERNAME)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { throw 'Uruchom PowerShell jako administrator' }
+$dir = Join-Path $env:ProgramFiles 'Portier'
+New-Item -ItemType Directory -Force $dir | Out-Null
+if (Get-ScheduledTask -TaskName 'Portier agent' -ErrorAction SilentlyContinue) {
+  Stop-ScheduledTask -TaskName 'Portier agent'
+  Start-Sleep 2
+}
+$exe = Join-Path $dir 'portier.exe'
+Get-Process -Name portier -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+Start-Sleep 1
+Invoke-WebRequest -UseBasicParsing "$Url/dl/portier-windows-amd64.exe" -OutFile $exe
+# Token czyta tylko SYSTEM i administratorzy
+$cfg = Join-Path $dir 'agent.cmd'
+Set-Content -Encoding ASCII $cfg "@echo off`r`nset PORTIER_URL=$Url`r`nset PORTIER_TOKEN=$Token`r`nset PORTIER_NAME=$Name`r`n`"$exe`" agent"
+icacls $cfg /inheritance:r /grant '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"`"$cfg`"`""
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$set = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$who = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -Force -TaskName 'Portier agent' -Action $action -Trigger $trigger -Settings $set -Principal $who | Out-Null
+Start-ScheduledTask -TaskName 'Portier agent'
+# Bez tego Windows nie zapisuje nieudanych logowań (GUID działa w każdej wersji językowej)
+auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /failure:enable | Out-Null
+Write-Host 'Gotowe. Agent działa jako zadanie "Portier agent".'

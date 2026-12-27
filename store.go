@@ -1,0 +1,674 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
+	_ "modernc.org/sqlite"
+)
+
+// IPInfo to podsumowanie wszystkiego, co wiemy o jednym adresie.
+type IPInfo struct {
+	IP        string         `json:"ip"`
+	First     int64          `json:"first"`
+	Last      int64          `json:"last"`
+	Web       int            `json:"web"`
+	WebErr    int            `json:"web_err"`
+	LoginFail int            `json:"login_fail"`
+	LoginOK   int            `json:"login_ok"`
+	Conns     int            `json:"conns"`
+	Tags      map[string]int `json:"tags"`
+	Geo       Geo            `json:"geo"`
+
+	Name     string `json:"name"`
+	Trusted  bool   `json:"trusted"`
+	Labelled bool   `json:"labelled"`
+	Private  bool   `json:"private"`
+	Verdict  string `json:"verdict"`
+	Score    int    `json:"score"`
+	dirty    bool
+}
+
+type Alert struct {
+	ID    int64  `json:"id"`
+	Ts    int64  `json:"ts"`
+	Key   string `json:"-"`
+	IP    string `json:"ip"`
+	Sev   int    `json:"sev"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+type SourceStat struct {
+	Agent  string `json:"agent"`
+	Name   string `json:"name"`
+	Format string `json:"format"`
+	Lines  int    `json:"lines"`
+	Events int    `json:"events"`
+	Known  int    `json:"known"`
+	Last   int64  `json:"last"`
+	Sample string `json:"sample"` // ostatnia nierozpoznana linia
+}
+
+type AgentStat struct {
+	Name string `json:"name"`
+	OS   string `json:"os"`
+	Last int64  `json:"last"`
+}
+
+type OpenConn struct {
+	Conn
+	Agent   string `json:"agent"`
+	First   int64  `json:"first"`
+	Last    int64  `json:"last"`
+	Name    string `json:"name"`
+	Verdict string `json:"verdict"`
+	Private bool   `json:"private"`
+	Geo     Geo    `json:"geo"`
+}
+
+type Store struct {
+	mu      sync.Mutex
+	db      *sql.DB
+	book    *Book
+	geo     *GeoDB
+	parser  *Parser
+	ips     map[string]*IPInfo
+	sources map[string]*SourceStat
+	agents  map[string]*AgentStat
+	conns   map[string]map[string]*OpenConn // agent → klucz → połączenie
+	seen    map[string]int64                // ostatnie zgłoszenie połączenia
+	logins  map[string]bool                 // ip|konto, z których już się logowano
+	onLive  func([]*Event, []*Alert)
+	started time.Time
+	net     *NetLive
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS events(
+ id INTEGER PRIMARY KEY, ts INTEGER, agent TEXT, source TEXT, kind TEXT, service TEXT, ip TEXT, user TEXT,
+ outcome TEXT, target TEXT, method TEXT, path TEXT, status INTEGER, ua TEXT, text TEXT, tag TEXT, sev INTEGER, raw TEXT);
+CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS ev_ip ON events(ip,ts);
+CREATE INDEX IF NOT EXISTS ev_kind ON events(kind,ts);
+CREATE TABLE IF NOT EXISTS ips(ip TEXT PRIMARY KEY, last INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, ts INTEGER, key TEXT UNIQUE, ip TEXT, sev INTEGER, title TEXT, text TEXT, ack INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+`
+
+func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(10000)")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(schema + netSchema); err != nil {
+		return nil, err
+	}
+	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
+		agents: map[string]*AgentStat{}, conns: map[string]map[string]*OpenConn{}, seen: map[string]int64{}, logins: map[string]bool{},
+		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}
+	rows, err := db.Query(`SELECT data FROM ips`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		i := &IPInfo{}
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(d), i) == nil {
+			if i.Tags == nil {
+				i.Tags = map[string]int{}
+			}
+			s.ips[i.IP] = i
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	lr, err := db.Query(`SELECT DISTINCT ip,user FROM events WHERE kind='login' AND outcome='ok'`)
+	if err != nil {
+		return nil, err
+	}
+	defer lr.Close()
+	for lr.Next() {
+		var a, b string
+		if err := lr.Scan(&a, &b); err != nil {
+			return nil, err
+		}
+		s.logins[a+"|"+b] = true
+	}
+	return s, lr.Err()
+}
+
+func (s *Store) KV(k string, make func() string) string {
+	var v string
+	if s.db.QueryRow(`SELECT v FROM kv WHERE k=?`, k).Scan(&v) == nil {
+		return v
+	}
+	v = make()
+	if _, err := s.db.Exec(`INSERT INTO kv VALUES(?,?)`, k, v); err != nil {
+		log.Fatal(err)
+	}
+	return v
+}
+
+func (s *Store) info(ip string, ts int64) *IPInfo {
+	i := s.ips[ip]
+	if i == nil {
+		i = &IPInfo{IP: ip, First: ts, Last: ts, Tags: map[string]int{}, Geo: s.geo.Lookup(ip)}
+		s.ips[ip] = i
+	}
+	i.First, i.Last, i.dirty = min(i.First, ts), max(i.Last, ts), true
+	return i
+}
+
+// view dokłada nazwę i ocenę według aktualnej książki adresowej.
+func (s *Store) view(i *IPInfo) IPInfo {
+	v := *i
+	v.Tags = make(map[string]int, len(i.Tags))
+	for k, n := range i.Tags {
+		v.Tags[k] = n
+	}
+	v.Name, v.Trusted, v.Labelled = s.book.Find(i.IP)
+	v.Private, v.Score = isPrivate(i.IP), score(i)
+	v.Verdict = verdict(i, v.Trusted)
+	if v.Geo.CC == "" && !v.Private {
+		v.Geo = s.geo.Lookup(i.IP)
+	}
+	return v
+}
+
+func (s *Store) decorate(e *Event) {
+	if e.Status > 0 && e.Path != "" && (e.Kind == "web" || e.Kind == "login") {
+		e.Code = codeName(e.Status)
+	}
+	if e.IP == "" {
+		return
+	}
+	if i := s.ips[e.IP]; i != nil {
+		v := s.view(i)
+		e.Name, e.Verdict, e.CC = v.Name, v.Verdict, v.Geo.CC
+	}
+}
+
+// Ingest przyjmuje paczkę od agenta. Zapis jest w jednej transakcji: przy
+// błędzie agent dostaje odmowę i wyśle to samo jeszcze raz.
+func (s *Store) Ingest(p *Payload) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, ip := range p.IPs {
+		s.book.SetAuto(ip, p.Agent)
+	}
+	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli()}
+
+	type res struct {
+		stat   *SourceStat
+		format string
+		event  bool
+		sample string
+	}
+	var evs []*Event
+	var results []res
+	for bi := range p.Batches {
+		b := &p.Batches[bi]
+		k := p.Agent + "|" + b.Name
+		st := s.sources[k]
+		if st == nil {
+			st = &SourceStat{Agent: p.Agent, Name: b.Name}
+			s.sources[k] = st
+		}
+		for _, ln := range b.Lines {
+			if strings.TrimSpace(ln.S) == "" {
+				continue
+			}
+			e, f := s.parser.Parse(p.Agent, b, ln, p.TZ, now)
+			r := res{stat: st, format: f, event: e != nil}
+			if f == "" {
+				r.sample = clip(strings.ToValidUTF8(ln.S, "?"), 300)
+			}
+			results = append(results, r)
+			if e != nil {
+				evs = append(evs, e)
+			}
+		}
+	}
+	if p.HasConn {
+		evs = append(evs, s.updateConns(p, now)...)
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if len(evs) > 0 {
+		st, err := tx.Prepare(`INSERT INTO events(ts,agent,source,kind,service,ip,user,outcome,target,method,path,status,ua,text,tag,sev,raw) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		for _, e := range evs {
+			r, err := st.Exec(e.Ts, e.Agent, e.Source, e.Kind, e.Service, e.IP, e.User, e.Outcome, e.Target, e.Method, e.Path, e.Status, e.UA, e.Text, e.Tag, e.Sev, e.Raw)
+			if err != nil {
+				return err
+			}
+			e.ID, _ = r.LastInsertId()
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, r := range results {
+		r.stat.Lines++
+		r.stat.Last = now.UnixMilli()
+		if r.format != "" {
+			r.stat.Known++
+			r.stat.Format = r.format
+		} else {
+			r.stat.Sample = r.sample
+		}
+		if r.event {
+			r.stat.Events++
+		}
+	}
+	var alerts []*Alert
+	for _, e := range evs {
+		alerts = append(alerts, s.judge(e)...)
+	}
+	alerts = s.saveAlerts(alerts)
+
+	live := []*Event{}
+	for _, e := range evs {
+		if now.UnixMilli()-e.Ts < 120000 {
+			s.decorate(e)
+			live = append(live, e)
+		}
+	}
+	if p.Net != nil {
+		s.net.Add(p.Agent, p.Net, now)
+	}
+	if len(live) > 100 {
+		live = live[len(live)-100:]
+	}
+	if len(live) > 0 || len(alerts) > 0 {
+		s.onLive(live, alerts)
+	}
+	return nil
+}
+
+func (s *Store) updateConns(p *Payload, now time.Time) []*Event {
+	ms := now.UnixMilli()
+	old := s.conns[p.Agent]
+	cur := map[string]*OpenConn{}
+	var evs []*Event
+	for _, c := range p.Conns {
+		c.IP = usableIP(c.IP)
+		if c.IP == "" {
+			continue
+		}
+		k := fmt.Sprintf("%s|%s|%s|%s|%d", c.Dir, c.Proc, c.Container, c.IP, c.Port)
+		if x := cur[k]; x != nil {
+			x.Open += c.Open
+			continue
+		}
+		o := &OpenConn{Conn: c, Agent: p.Agent, First: ms, Last: ms}
+		if x := old[k]; x != nil {
+			o.First = x.First
+		}
+		cur[k] = o
+		full := p.Agent + "|" + k
+		last := s.seen[full]
+		s.seen[full] = ms
+		if isPrivate(c.IP) || ms-last < 30*60000 || (c.Dir == "in" && (c.Port == 80 || c.Port == 443)) {
+			continue // ruch WWW opisują już logi
+		}
+		who := c.Proc
+		if c.Container != "" {
+			who = c.Container
+		}
+		e := &Event{Ts: ms, Agent: p.Agent, Source: "Połączenia", Kind: "conn", Service: who, IP: c.IP, Status: c.Port, Method: c.Dir}
+		if c.Dir == "in" {
+			e.Text = "Połączenie przychodzące do " + portName(c.Port) + " na " + p.Agent
+		} else {
+			e.Text = orHost(who, "Program") + " na " + p.Agent + " łączy się na zewnątrz do " + portName(c.Port)
+		}
+		evs = append(evs, e)
+	}
+	s.conns[p.Agent] = cur
+	return evs
+}
+
+// judge aktualizuje obraz adresu i decyduje, czy warto kogoś obudzić.
+func (s *Store) judge(e *Event) []*Alert {
+	if e.IP == "" {
+		return nil
+	}
+	i := s.info(e.IP, e.Ts)
+	name, trusted, labelled := s.book.Find(e.IP)
+	before := verdict(i, trusted)
+	failsBefore := i.LoginFail
+	outTo := e.Kind == "conn" && e.Method == "out"
+	if e.Status > 0 && (e.Kind == "web" || (e.Kind == "login" && e.Path != "")) {
+		i.Web++
+		if e.Status >= 400 && e.Status < 500 {
+			i.WebErr++
+		}
+	}
+	if e.Kind == "conn" {
+		i.Conns++
+	}
+	if e.Tag != "" && e.Tag != "auto" && e.Tag != "bot" {
+		if e.Kind != "login" || e.Tag == "no_user" {
+			i.Tags[e.Tag]++
+		}
+	}
+	if e.Kind == "login" {
+		switch e.Outcome {
+		case "fail":
+			i.LoginFail++
+		case "ok":
+			i.LoginOK++
+		}
+	}
+	if trusted {
+		if e.Kind == "login" && e.Outcome == "ok" {
+			s.logins[e.IP+"|"+e.User] = true
+		}
+		return nil
+	}
+	day := time.UnixMilli(e.Ts).Format("2006-01-02")
+	who := e.IP
+	if name != "" {
+		who = name + " (" + e.IP + ")"
+	}
+	if c := countryPL(i.Geo.CC); c != "" {
+		who += ", " + c
+	}
+	var out []*Alert
+	add := func(sev int, key, title, text string) {
+		out = append(out, &Alert{Ts: e.Ts, Key: key, IP: e.IP, Sev: sev, Title: title, Text: text})
+	}
+	if e.Kind == "login" && e.Outcome == "ok" {
+		k := e.IP + "|" + e.User
+		svc := serviceLabel(e.Service)
+		if failsBefore >= 5 {
+			add(3, "guess|"+k+"|"+day, "Udane logowanie po serii nieudanych prób", fmt.Sprintf("%s: konto %s, %s na %s. Wcześniej z tego adresu: %s. Jeśli to nie Ty, zmień hasło i zakończ sesję.", who, orHost(e.User, "nieznane"), svc, e.Agent, plural(failsBefore, "nieudana próba", "nieudane próby", "nieudanych prób")))
+		} else if !s.logins[k] && !isPrivate(e.IP) && !labelled {
+			add(2, "newlogin|"+k, "Logowanie z nowego miejsca", fmt.Sprintf("%s: konto %s, %s na %s. Jeśli to Ty, oznacz ten adres jako zaufany.", who, orHost(e.User, "nieznane"), svc, e.Agent))
+		}
+		s.logins[k] = true
+	}
+	if r := ruleBy[e.Tag]; r != nil && r.leak && e.Status == 200 {
+		p, _, _ := strings.Cut(e.Path, "?")
+		add(3, "leak|"+e.Target+"|"+p, "Serwer mógł wydać poufny plik", fmt.Sprintf("%s: adres %s%s odpowiedział powodzeniem. Otwórz go i sprawdź. Jeśli widzisz zwykłą stronę aplikacji, to fałszywy alarm.", who, e.Target, clip(p, 100)))
+	}
+	if outTo && (before == "attack" || before == "watch") {
+		add(3, "outbad|"+e.Agent+"|"+e.IP+"|"+day, "Twój serwer łączy się z podejrzanym adresem", fmt.Sprintf("%s na %s połączył się z adresem %s, który wcześniej zachowywał się jak napastnik.", orHost(e.Service, "Program"), e.Agent, who))
+	}
+	if e.Tag == "threat" {
+		add(2, "threat|"+e.IP+"|"+day, "UniFi wykryło zagrożenie", who+": "+e.Text)
+	}
+	if after := verdict(i, trusted); after == "attack" && before != "attack" && isPrivate(e.IP) {
+		add(3, "inside|"+e.IP+"|"+day, "Podejrzane zachowanie w Twojej sieci", who+" zachowuje się jak napastnik. Sprawdź to urządzenie.")
+	}
+	return out
+}
+
+func (s *Store) saveAlerts(in []*Alert) []*Alert {
+	var out []*Alert
+	for _, a := range in {
+		r, err := s.db.Exec(`INSERT OR IGNORE INTO alerts(ts,key,ip,sev,title,text) VALUES(?,?,?,?,?,?)`, a.Ts, a.Key, a.IP, a.Sev, a.Title, a.Text)
+		if err != nil {
+			log.Println("alert:", err)
+			continue
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			a.ID, _ = r.LastInsertId()
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Flush zapisuje zmienione podsumowania adresów i usuwa stare dane.
+func (s *Store) Flush(retention time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cut := time.Now().Add(-retention).UnixMilli()
+	var saved []*IPInfo
+	for k, i := range s.ips {
+		if i.Last < cut {
+			if _, err := tx.Exec(`DELETE FROM ips WHERE ip=?`, k); err != nil {
+				return err
+			}
+			delete(s.ips, k)
+			continue
+		}
+		if !i.dirty {
+			continue
+		}
+		d, _ := json.Marshal(i)
+		if _, err := tx.Exec(`INSERT INTO ips VALUES(?,?,?) ON CONFLICT(ip) DO UPDATE SET last=excluded.last,data=excluded.data`, k, i.Last, string(d)); err != nil {
+			return err
+		}
+		saved = append(saved, i)
+	}
+	if _, err := tx.Exec(`DELETE FROM events WHERE ts<?`, cut); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM alerts WHERE ts<?`, cut); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, i := range saved {
+		i.dirty = false
+	}
+	for k, t := range s.seen {
+		if time.Now().UnixMilli()-t > 3600000 {
+			delete(s.seen, k)
+		}
+	}
+	return nil
+}
+
+const evCols = `id,ts,agent,source,kind,service,ip,user,outcome,target,method,path,status,ua,text,tag,sev,raw`
+
+func (s *Store) Events(where string, limit int, args ...any) ([]*Event, error) {
+	rows, err := s.db.Query(`SELECT `+evCols+` FROM events WHERE `+where+` ORDER BY ts DESC, id DESC LIMIT `+fmt.Sprint(limit), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Event{}
+	for rows.Next() {
+		e := &Event{}
+		if err := rows.Scan(&e.ID, &e.Ts, &e.Agent, &e.Source, &e.Kind, &e.Service, &e.IP, &e.User, &e.Outcome, &e.Target, &e.Method, &e.Path, &e.Status, &e.UA, &e.Text, &e.Tag, &e.Sev, &e.Raw); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range out {
+		s.decorate(e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Alerts() ([]Alert, error) {
+	rows, err := s.db.Query(`SELECT id,ts,ip,sev,title,text FROM alerts WHERE ack=0 ORDER BY sev DESC, ts DESC LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Alert{}
+	for rows.Next() {
+		var a Alert
+		if err := rows.Scan(&a.ID, &a.Ts, &a.IP, &a.Sev, &a.Title, &a.Text); err != nil {
+			return nil, err
+		}
+		// adres oznaczony później jako zaufany przestaje alarmować
+		if _, trusted, _ := s.book.Find(a.IP); !trusted {
+			out = append(out, a)
+		}
+	}
+	return out, rows.Err()
+}
+
+// IPs zwraca adresy widziane od podanej chwili, najgroźniejsze i najświeższe najpierw.
+func (s *Store) IPs(since int64) []IPInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []IPInfo{}
+	for _, i := range s.ips {
+		if i.Last >= since {
+			out = append(out, s.view(i))
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Last > out[b].Last })
+	return out
+}
+
+func (s *Store) IP(ip string) *IPInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.ips[ip]
+	if i == nil {
+		i = &IPInfo{IP: ip, Tags: map[string]int{}, Geo: s.geo.Lookup(ip)}
+	}
+	v := s.view(i)
+	return &v
+}
+
+func (s *Store) OpenConns() []OpenConn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []OpenConn{}
+	now := time.Now().UnixMilli()
+	for agent, m := range s.conns {
+		if a := s.agents[agent]; a == nil || now-a.Last > 60000 {
+			continue // agent milczy, więc nie wiemy, co jest otwarte
+		}
+		for _, c := range m {
+			o := *c
+			i := s.ips[c.IP]
+			if i == nil {
+				i = &IPInfo{IP: c.IP}
+			}
+			v := s.view(i)
+			o.Name, o.Verdict, o.Private, o.Geo = v.Name, v.Verdict, v.Private, v.Geo
+			out = append(out, o)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].First != out[b].First {
+			return out[a].First > out[b].First
+		}
+		return out[a].IP < out[b].IP
+	})
+	return out
+}
+
+func (s *Store) Sources() ([]SourceStat, []AgentStat) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, ag := []SourceStat{}, []AgentStat{}
+	for _, x := range s.sources {
+		src = append(src, *x)
+	}
+	for _, x := range s.agents {
+		ag = append(ag, *x)
+	}
+	sort.Slice(src, func(a, b int) bool { return src[a].Agent+src[a].Name < src[b].Agent+src[b].Name })
+	sort.Slice(ag, func(a, b int) bool { return ag[a].Name < ag[b].Name })
+	return src, ag
+}
+
+var regionsPL = display.Regions(language.Polish)
+
+func countryPL(cc string) string {
+	if len(cc) != 2 {
+		return ""
+	}
+	r, err := language.ParseRegion(cc)
+	if err != nil {
+		return ""
+	}
+	return regionsPL.Name(r)
+}
+
+// story opisuje adres dwoma, trzema zdaniami.
+func story(i *IPInfo, users []string) []string {
+	var out []string
+	from := "Adres z Twojej sieci lokalnej"
+	if !i.Private {
+		from = "Adres o nieznanym położeniu"
+		if c := countryPL(i.Geo.CC); c != "" {
+			from = "Kraj: " + c
+			if i.Geo.City != "" {
+				from += ", okolice: " + i.Geo.City
+			}
+		}
+		if i.Geo.Org != "" {
+			from += ". Sieć należy do: " + i.Geo.Org
+		}
+	}
+	out = append(out, strings.TrimSuffix(from, ".")+".")
+	switch {
+	case i.LoginFail > 0 && i.LoginOK == 0:
+		t := plural(i.LoginFail, "nieudana próba logowania", "nieudane próby logowania", "nieudanych prób logowania")
+		if len(users) > 0 {
+			t += ", konta: " + strings.Join(users[:min(4, len(users))], ", ")
+			if len(users) > 4 {
+				t += " i inne"
+			}
+		}
+		out = append(out, titleCase(t)+". Żadna udana.")
+	case i.LoginOK > 0:
+		t := "Udane logowania: " + fmt.Sprint(i.LoginOK)
+		if i.LoginFail > 0 {
+			t += ", nieudane: " + fmt.Sprint(i.LoginFail)
+		}
+		out = append(out, t+".")
+	}
+	type kv struct {
+		n string
+		c int
+	}
+	var tags []kv
+	for t, c := range i.Tags {
+		if n := tagName(t); n != "" {
+			tags = append(tags, kv{n, c})
+		}
+	}
+	sort.Slice(tags, func(a, b int) bool { return tags[a].c > tags[b].c })
+	if len(tags) > 0 {
+		var p []string
+		for _, t := range tags[:min(4, len(tags))] {
+			p = append(p, fmt.Sprintf("%s (%d×)", t.n, t.c))
+		}
+		out = append(out, "Zauważone: "+strings.Join(p, ", ")+".")
+	} else if i.Web > 0 {
+		out = append(out, "Zwykły ruch na stronach: "+plural(i.Web, "żądanie", "żądania", "żądań")+".")
+	}
+	return out
+}

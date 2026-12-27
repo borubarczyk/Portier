@@ -1,0 +1,644 @@
+package main
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"github.com/pquerna/otp/totp"
+	"golang.org/x/net/dns/dnsmessage"
+	"io"
+	"math"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var tNow = time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+func parse1(p *Parser, src, line string) (*Event, string) {
+	return p.Parse("t", &Batch{Source: src, Name: "Kontener app"}, Line{S: line}, 3600, tNow)
+}
+
+func TestFormats(t *testing.T) {
+	for _, c := range []struct{ name, src, line, kind, ip, user, outcome, target, tag string }{
+		{"npm", "file", `[27/Dec/2026:08:17:00 +0100] - 200 200 - GET https immich.ebkk.pl "/api/assets" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to 192.168.1.5] "Mozilla" "-"`, "web", "203.0.113.9", "", "", "immich.ebkk.pl", ""},
+		{"npm atak", "file", `[27/Dec/2026:08:17:00 +0100] - - 404 - GET https a.pl "/.env" [Client 2001:db8::7] [Length 12] [Gzip -] [Sent-to x] "curl" "-"`, "web", "2001:db8::7", "", "", "a.pl", "secrets"},
+		{"npm logowanie", "file", `[27/Dec/2026:08:17:00 +0100] - 401 401 - POST https immich.ebkk.pl "/api/auth/login" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to x] "M" "-"`, "login", "203.0.113.9", "", "fail", "immich.ebkk.pl", ""},
+		{"combined", "file", `203.0.113.9 - jan [27/Dec/2026:08:17:00 +0100] "GET /a?x=%27%20or%201=1 HTTP/1.1" 200 5 "-" "Mozilla \"x\""`, "web", "203.0.113.9", "jan", "", "", "sqli"},
+		{"combined śmieci", "file", `203.0.113.9 - - [27/Dec/2026:08:17:00 +0100] "\x16\x03\x01" 400 157 "-" "-"`, "web", "203.0.113.9", "", "", "", ""},
+		{"caddy", "file", `{"level":"info","ts":1798360000.5,"request":{"remote_ip":"203.0.113.9","method":"GET","host":"x.pl","uri":"/","headers":{"User-Agent":["Moz"]}},"status":200}`, "web", "203.0.113.9", "", "", "x.pl", ""},
+		{"traefik", "file", `{"ClientHost":"203.0.113.9","RequestHost":"x.pl","RequestPath":"/wp-login.php","RequestMethod":"GET","DownstreamStatus":404,"StartUTC":"2026-12-27T10:00:00Z"}`, "web", "203.0.113.9", "", "", "x.pl", "wordpress"},
+		{"ssh ok", "auth", `Dec 27 08:17:00 srv sshd[12]: Accepted publickey for borys from 192.168.1.4 port 5022 ssh2: ED25519 SHA256:abc`, "login", "192.168.1.4", "borys", "ok", "", ""},
+		{"ssh fail", "auth", `2026-12-27T08:17:00.123456+01:00 srv sshd-session[13]: Failed password for root from 203.0.113.9 port 5022 ssh2`, "login", "203.0.113.9", "root", "fail", "", ""},
+		{"ssh podstęp", "auth", `Dec 27 08:17:00 srv sshd[14]: Invalid user x from 1.1.1.1 port 1 from 203.0.113.9 port 5022`, "login", "203.0.113.9", "x from 1.1.1.1 port 1", "fail", "", "no_user"},
+		{"sudo", "auth", `Dec 27 08:17:00 srv sudo:    borys : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/apt update`, "sudo", "", "borys", "ok", "root", ""},
+		{"rdp", "winevent", `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>21</EventID><TimeCreated SystemTime='2026-12-27T07:17:00.1234567Z'/><Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel></System><UserData><EventXML xmlns='Event_NS'><User>MARS\borys</User><SessionID>2</SessionID><Address>192.168.1.4</Address></EventXML></UserData></Event>`, "login", "192.168.1.4", `MARS\borys`, "ok", "", ""},
+		{"rdp fail", "winevent", `<Event xmlns='x'><System><EventID>4625</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>admin</Data><Data Name='TargetDomainName'></Data><Data Name='SubStatus'>0xc000006a</Data><Data Name='LogonType'>3</Data><Data Name='IpAddress'>203.0.113.9</Data></EventData></Event>`, "login", "203.0.113.9", "admin", "fail", "", "bad_password"},
+		{"win ssh", "winevent", `<Event xmlns='x'><System><EventID>4</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>OpenSSH/Operational</Channel></System><EventData><Data Name='process'>sshd</Data><Data Name='payload'>Accepted password for borys from 192.168.1.4 port 1 ssh2</Data></EventData></Event>`, "login", "192.168.1.4", "borys", "ok", "", ""},
+		{"unifi", "syslog", `<14>Dec 27 08:17:00 UDM CEF:0|Ubiquiti|UniFi Network|9.4.1|544|Admin Accessed UniFi Network|1|UNIFIcategory=System UNIFIsubCategory=Admin UNIFIadmin=Borys K src=192.168.1.4 msg=Borys K accessed UniFi Network.`, "login", "192.168.1.4", "Borys K", "ok", "UniFi Network", ""},
+		{"zapora", "syslog", `<4>Dec 27 08:17:00 UDM kernel: [WAN_LOCAL-D-30000] DESCR="block" IN=eth8 OUT= MAC=aa SRC=203.0.113.9 DST=192.168.1.1 LEN=40 PROTO=TCP SPT=1 DPT=23`, "net", "203.0.113.9", "", "fail", "192.168.1.1", "fw_block"},
+		{"keycloak", "container", `2026-12-27 07:17:00,1 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="x", clientId="outline", userId="null", ipAddress="203.0.113.9", error="invalid_user_credentials", username="borys"`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
+		{"nextcloud", "file", `{"reqId":"a","remoteAddr":"203.0.113.9","user":"--","message":"Login failed: 'borys' (Remote IP: 203.0.113.9)"}`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
+		{"guacamole", "container", `07:17:00.1 [http-nio] INFO  o.a.g.r.auth.AuthenticationService - User "borys" successfully authenticated from 192.168.1.4.`, "login", "192.168.1.4", "borys", "ok", "", "auto"},
+		{"vaultwarden", "container", `[ERROR] Username or password is incorrect. Try again. IP: 203.0.113.9. Username: a@b.pl.`, "login", "203.0.113.9", "a@b.pl", "fail", "", "auto"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, f := parse1(NewParser(), c.src, c.line)
+			if e == nil {
+				t.Fatalf("nic nie rozpoznano (format %q)", f)
+			}
+			got := []string{e.Kind, e.IP, e.User, e.Outcome, e.Target, e.Tag}
+			want := []string{c.kind, c.ip, c.user, c.outcome, c.target, c.tag}
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				t.Fatalf("\n jest %v\n ma   %v", got, want)
+			}
+			if e.Text == "" || e.Ts == 0 {
+				t.Fatal("brak opisu lub czasu")
+			}
+		})
+	}
+}
+
+func TestIgnored(t *testing.T) {
+	for _, l := range []string{"zwykła linia", "server started on 0.0.0.0:80", "GET http://10.0.0.1/ took 5ms", "auth module loaded successfully"} {
+		if e, _ := parse1(NewParser(), "container", l); e != nil {
+			t.Errorf("%q → %+v", l, e)
+		}
+	}
+}
+
+func TestSSHCountsOnce(t *testing.T) {
+	p, n := NewParser(), 0
+	for _, l := range []string{"Invalid user bob from 203.0.113.9 port 5", "Failed password for invalid user bob from 203.0.113.9 port 5 ssh2", "Connection closed by invalid user bob 203.0.113.9 port 5 [preauth]"} {
+		if e, _ := parse1(p, "auth", "Dec 27 08:17:00 srv sshd[77]: "+l); e != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("policzono %d razy", n)
+	}
+}
+
+func TestTimezone(t *testing.T) {
+	e, _ := parse1(NewParser(), "auth", "Dec 27 08:17:00 srv sshd[1]: Failed password for root from 203.0.113.9 port 5 ssh2")
+	if got := time.UnixMilli(e.Ts).UTC().Format("2006-01-02 15:04"); got != "2026-12-27 07:17" {
+		t.Fatal(got)
+	}
+}
+
+func testStore(t *testing.T) *Store {
+	d := t.TempDir()
+	b, err := OpenBook(filepath.Join(d, "a.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenStore(filepath.Join(d, "p.db"), b, &GeoDB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.db.Close() })
+	return s
+}
+
+func send(t *testing.T, s *Store, lines ...string) {
+	t.Helper()
+	b := Batch{Source: "auth", Name: "x"}
+	for _, l := range lines {
+		b.Lines = append(b.Lines, Line{S: time.Now().Format(time.RFC3339) + " srv sshd[" + randHex(3) + "]: " + l})
+	}
+	// pid musi być liczbą
+	for i := range b.Lines {
+		b.Lines[i].S = strings.Replace(b.Lines[i].S, "sshd["+b.Lines[i].S[strings.Index(b.Lines[i].S, "[")+1:strings.Index(b.Lines[i].S, "]")]+"]", "sshd", 1)
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAlerts(t *testing.T) {
+	s := testStore(t)
+	for i := 0; i < 25; i++ {
+		send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	}
+	if v := s.IP("203.0.113.9"); v.Verdict != "attack" || v.LoginFail != 25 {
+		t.Fatalf("%+v", v)
+	}
+	send(t, s, "Accepted password for root from 203.0.113.9 port 5 ssh2", "Accepted password for bob from 203.0.113.50 port 5 ssh2")
+	a, err := s.Alerts()
+	if err != nil || len(a) != 2 || a[0].Sev != 3 || a[1].Sev != 2 {
+		t.Fatalf("%v %+v", err, a)
+	}
+	// zaufanie adresowi ucisza alarm i zmienia ocenę
+	if err := s.book.Put(Address{IP: "203.0.113.50", Name: "Dom", Trusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ = s.Alerts(); len(a) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	if v := s.IP("203.0.113.50"); v.Verdict != "known" || v.Name != "Dom" {
+		t.Fatalf("%+v", v)
+	}
+	if err := s.Flush(24 * time.Hour); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOutboundToAttacker(t *testing.T) {
+	s := testStore(t)
+	for i := 0; i < 25; i++ {
+		send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", HasConn: true, Conns: []Conn{{Dir: "out", Proc: "sh", IP: "203.0.113.9", Port: 4444, Open: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.Alerts()
+	if len(a) != 1 || !strings.Contains(a[0].Title, "serwer łączy się") {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestBook(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.yaml")
+	b, _ := OpenBook(p)
+	for _, a := range []Address{{IP: "192.168.1.0/24", Name: "LAN", Trusted: true}, {IP: "192.168.1.7", Name: "NAS"}} {
+		if err := b.Put(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.Put(Address{IP: "bzdura", Name: "x"}) == nil {
+		t.Fatal("przyjęto zły adres")
+	}
+	b, err := OpenBook(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, tr, _ := b.Find("192.168.1.7"); n != "NAS" || tr {
+		t.Fatal(n, tr)
+	}
+	if n, tr, _ := b.Find("192.168.1.9"); n != "LAN" || !tr {
+		t.Fatal(n, tr)
+	}
+	b.SetAuto("192.168.1.9", "Telefon")
+	if n, _, _ := b.Find("192.168.1.9"); n != "Telefon" {
+		t.Fatal(n)
+	}
+}
+
+func TestWebCodes(t *testing.T) {
+	s := testStore(t)
+	b := Batch{Source: "file", Name: "npm"}
+	for _, x := range []struct{ st, host string }{{"200", "a.pl"}, {"200", "a.pl"}, {"400", "a.pl"}, {"404", "b.pl"}, {"502", "b.pl"}} {
+		b.Lines = append(b.Lines, Line{S: "[" + time.Now().Format("02/Jan/2006:15:04:05 -0700") + "] - - " + x.st + " - GET https " + x.host + ` "/x" [Client 203.0.113.9] [Length 1] [Gzip -] [Sent-to x] "M" "-"`})
+	}
+	if err := s.Ingest(&Payload{Agent: "srv", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+	// logowanie SSH i zapora nie mają kodu HTTP
+	send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
+	srv := &Server{st: s}
+	for q, want := range map[string]int{"": 5, "code=4": 2, "code=404": 1, "code=2&site=a.pl": 2, "code=5&site=a.pl": 0} {
+		v, err := srv.web(httptest.NewRequest("GET", "/api/web?h=1&"+q, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqs := v.(map[string]any)["requests"].([]*Event)
+		if len(reqs) != want {
+			t.Errorf("%q: %d żądań, miało być %d", q, len(reqs), want)
+		}
+		for _, e := range reqs {
+			if e.Code == "" {
+				t.Errorf("brak opisu kodu %d", e.Status)
+			}
+		}
+	}
+	c, err := s.codes("ip=?", "203.0.113.9")
+	if err != nil || len(c) != 4 || c[0].Code != 200 || c[0].N != 2 {
+		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func panel(t *testing.T) (*Server, *httptest.Server) {
+	s := testStore(t)
+	a, err := NewAuth(s.db, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{st: s, book: s.book, auth: a, token: "tajny", clients: map[chan []byte]bool{}}
+	h := httptest.NewServer(srv.routes())
+	t.Cleanup(h.Close)
+	return srv, h
+}
+
+type browser struct {
+	t *testing.T
+	c *http.Client
+	u string
+}
+
+func newBrowser(t *testing.T, u string) *browser {
+	j, _ := cookiejar.New(nil)
+	return &browser{t, &http.Client{Jar: j}, u}
+}
+
+func (b *browser) do(method, path, body string) (int, string) {
+	b.t.Helper()
+	rq, _ := http.NewRequest(method, b.u+path, strings.NewReader(body))
+	rs, err := b.c.Do(rq)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer rs.Body.Close()
+	x, _ := io.ReadAll(rs.Body)
+	return rs.StatusCode, string(x)
+}
+
+func TestLoginMFARoles(t *testing.T) {
+	t.Setenv("PORTIER_PASSWORD", "haslo-startowe")
+	srv, h := panel(t)
+	b := newBrowser(t, h.URL)
+	want := func(b *browser, code int, method, path, body string) string {
+		t.Helper()
+		c, x := b.do(method, path, body)
+		if c != code {
+			t.Fatalf("%s %s: %d zamiast %d: %s", method, path, c, code, x)
+		}
+		return x
+	}
+	want(b, 401, "GET", "/api/state", "")
+	want(b, 403, "POST", "/api/login", `{"user":"admin","password":"zle"}`)
+	if x := want(b, 200, "POST", "/api/login", `{"user":"Admin","password":"haslo-startowe"}`); !strings.Contains(x, "setup") {
+		t.Fatal(x)
+	}
+	// samo hasło nie wystarcza: do czasu ustawienia MFA nic nie widać
+	want(b, 403, "GET", "/api/state", "")
+	want(b, 403, "GET", "/api/users", "")
+	want(b, 403, "POST", "/api/password", `{"old":"haslo-startowe","new":"inne-dlugie-haslo"}`)
+	want(b, 401, "GET", "/api/stream", "")
+	var q struct{ Secret string }
+	json.Unmarshal([]byte(want(b, 200, "POST", "/api/mfa/start", "")), &q)
+	want(b, 400, "POST", "/api/mfa/enable", `{"code":"000000"}`)
+	code, _ := totp.GenerateCode(q.Secret, time.Now())
+	want(b, 200, "POST", "/api/mfa/enable", `{"code":"`+code+`"}`)
+	want(b, 200, "GET", "/api/state", "")
+	want(b, 400, "POST", "/api/mfa/start", "") // włączonego MFA nie da się podmienić
+
+	c := newBrowser(t, h.URL)
+	if x := want(c, 200, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe"}`); !strings.Contains(x, "code") {
+		t.Fatal(x)
+	}
+	want(c, 401, "GET", "/api/state", "")
+	want(c, 403, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe","code":"`+code+`"}`) // kod już zużyty
+	next, _ := totp.GenerateCode(q.Secret, time.Now().Add(30*time.Second))
+	want(c, 200, "POST", "/api/login", `{"user":"admin","password":"haslo-startowe","code":"`+next+`"}`)
+	want(c, 200, "GET", "/api/state", "")
+
+	// podgląd widzi, ale nie zmienia i nie zna tokenu agentów
+	want(b, 400, "POST", "/api/users", `{"name":"ola","password":"krotkie","role":"podglad"}`)
+	want(b, 200, "POST", "/api/users", `{"name":"ola","password":"dlugie-haslo-oli","role":"podglad"}`)
+	if _, err := srv.st.db.Exec(`UPDATE users SET totp_on=0 WHERE name='ola'`); err != nil {
+		t.Fatal(err)
+	}
+	srv.auth.mfa = false
+	v := newBrowser(t, h.URL)
+	want(v, 200, "POST", "/api/login", `{"user":"ola","password":"dlugie-haslo-oli"}`)
+	want(v, 200, "GET", "/api/state", "")
+	if x := want(v, 200, "GET", "/api/sources", ""); strings.Contains(x, "tajny") {
+		t.Fatal("podgląd dostał token")
+	}
+	if x := want(b, 200, "GET", "/api/sources", ""); !strings.Contains(x, "tajny") {
+		t.Fatal("admin nie dostał tokenu")
+	}
+	for _, x := range [][3]string{{"PUT", "/api/addresses", `{"ip":"1.1.1.1","name":"x"}`}, {"DELETE", "/api/addresses?ip=1.1.1.1", ""}, {"POST", "/api/ack?id=all", ""}, {"GET", "/api/users", ""}, {"POST", "/api/users", "{}"}, {"PATCH", "/api/users", `{"name":"ola","action":"role","value":"admin"}`}} {
+		want(v, 403, x[0], x[1], x[2])
+	}
+	want(b, 400, "PATCH", "/api/users", `{"name":"admin","action":"delete"}`) // ostatni admin
+	want(b, 200, "GET", "/api/state", "")
+	want(b, 200, "PATCH", "/api/users", `{"name":"ola","action":"delete"}`)
+	want(v, 401, "GET", "/api/state", "")
+
+	// żądanie z cudzej strony
+	rq, _ := http.NewRequest("POST", h.URL+"/api/ack?id=all", nil)
+	rq.Header.Set("Origin", "https://zly.example")
+	if rs, _ := b.c.Do(rq); rs.StatusCode != 403 {
+		t.Fatal(rs.StatusCode)
+	}
+	// zgadywanie
+	g := newBrowser(t, h.URL)
+	last := 0
+	for i := 0; i < 11; i++ {
+		last, _ = g.do("POST", "/api/login", `{"user":"nikt","password":"x"}`)
+	}
+	if last != 429 {
+		t.Fatal(last)
+	}
+}
+
+// Udawany Keycloak: role tylko w access tokenie, tak jak domyślnie w prawdziwym.
+func TestOIDC(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	b64 := base64.RawURLEncoding.EncodeToString
+	var iss *httptest.Server
+	role, nonce, challenge := "portier-podglad", "", ""
+	sign := func(c map[string]any) string {
+		c["iss"], c["sub"], c["exp"], c["iat"] = iss.URL, "u1", time.Now().Add(time.Hour).Unix(), time.Now().Unix()
+		p, _ := json.Marshal(c)
+		m := b64([]byte(`{"alg":"RS256","kid":"k"}`)) + "." + b64(p)
+		d := sha256.Sum256([]byte(m))
+		sg, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, d[:])
+		return m + "." + b64(sg)
+	}
+	mux := http.NewServeMux()
+	js := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		js(w, map[string]any{"issuer": iss.URL, "authorization_endpoint": iss.URL + "/auth", "token_endpoint": iss.URL + "/token", "jwks_uri": iss.URL + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}})
+	})
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
+		js(w, map[string]any{"keys": []any{map[string]string{"kty": "RSA", "kid": "k", "alg": "RS256", "use": "sig", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes())}}})
+	})
+	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		nonce, challenge = q.Get("nonce"), q.Get("code_challenge")
+		http.Redirect(w, r, q.Get("redirect_uri")+"?code=c&state="+url.QueryEscape(q.Get("state")), 302)
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		d := sha256.Sum256([]byte(r.FormValue("code_verifier")))
+		if b64(d[:]) != challenge {
+			w.WriteHeader(400)
+			return
+		}
+		js(w, map[string]any{"token_type": "Bearer", "access_token": sign(map[string]any{"aud": "account", "realm_access": map[string]any{"roles": []string{role}}}),
+			"id_token": sign(map[string]any{"aud": "portier", "nonce": nonce, "preferred_username": "borys"})})
+	})
+	iss = httptest.NewServer(mux)
+	defer iss.Close()
+	t.Setenv("OIDC_ISSUER", iss.URL)
+	t.Setenv("OIDC_CLIENT_ID", "portier")
+	t.Setenv("PORTIER_PUBLIC_URL", "http://tymczasowy")
+	srv, h := panel(t)
+	srv.auth.oidcCfg.RedirectURL = h.URL + "/auth/callback"
+
+	b := newBrowser(t, h.URL)
+	b.do("GET", "/auth/start", "")
+	if _, x := b.do("GET", "/api/me", ""); !strings.Contains(x, `"role":"podglad"`) || !strings.Contains(x, `"borys"`) {
+		t.Fatal(x)
+	}
+	role = "portier-admin"
+	b.do("GET", "/auth/start", "")
+	if c, x := b.do("GET", "/api/users", ""); c != 200 {
+		t.Fatal(c, x)
+	}
+	role = "inna"
+	n := newBrowser(t, h.URL)
+	n.do("GET", "/auth/start", "")
+	if c, _ := n.do("GET", "/api/me", ""); c != 401 {
+		t.Fatal("wpuszczono bez roli", c)
+	}
+	// podstawiona odpowiedź bez rozpoczętego logowania
+	f := newBrowser(t, h.URL)
+	f.do("GET", "/auth/callback?code=c&state=x", "")
+	if c, _ := f.do("GET", "/api/me", ""); c != 401 {
+		t.Fatal(c)
+	}
+}
+
+func ipv4(src, dst string, proto byte, sp, dp uint16, data []byte) []byte {
+	hl := 8
+	if proto == 6 {
+		hl = 20
+	}
+	b := make([]byte, 20+hl, 20+hl+len(data))
+	b[0], b[9] = 0x45, proto
+	binary.BigEndian.PutUint16(b[2:], uint16(20+hl+len(data)))
+	s, d := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4()
+	copy(b[12:], s[:])
+	copy(b[16:], d[:])
+	binary.BigEndian.PutUint16(b[20:], sp)
+	binary.BigEndian.PutUint16(b[22:], dp)
+	if proto == 6 {
+		b[32] = 5 << 4
+	}
+	return append(b, data...)
+}
+
+func TestMeter(t *testing.T) {
+	// prawdziwy ClientHello z biblioteki standardowej
+	c1, c2 := net.Pipe()
+	go tls.Client(c1, &tls.Config{ServerName: "video.example.com"}).Handshake()
+	hello := make([]byte, 4096)
+	n, _ := c2.Read(hello)
+	c2.Close()
+
+	m := NewMeter()
+	m.iface = "eth0"
+	m.setOwn([]string{"192.168.1.5"})
+	m.packet(ipv4("192.168.1.5", "203.0.113.9", 6, 50000, 443, hello[:n]))
+	m.packet(ipv4("203.0.113.9", "192.168.1.5", 6, 443, 50000, make([]byte, 960)))
+	m.packet(ipv4("198.51.100.4", "192.168.1.5", 6, 41000, 22, make([]byte, 60)))
+	q := dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("Blog.example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("cdn.example."), Class: dnsmessage.ClassINET}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 50}}}}}
+	raw, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.packet(ipv4("192.168.1.1", "192.168.1.9", 17, 53, 40000, raw))
+	for i := range hello[:n] { // ucięte i uszkodzone pakiety nie mogą wywrócić agenta
+		m2 := NewMeter()
+		p := ipv4("192.168.1.5", "203.0.113.9", 6, 50000, 443, hello[:n])
+		m2.packet(p[:i])
+		p[40+i] ^= 0xff
+		m2.packet(p)
+	}
+	s := m.sample(m.since.Add(3 * time.Second))
+	if s.Names["203.0.113.9"] != "video.example.com" || s.Names["203.0.113.50"] != "blog.example.org" {
+		t.Fatalf("%v", s.Names)
+	}
+	if s.Down != 1000+100 || s.Up != int64(n+40) {
+		t.Fatalf("down %d up %d", s.Down, s.Up)
+	}
+	var web, ssh NetFlow
+	for _, f := range s.Flows {
+		switch f.Port {
+		case 443:
+			web = f
+		case 22:
+			ssh = f
+		}
+	}
+	if web.In != "192.168.1.5" || web.Served || web.Down != 1000 || !ssh.Served || ssh.Out != "198.51.100.4" || ssh.Down != 100 {
+		t.Fatalf("%+v %+v", web, ssh)
+	}
+	st := testStore(t)
+	for i := 0; i < 2; i++ {
+		if err := st.Ingest(&Payload{Agent: "srv", Net: s}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.net.Save(st, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := &Server{st: st, book: st.book}
+	u, err := srv.usage(0)
+	if err != nil || len(u) == 0 || u[0].IP != "192.168.1.5" || u[0].Down != 2200 {
+		t.Fatalf("%v %+v", err, u)
+	}
+	get := func(q string) map[string]any {
+		t.Helper()
+		v, err := srv.paths(httptest.NewRequest("GET", "/api/paths?agent=srv&h=1&"+q, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(map[string]any)
+	}
+	for _, q := range []string{"", "by=country", "by=site", "live=1"} {
+		d := get(q)
+		in, out, mid := 0.0, 0.0, 0.0
+		for _, x := range d["sources"].([]*pathNode) {
+			in += x.V
+		}
+		for _, x := range d["dests"].([]*pathNode) {
+			out += x.V
+		}
+		for _, x := range d["links"].([]*pathLink) {
+			mid += x.V
+		}
+		if tot := d["total"].(float64); tot <= 0 || math.Abs(in-tot) > 1 || math.Abs(out-tot) > 1 || math.Abs(mid-tot) > 1 {
+			t.Fatalf("%q: sumy się nie zgadzają: %v %v %v %v", q, in, out, mid, tot)
+		}
+	}
+	d := get("src=198.51.100.4") // ktoś z zewnątrz łączy się do nas: my jesteśmy celem
+	if x := d["dests"].([]*pathNode); len(x) != 1 || x[0].ID != "192.168.1.5" || x[0].V != 200 {
+		t.Fatalf("%+v", x)
+	}
+	if x := get("by=site&src=192.168.1.5")["dests"].([]*pathNode); len(x) != 1 || x[0].ID != "example.com" {
+		t.Fatalf("%+v", x[0])
+	}
+	// drugi agent widzący to samo nie podwaja zużycia
+	if err := st.Ingest(&Payload{Agent: "lustro", Net: s}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.net.Save(st, 0); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := srv.usage(0); u[0].Down != 2200 {
+		t.Fatalf("%+v", u)
+	}
+	many := &NetSample{Iface: "x", Secs: 1}
+	for i := 0; i < 200; i++ {
+		many.Flows = append(many.Flows, NetFlow{In: fmt.Sprintf("10.0.0.%d", i%50+1), Out: fmt.Sprintf("203.0.113.%d", i+1), Port: 443, Down: int64(i + 1)})
+	}
+	st.net.Add("srv", many, time.Now())
+	if d := get("live=1"); len(d["sources"].([]*pathNode)) != pathSrcs || len(d["dests"].([]*pathNode)) != pathDests {
+		t.Fatal("brak grupowania w Pozostałe")
+	}
+	v, err := srv.netState(httptest.NewRequest("GET", "/api/net?agent=srv", nil))
+	if err != nil || v.(map[string]any)["agent"] != "srv" {
+		t.Fatalf("%v %+v", err, v)
+	}
+}
+
+func be(n int, v uint64) []byte {
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, v)
+	return b[8-n:]
+}
+
+// ipfix składa pakiet IPFIX: opcjonalny szablon i rekordy danych.
+func ipfix(tpl bool, recs ...[]byte) []byte {
+	var sets []byte
+	set := func(id uint64, body []byte) {
+		sets = append(append(append(sets, be(2, id)...), be(2, uint64(len(body)+4))...), body...)
+	}
+	if tpl {
+		t := append(be(2, 256), be(2, 9)...)
+		for _, f := range [][2]uint64{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 8}, {152, 8}, {153, 8}, {226, 4}} {
+			t = append(append(t, be(2, f[0])...), be(2, f[1])...)
+		}
+		set(2, t)
+	}
+	set(256, bytes.Join(recs, nil))
+	h := append(append(be(2, 10), be(2, uint64(16+len(sets)))...), make([]byte, 12)...)
+	return append(h, sets...)
+}
+
+func nfRec(src, dst string, sp, dp, size, ms uint64, nat string) []byte {
+	a, b, c := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4(), netip.MustParseAddr(nat).As4()
+	return bytes.Join([][]byte{a[:], b[:], be(2, sp), be(2, dp), {6}, be(8, size), be(8, 1000000), be(8, 1000000+ms), c[:]}, nil)
+}
+
+func TestNetFlow(t *testing.T) {
+	st := testStore(t)
+	n := &NetFlowIn{exp: map[string]*exporter{}}
+	now := time.Now()
+	down := nfRec("203.0.113.9", "192.168.1.4", 443, 50000, 100000, 30000, "0.0.0.0") // 100 kB w 30 s
+	n.packet("192.168.1.1", ipfix(false, down), now)
+	if e := n.exp["192.168.1.1"]; e.records != 0 || !strings.Contains(e.err, "czekam") {
+		t.Fatalf("bez szablonu: %+v", e)
+	}
+	n.packet("192.168.1.1", ipfix(true, down,
+		nfRec("203.0.113.9", "198.51.100.1", 443, 50000, 100000, 30000, "192.168.1.4"), // to samo od strony WAN, z NAT
+		nfRec("203.0.113.9", "198.51.100.1", 443, 50000, 100000, 30000, "0.0.0.0"),     // to samo bez informacji o NAT
+		nfRec("192.168.1.4", "203.0.113.9", 50000, 443, 5000, 30000, "0.0.0.0"),
+		nfRec("198.51.100.4", "192.168.1.5", 41000, 22, 700, 0, "0.0.0.0")), now)
+	e := n.exp["192.168.1.1"]
+	if e.records != 3 {
+		t.Fatalf("policzono %d rozmów, miały być 3", e.records)
+	}
+	s := e.tick()
+	if s.Down != 10000+700 || s.Up != 500 {
+		t.Fatalf("pierwsze 3 s: %d %d", s.Down, s.Up)
+	}
+	for _, f := range s.Flows {
+		if f.Port == 22 && (!f.Served || f.In != "192.168.1.5") || f.Port == 443 && (f.Served || f.In != "192.168.1.4" || f.Down != 10000) {
+			t.Fatalf("%+v", f)
+		}
+	}
+	total := s.Down + s.Up
+	for i := 0; i < 20; i++ {
+		x := e.tick()
+		total += x.Down + x.Up
+	}
+	if total != 100000+5000+700 || len(e.pending) != 0 {
+		t.Fatalf("zgubione bajty: %d", total)
+	}
+	n.flush(st, now)
+	srv := &Server{st: st, book: st.book}
+	st.net.Add("srv", &NetSample{Iface: "eth0", Secs: 3, Down: 1 << 40}, now)
+	if v, _ := srv.netState(httptest.NewRequest("GET", "/api/net", nil)); v.(map[string]any)["agent"] != "192.168.1.1 (NetFlow)" {
+		t.Fatalf("%+v", v)
+	}
+	good := ipfix(true, down)
+	for i := range good { // śmieci z sieci
+		n.packet("192.168.1.1", good[:i], now)
+		x := append([]byte(nil), good...)
+		x[i] ^= 0xff
+		n.packet("192.168.1.1", x, now)
+	}
+	v5 := append(append(be(2, 5), be(2, 1)...), make([]byte, 20)...)
+	r := make([]byte, 48)
+	copy(r, []byte{192, 168, 1, 4, 203, 0, 113, 9})
+	copy(r[20:], be(4, 900))
+	copy(r[32:], append(be(2, 50000), be(2, 443)...))
+	r[38] = 6
+	n.packet("192.168.1.2", append(v5, r...), now)
+	if s := n.exp["192.168.1.2"].tick(); s.Up != 900 || s.Iface != "NetFlow v5" {
+		t.Fatalf("%+v", s)
+	}
+}

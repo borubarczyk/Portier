@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Portier</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top" hidden>
+  <a class="brand" href="#teraz"><img src="icon.svg" alt="" width="26" height="26">Portier</a>
+  <nav id="nav" aria-label="Widoki"></nav>
+  <div class="tools">
+    <span id="live" class="live" role="status">Łączę</span>
+    <label class="range"><span class="sr">Okres</span><select id="range">
+      <option value="1">Ostatnia godzina</option><option value="24" selected>Ostatnia doba</option><option value="168">7 dni</option><option value="720">30 dni</option>
+    </select></label>
+    <button id="me" class="btn" aria-label="Twoje konto"></button>
+  </div>
+</header>
+<main id="main" tabindex="-1"></main>
+<div id="shade" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="Szczegóły adresu" tabindex="-1" hidden></aside>
+<div id="tip" role="tooltip" hidden></div>
+<div id="toast" role="alert" hidden></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>
