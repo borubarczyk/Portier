@@ -168,7 +168,7 @@ func newDeviceAlerts(fresh []*Device, source string, now time.Time) []*Alert {
 	}
 	if len(fresh) > 5 { // np. nowa podsieć; jeden zbiorczy zamiast lawiny
 		return []*Alert{{Ts: now.UnixMilli(), Key: fmt.Sprintf("%sdevices|%d", ownAlert, now.UnixMilli()), Sev: 2, Title: "Wiele nowych urządzeń w sieci",
-			Text: fmt.Sprintf("%s naraz, zauważone przez %s. Lista jest w zakładce Adresy.", titleCase(plural(len(fresh), "nowe urządzenie", "nowe urządzenia", "nowych urządzeń")), source)}}
+			Text: fmt.Sprintf("%s naraz, zauważone przez %s. Lista jest w widoku Urządzenia.", titleCase(plural(len(fresh), "nowe urządzenie", "nowe urządzenia", "nowych urządzeń")), source)}}
 	}
 	var out []*Alert
 	for _, d := range fresh {
@@ -189,7 +189,7 @@ func newDeviceAlerts(fresh []*Device, source string, now time.Time) []*Alert {
 			t += " Ukrywa prawdziwy adres sprzętowy, jak większość telefonów, więc może to być znany telefon po zmianie ustawień Wi-Fi."
 		}
 		out = append(out, &Alert{Ts: now.UnixMilli(), Key: ownAlert + "device|" + d.MAC, IP: d.IP, Sev: 2, Title: "Nowe urządzenie w sieci",
-			Text: t + " Jeśli je znasz, potwierdź je w zakładce Adresy. Jeśli nie, zablokuj je w routerze i zmień hasło do Wi-Fi."})
+			Text: t + " Jeśli je znasz, potwierdź je w widoku Urządzenia. Jeśli nie, zablokuj je w routerze i zmień hasło do Wi-Fi."})
 	}
 	return out
 }

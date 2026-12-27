@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -46,7 +45,7 @@ var ruleBy = func() map[string]*rule {
 }()
 
 var tagNames = map[string]string{
-	"scanner": "narzędzie do skanowania", "no_user": "zgadywanie nazw kont", "threat": "zagrożenie wykryte przez UniFi",
+	"scanner": "narzędzie do skanowania", "no_user": "zgadywanie nazw kont", "threat": "zagrożenie wykryte przez UniFi", "crowdsec": "blokada CrowdSec",
 	"fw_block": "zablokowane przez zaporę", "bot": "robot",
 }
 
@@ -127,6 +126,8 @@ func serviceLabel(s string) string {
 	switch s {
 	case "ssh":
 		return "SSH"
+	case "www":
+		return "Strony WWW"
 	case "rdp":
 		return "RDP"
 	case "windows":
@@ -180,7 +181,9 @@ func enrich(e *Event) {
 			e.Text, e.Sev = "Odmowa sudo dla konta "+e.User+": "+clip(e.Path, 120), 2
 		}
 	case "net":
-		if e.Tag == "threat" {
+		if e.Tag == "crowdsec" {
+			e.Sev = 1
+		} else if e.Tag == "threat" {
 			e.Sev = 2
 			e.Text = "Zagrożenie: " + e.Text
 		} else if e.Service == "zapora" {
@@ -260,21 +263,12 @@ func portName(p int) string {
 	return fmt.Sprintf("portu %d", p)
 }
 
-// Podejrzane zachowanie traci na wadze o połowę co tyle dni (PORTIER_FADE).
-var fadeHalf = sync.OnceValue(func() float64 {
-	d, err := strconv.ParseFloat(env("PORTIER_FADE", "3"), 64)
-	if err != nil || d <= 0 {
-		log.Println("PORTIER_FADE musi być liczbą dni większą od zera, przyjmuję 3")
-		d = 3
-	}
-	return d * 24 * 3600 * 1000
-})
-
+// fade: jaka część wagi zostaje po czasie ms. Połowa znika co cfg().Fade dni.
 func fade(ms int64) float64 {
 	if ms <= 0 {
 		return 1
 	}
-	return math.Exp2(-float64(ms) / fadeHalf())
+	return math.Exp2(-float64(ms) / (cfg().Fade * 24 * 3600 * 1000))
 }
 
 // weigh dolicza zdarzenie do wag, które z czasem słabną.
@@ -292,46 +286,55 @@ func (i *IPInfo) weigh(what string, ts int64) {
 	i.W[what] += fade(i.WAt - ts)
 }
 
+// tagPoints: ile punktów daje n (już osłabionych) wystąpień danego powodu.
+func tagPoints(t string, n float64) float64 {
+	w := 0.0
+	switch t {
+	case wFail:
+		switch {
+		case n >= 100:
+			return 80
+		case n >= 20:
+			return 62
+		case n >= 5:
+			return 28
+		}
+		return n * 3
+	case wWeb, wWebErr:
+		return 0
+	case "scanner":
+		w = 22
+	case "threat":
+		w = 45
+	case "crowdsec":
+		w = 40
+	case "no_user":
+		w = 6
+	case "fw_block":
+		w = 4
+	default:
+		if r := ruleBy[t]; r != nil {
+			w = r.weight
+		}
+	}
+	if n >= 1 {
+		n = math.Min(2, 1+0.25*math.Log2(n))
+	}
+	return w * n
+}
+
+func manyErrors(i *IPInfo, f float64) bool {
+	e := i.W[wWebErr] * f
+	return e >= 30 && e > i.W[wWeb]*f*0.6
+}
+
 // score: 0–100, jak bardzo adres zachowuje się jak napastnik w danej chwili.
 func score(i *IPInfo, at int64) int {
 	s, f := 0.0, fade(at-i.WAt)
 	for t, raw := range i.W {
-		n := raw * f
-		w := 0.0
-		switch t {
-		case wFail:
-			switch {
-			case n >= 100:
-				s += 80
-			case n >= 20:
-				s += 62
-			case n >= 5:
-				s += 28
-			default:
-				s += n * 3
-			}
-			continue
-		case wWeb, wWebErr:
-			continue
-		case "scanner":
-			w = 22
-		case "threat":
-			w = 45
-		case "no_user":
-			w = 6
-		case "fw_block":
-			w = 4
-		default:
-			if r := ruleBy[t]; r != nil {
-				w = r.weight
-			}
-		}
-		if n >= 1 {
-			n = math.Min(2, 1+0.25*math.Log2(n))
-		}
-		s += w * n
+		s += tagPoints(t, raw*f)
 	}
-	if e := i.W[wWebErr] * f; e >= 30 && e > i.W[wWeb]*f*0.6 {
+	if manyErrors(i, f) {
 		s += 20
 	}
 	return int(math.Min(100, s))

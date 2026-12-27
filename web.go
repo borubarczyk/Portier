@@ -2,11 +2,12 @@ package main
 
 import (
 	"net/http"
-	"strconv"
 )
 
 // isWeb wybiera żądania HTTP (także te, które są próbą logowania w aplikacji).
-const isWeb = `kind IN('web','login') AND path!='' AND status>0`
+// Kod HTTP mają tylko zdarzenia z serwera WWW: logowania SSH i RDP mają status 0.
+// Plus przed kind każe bazie użyć indeksu ze statystykami zamiast ev_kind.
+const isWeb = `+kind IN('web','login') AND status>0`
 
 type codeStat struct {
 	Code int    `json:"code"`
@@ -65,13 +66,17 @@ func (s *Store) codes(where string, args ...any) ([]codeStat, error) {
 // web: kody odpowiedzi w czasie, według stron i pojedyncze żądania.
 func (s *Server) web(r *http.Request) (any, error) {
 	const buckets = 48
-	from := since(r)
-	step := int64(hours(r)) * 3600000 / buckets
-	where, args := "ts>=?", []any{from}
-	if site := r.URL.Query().Get("site"); site != "" {
-		where, args = where+" AND target=?", append(args, site)
+	f, err := s.st.newFilter(r)
+	if err != nil {
+		return nil, err
 	}
-	codes, err := s.st.codes(where, args...)
+	from := f.from
+	step := int64(hours(r)) * 3600000 / buckets
+	where, args := f.where()
+	// listy do wyboru pokazują też wartości, których akurat nie wybrano
+	cw, cargs := f.without("code").where()
+	sw, sargs := f.without("site").where()
+	codes, err := s.st.codes(cw, cargs...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +108,7 @@ func (s *Server) web(r *http.Request) (any, error) {
 		Last int64  `json:"last"`
 	}
 	sites := []site{}
-	sr, err := s.st.db.Query(`SELECT target,COUNT(*),SUM(status/100=2),SUM(status/100=3),SUM(status/100=4),SUM(status/100=5),MAX(ts) FROM events WHERE `+isWeb+` AND ts>=? AND target!='' GROUP BY target ORDER BY 2 DESC LIMIT 100`, from)
+	sr, err := s.st.db.Query(`SELECT target,COUNT(*),SUM(status/100=2),SUM(status/100=3),SUM(status/100=4),SUM(status/100=5),MAX(ts) FROM events WHERE `+isWeb+` AND `+sw+` AND target!='' GROUP BY target ORDER BY 2 DESC LIMIT 100`, sargs...)
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +122,6 @@ func (s *Server) web(r *http.Request) (any, error) {
 	}
 	if err := sr.Err(); err != nil {
 		return nil, err
-	}
-	// filtr kodu zawęża tylko listę żądań; "4" to cała grupa 4xx, "404" jeden kod
-	if c, _ := strconv.Atoi(r.URL.Query().Get("code")); c >= 100 {
-		where, args = where+" AND status=?", append(args, c)
-	} else if c > 0 {
-		where, args = where+" AND status/100=?", append(args, c)
 	}
 	reqs, err := s.st.Events(isWeb+" AND "+where, 200, args...)
 	return map[string]any{"from": from, "step": step, "codes": codes, "chart": chart, "sites": sites, "requests": reqs}, err

@@ -30,6 +30,7 @@ type Agent struct {
 	skip             *regexp.Regexp
 	http             *http.Client
 	containers       map[string]string // id → nazwa
+	off              map[string]bool   // źródła wyłączone w panelu
 }
 
 type source struct{ kind, name, image, path string }
@@ -45,7 +46,7 @@ func runAgent() error {
 	host, _ := os.Hostname()
 	a := &Agent{name: env("PORTIER_NAME", host), url: strings.TrimRight(env("PORTIER_URL", ""), "/"), token: env("PORTIER_TOKEN", ""),
 		root: strings.TrimRight(env("PORTIER_ROOT", ""), "/"), stateFile: env("PORTIER_STATE", defaultState()),
-		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{},
+		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, off: map[string]bool{},
 		http: &http.Client{Timeout: 30 * time.Second}}
 	if a.url == "" || a.token == "" {
 		return errors.New("ustaw PORTIER_URL i PORTIER_TOKEN")
@@ -112,6 +113,7 @@ func runAgent() error {
 				}
 				a.save()
 			}
+			a.dropSkipped()
 		}
 		if !more && !sysMore {
 			time.Sleep(time.Second)
@@ -142,7 +144,30 @@ func (a *Agent) send(p *Payload) error {
 	if rs.StatusCode != 204 {
 		return errors.New(rs.Status)
 	}
+	if h := rs.Header.Get("X-Portier-Skip"); h != "" {
+		a.applySkip(parseSkipHeader(h))
+	}
 	return nil
+}
+
+// applySkip przestaje czytać źródła wyłączone w panelu. Pozycja w pliku
+// zostaje, więc po włączeniu czytanie ruszy od tego miejsca.
+func (a *Agent) applySkip(names []string) {
+	off := map[string]bool{}
+	for _, n := range names {
+		off[n] = true
+	}
+	a.off = off
+}
+
+func (a *Agent) dropSkipped() {
+	for k, t := range a.tails {
+		if a.off[t.src.name] {
+			log.Printf("Pomijam: %s", t.src.name)
+			t.f.Close()
+			delete(a.tails, k)
+		}
+	}
 }
 
 type savedState struct {
@@ -187,6 +212,9 @@ func (a *Agent) add(s source) {
 		return
 	}
 	if a.skip != nil && (a.skip.MatchString(s.name) || a.skip.MatchString(s.path)) {
+		return
+	}
+	if a.off[s.name] {
 		return
 	}
 	f, err := os.Open(s.path)
@@ -280,7 +308,7 @@ func (a *Agent) discoverDocker() {
 	}
 }
 
-var reWorth = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{1,4}:[0-9a-fA-F:]+:`)
+var reWorth = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){3,7}`) // co najmniej 3 dwukropki, bo godzina ma dwa
 
 // collect czyta nowe linie. Pozycję przesuwamy dopiero po potwierdzeniu serwera.
 func (a *Agent) collect(p *Payload) (more bool) {

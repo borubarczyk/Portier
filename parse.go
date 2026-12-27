@@ -25,9 +25,13 @@ var (
 	reNPM = regexp.MustCompile(`^\[([^\]]+)\] (?:\S+ (\S+) )?(\S+) - (\S+) (\S+) (\S+) "(.*?)" \[Client ([^\]]+)\] \[Length ([^\]]*)\] \[Gzip [^\]]*\] (?:\[Sent-to ([^\]]*)\] )?"(.*?)" "(.*)"`)
 	// format "combined", opcjonalnie poprzedzony nazwą hosta
 	reCombined = regexp.MustCompile(`^(?:([\w.-]+\.[\w.-]+?)(?::\d+)? )?([0-9a-fA-F.:]+) \S+ (.+?) \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?`)
-	reSyslog   = regexp.MustCompile(`^(?:<\d+>)?(?:1 )?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([\w./@()-]+?)(?:\[(\d+)\])?(?::| \S+ \S+ (?:-|\[.*?\])) ?(.*)$`)
-	rePri      = regexp.MustCompile(`^<\d+>`)
-	reANSI     = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
+	// HAProxy: adres:port [czas] wejście wyjście/serwer czasy kod bajty … "METODA ścieżka"
+	reHAProxy    = regexp.MustCompile(`^([0-9a-fA-F.:]+):\d+ \[(\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d)[.\d]*\] (\S+) (\S+)/(\S+) [-\d/+]+ (\d{3}) .*"(\S+) (\S+)[^"]*"$`)
+	reCrowdSec   = regexp.MustCompile(`\) (\S+) by ip (\S+) .*: (\S+) ban on Ip`)
+	reSyslog     = regexp.MustCompile(`^(?:<\d+>)?(?:1 )?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([\w./@()-]+?)(?:\[(\d+)\])?(?::| \S+ \S+ (?:-|\[.*?\])) ?(.*)$`)
+	reSyslogHead = regexp.MustCompile(`^(?:<\d+>)?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d (?:\S+ )?haproxy(?:\[\d+\])?: `)
+	rePri        = regexp.MustCompile(`^<\d+>`)
+	reANSI       = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
 	reAccepted   = regexp.MustCompile(`^Accepted (\S+) for (.*) from (\S+) port \d+(?: ssh2)?(?:: (.*))?$`)
 	reFailed     = regexp.MustCompile(`^(?:error: )?(?:Failed (\S+)|maximum authentication attempts exceeded) for (invalid user )?(.*) from (\S+) port \d+(?: ssh2.*)?$`)
@@ -116,6 +120,32 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 		return mk(e, "Dostęp WWW")
 	}
 
+	if i := reSyslogHead.FindStringIndex(s); true {
+		x := s
+		if i != nil {
+			x = s[i[1]:]
+		}
+		if m := reHAProxy.FindStringSubmatch(x); m != nil {
+			ip := cleanIP(m[1])
+			if ip == "" || (b.Source == "container" && isDockerIP(ip)) {
+				return nil, "HAProxy (ruch między kontenerami pominięty)"
+			}
+			e := &Event{Kind: "web", IP: ip, Target: strings.TrimSuffix(m[3], "~"), Method: m[7], Path: m[8]}
+			e.Status, _ = strconv.Atoi(m[6])
+			if t, err := time.ParseInLocation("02/Jan/2006:15:04:05", m[2], time.FixedZone("", tz)); err == nil {
+				e.Ts = t.UnixMilli()
+			}
+			return mk(e, "HAProxy")
+		}
+	}
+	if m := reCrowdSec.FindStringSubmatch(s); m != nil {
+		if ip := usableIP(m[2]); ip != "" {
+			return mk(&Event{Kind: "net", Service: "crowdsec", IP: ip, Outcome: "fail", Tag: "crowdsec", Text: "CrowdSec zablokował adres na " + m[3] + " za " + m[1]}, "CrowdSec")
+		}
+	}
+	if b.Source == "container" && strings.Contains(s, "/v1/") && strings.Contains(s, "bouncer") {
+		return nil, "CrowdSec (odpytywanie przez bouncery)"
+	}
 	body, ident, pid := s, "", ""
 	if m := reSyslog.FindStringSubmatch(s); m != nil {
 		body, ident, pid = m[5], m[3], m[4]

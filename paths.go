@@ -123,6 +123,10 @@ func (s *Server) paths(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	flt, err := s.st.newFilter(r)
+	if err != nil {
+		return nil, err
+	}
 	by, only := r.URL.Query().Get("by"), r.URL.Query().Get("src")
 	type info struct {
 		verdict string
@@ -179,6 +183,10 @@ func (s *Server) paths(r *http.Request) (any, error) {
 	for _, p := range rows {
 		// wszystkie źródła zostają w wyborze, filtr zawęża resztę
 		peer := look(p.IP).verdict
+		g := look(p.IP)
+		if !flt.row(&IPInfo{IP: p.IP, Verdict: g.verdict, Geo: g.geo, Private: isPrivate(p.IP)}, "", "", p.Src, p.Dst, p.SrcName, p.DstName, fmt.Sprint(p.Port)) {
+			continue
+		}
 		if only != "" && p.Src != only {
 			continue
 		}

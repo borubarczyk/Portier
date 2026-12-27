@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +58,6 @@ type Server struct {
 	auth     *Auth
 	token    string
 	demo     bool
-	home     []float64
 	ntfy     *Ntfy
 	mu       sync.Mutex
 	clients  map[chan []byte]bool
@@ -97,15 +98,9 @@ func runServer(demo bool) error {
 	if s.token == "" {
 		s.token = st.KV("token", func() string { return randHex(24) })
 	}
-	if f := strings.Split(env("PORTIER_HOME", ""), ","); len(f) == 2 {
-		a, e1 := strconv.ParseFloat(strings.TrimSpace(f[0]), 64)
-		b, e2 := strconv.ParseFloat(strings.TrimSpace(f[1]), 64)
-		if e1 == nil && e2 == nil {
-			s.home = []float64{a, b}
-		}
-	}
-	if demo && s.home == nil {
-		s.home = []float64{52.23, 21.01}
+	if g := *cfg(); demo && g.Home == "" {
+		g.Home = "52.23,21.01"
+		general.Store(&g)
 	}
 	if s.ntfy, err = NewNtfy(st); err != nil {
 		return err
@@ -116,11 +111,7 @@ func runServer(demo bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	days, err := strconv.Atoi(env("PORTIER_DAYS", "30"))
-	if err != nil || days < 1 {
-		return fmt.Errorf("PORTIER_DAYS musi być liczbą dni większą od zera")
-	}
-	retention := time.Duration(days) * 24 * time.Hour
+	retention := func() time.Duration { return time.Duration(cfg().Days) * 24 * time.Hour }
 	if demo {
 		go runDemo(ctx, st, book)
 		go st.net.demo(ctx)
@@ -158,10 +149,10 @@ func runServer(demo bool) error {
 			case <-ctx.Done():
 				return
 			case <-time.After(20 * time.Second):
-				if err := st.Flush(retention); err != nil {
+				if err := st.Flush(retention()); err != nil {
 					log.Println("zapis:", err)
 				}
-				if err := st.net.Save(st, time.Now().Add(-retention).UnixMilli()); err != nil {
+				if err := st.net.Save(st, time.Now().Add(-retention()).UnixMilli()); err != nil {
 					log.Println("zapis ruchu:", err)
 				}
 				if err := book.reload(); err != nil {
@@ -178,10 +169,10 @@ func runServer(demo bool) error {
 	}()
 	log.Println("Portier słucha na", addr)
 	err = srv.ListenAndServe()
-	if ferr := st.Flush(retention); ferr != nil {
+	if ferr := st.Flush(retention()); ferr != nil {
 		log.Println("zapis:", ferr)
 	}
-	if ferr := st.net.Save(st, time.Now().Add(-retention).UnixMilli()); ferr != nil {
+	if ferr := st.net.Save(st, time.Now().Add(-retention()).UnixMilli()); ferr != nil {
 		log.Println("zapis ruchu:", ferr)
 	}
 	st.db.Close()
@@ -260,16 +251,72 @@ func (s *Server) routes() http.Handler {
 	}
 	api("GET /api/state", s.state)
 	api("GET /api/timeline", s.timeline)
-	api("GET /api/ips", func(r *http.Request) (any, error) { return s.st.IPs(since(r)), nil })
+	api("GET /api/ips", func(r *http.Request) (any, error) {
+		f, err := s.st.newFilter(r)
+		if err != nil {
+			return nil, err
+		}
+		return f.list()
+	})
+	api("GET /api/events", s.eventList)
+	api("GET /api/event", s.event)
+	api("GET /api/entity", s.entity)
+	api("GET /api/graph", s.graph)
+	api("GET /api/alerts", s.alertList)
+	api("GET /api/alert", s.alertOne)
+	api("GET /api/source", s.sourceOne)
+	api("GET /api/facets", func(r *http.Request) (any, error) {
+		f, err := s.st.newFilter(r)
+		if err != nil {
+			return nil, err
+		}
+		return f.facets(r.URL.Query().Get("field"), strings.TrimSpace(r.URL.Query().Get("s")))
+	})
+	api("GET /api/about", func(*http.Request) (any, error) {
+		return map[string]any{"version": version, "started": s.st.started.UnixMilli(), "demo": s.demo}, nil
+	})
+	admin("GET /api/system", func(r *http.Request, _ *Session) (any, error) { return s.system(r.URL.Query().Get("fresh") == "1") })
+	admin("POST /api/system/vacuum", func(*http.Request, *Session) (any, error) { return "ok", s.st.Vacuum() })
+	admin("GET /api/general", func(*http.Request, *Session) (any, error) { return cfg(), nil })
+	admin("POST /api/general", func(r *http.Request, _ *Session) (any, error) {
+		var g General
+		if err := decode(r, &g); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.SaveGeneral(g)
+	})
+	admin("POST /api/source", func(r *http.Request, _ *Session) (any, error) {
+		var in struct {
+			Agent, Name string
+			Skip        bool
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.setSkipped(in.Agent, in.Name, in.Skip)
+	})
 	api("GET /api/ip", s.ip)
 	api("GET /api/logins", s.loginList)
 	api("GET /api/web", s.web)
 	api("GET /api/net", s.netState)
 	api("GET /api/paths", s.paths)
-	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
+	api("GET /api/conns", func(r *http.Request) (any, error) {
+		f, err := s.st.newFilter(r)
+		if err != nil {
+			return nil, err
+		}
+		out := []OpenConn{}
+		for _, c := range s.st.OpenConns() {
+			i := IPInfo{IP: c.IP, Name: c.Name, Verdict: c.Verdict, Private: c.Private, Geo: c.Geo}
+			if f.row(&i, c.Agent, orHost(c.Container, c.Proc), c.Proc, fmt.Sprint(c.Port)) {
+				out = append(out, c)
+			}
+		}
+		return out, nil
+	})
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {
-		a, b := s.st.Sources()
+		a, b := s.st.sourceViews()
 		out := map[string]any{"sources": a, "agents": b}
 		if x.Role == roleAdmin {
 			t, err := s.st.Tokens()
@@ -288,13 +335,17 @@ func (s *Server) routes() http.Handler {
 		return "ok", s.book.Put(a)
 	})
 	admin("DELETE /api/addresses", func(r *http.Request, _ *Session) (any, error) { return "ok", s.book.Delete(r.URL.Query().Get("ip")) })
-	admin("POST /api/ack", func(r *http.Request, _ *Session) (any, error) {
-		id := r.URL.Query().Get("id")
-		q := `UPDATE alerts SET ack=1 WHERE id=?`
-		if id == "all" {
-			q = `UPDATE alerts SET ack=1 WHERE ?='all'`
+	admin("POST /api/ack", func(r *http.Request, x *Session) (any, error) {
+		id, now := r.URL.Query().Get("id"), time.Now().UnixMilli()
+		var err error
+		switch {
+		case id == "all":
+			_, err = s.st.db.Exec(`UPDATE alerts SET ack=1,ack_by=?,ack_ts=? WHERE ack=0`, x.Name, now)
+		case r.URL.Query().Get("undo") == "1":
+			_, err = s.st.db.Exec(`UPDATE alerts SET ack=0,ack_by='',ack_ts=0 WHERE id=?`, id)
+		default:
+			_, err = s.st.db.Exec(`UPDATE alerts SET ack=1,ack_by=?,ack_ts=? WHERE id=?`, x.Name, now, id)
 		}
-		_, err := s.st.db.Exec(q, id)
 		return "ok", err
 	})
 	m.HandleFunc("GET /api/options", func(w http.ResponseWriter, r *http.Request) {
@@ -494,6 +545,10 @@ func (s *Server) routes() http.Handler {
 }
 
 func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
+	if s.st.busy.Load() { // porządkowanie bazy: agent ponowi za chwilę
+		w.WriteHeader(503)
+		return
+	}
 	own, ok := s.agentAuth(r)
 	if !ok {
 		w.WriteHeader(401)
@@ -517,6 +572,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
+	w.Header().Set("X-Portier-Skip", skipHeader(s.st.skipFor(p.Agent)))
 	w.WriteHeader(204)
 }
 
@@ -647,20 +703,36 @@ func (s *Server) tile(w http.ResponseWriter, r *http.Request) {
 		"zalogowani": v["logins_ok"], "nieudane": v["logins_fail"], "nowe_urzadzenia": fresh}, err)
 }
 
-func (s *Server) state(r *http.Request) (any, error) { return s.stateSince(since(r)) }
+func (s *Server) state(r *http.Request) (any, error) {
+	f, err := s.st.newFilter(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.stateFor(f)
+}
 
 func (s *Server) stateSince(from int64) (map[string]any, error) {
-	ips := s.st.IPs(from)
+	return s.stateFor(&Filter{st: s.st, from: from})
+}
+
+// stateFor: liczby i listy podlegają filtrowi, ale nagłówek i alarmy nie.
+// Filtr nie może sprawić, że panel ogłosi spokój w czasie ataku.
+func (s *Server) stateFor(f *Filter) (map[string]any, error) {
+	ips, err := f.list()
+	if err != nil {
+		return nil, err
+	}
+	w, wargs := f.where()
 	alerts, err := s.st.Alerts()
 	if err != nil {
 		return nil, err
 	}
-	feed, err := s.st.Events("ts>=?", 150, from)
+	feed, err := s.st.Events(w, 150, wargs...)
 	if err != nil {
 		return nil, err
 	}
 	var okN, failN, web int
-	err = s.st.db.QueryRow(`SELECT COALESCE(SUM(kind='login' AND outcome='ok'),0),COALESCE(SUM(kind='login' AND outcome='fail'),0),COALESCE(SUM(status>0 AND path!='' AND kind IN('web','login')),0) FROM events WHERE ts>=?`, from).Scan(&okN, &failN, &web)
+	err = s.st.db.QueryRow(`SELECT COALESCE(SUM(kind='login' AND outcome='ok'),0),COALESCE(SUM(kind='login' AND outcome='fail'),0),COALESCE(SUM(status>0 AND kind IN('web','login')),0) FROM events WHERE `+w, wargs...).Scan(&okN, &failN, &web)
 	if err != nil {
 		return nil, err
 	}
@@ -670,14 +742,16 @@ func (s *Server) stateSince(from int64) (map[string]any, error) {
 	points := []map[string]any{}
 	for _, i := range ips {
 		count[i.Verdict]++
-		if i.Verdict == "attack" && now-i.Last < 10*60000 {
-			nowAttack++
-		}
 		if !i.Private && !i.Labelled && i.Name == "" {
 			unknown++
 		}
 		if (i.Geo.Lat != 0 || i.Geo.Lon != 0) && len(points) < 3000 {
 			points = append(points, map[string]any{"ip": i.IP, "lat": i.Geo.Lat, "lon": i.Geo.Lon, "v": i.Verdict, "last": i.Last, "name": i.Name, "city": i.Geo.City, "cc": i.Geo.CC})
+		}
+	}
+	for _, i := range f.allIPs() {
+		if i.Verdict == "attack" && now-i.Last < 10*60000 {
+			nowAttack++
 		}
 	}
 	critical := 0
@@ -686,14 +760,14 @@ func (s *Server) stateSince(from int64) (map[string]any, error) {
 			critical++
 		}
 	}
-	mood, head := "calm", "Spokój przy drzwiach"
+	mood, head := "calm", "Brak aktywnych zagrożeń"
 	switch {
 	case critical > 0:
-		mood, head = "alarm", "Sprawdź to teraz"
+		mood, head = "alarm", "Wymagana reakcja"
 	case nowAttack > 0:
-		mood, head = "busy", "Ktoś się dobija"
+		mood, head = "busy", "Wykryto próby ataku"
 	case len(alerts) > 0:
-		mood, head = "busy", "Rzuć na to okiem"
+		mood, head = "busy", "Alarmy do sprawdzenia"
 	}
 	var sub []string
 	if nowAttack > 0 {
@@ -703,14 +777,14 @@ func (s *Server) stateSince(from int64) (map[string]any, error) {
 		}
 		sub = append(sub, t+".")
 	}
-	if len(ips) == 0 {
-		head, sub = "Czekam na pierwsze dane", []string{"Podłącz agenta lub skieruj tu syslog w zakładce Źródła."}
+	if len(f.allIPs()) == 0 {
+		head, sub = "Czekam na pierwsze dane", []string{"Dodaj maszynę w Ustawieniach albo skieruj tu syslog."}
 	} else {
 		sub = append(sub, fmt.Sprintf("%s, w tym %s.", plural(len(ips), "adres w tym okresie", "adresy w tym okresie", "adresów w tym okresie"), plural(unknown, "nieznany", "nieznane", "nieznanych")))
 		sub = append(sub, fmt.Sprintf("Logowania: %s, %s.", plural(okN, "udane", "udane", "udanych"), plural(failN, "nieudane", "nieudane", "nieudanych")))
 	}
 	return map[string]any{"mood": mood, "head": head, "sub": strings.Join(sub, " "), "alerts": alerts, "feed": feed, "points": points,
-		"counts": count, "logins_ok": okN, "logins_fail": failN, "web": web, "home": s.home, "demo": s.demo, "geo": s.st.geo.Ready()}, nil
+		"counts": count, "logins_ok": okN, "logins_fail": failN, "web": web, "home": cfg().point(), "demo": s.demo, "geo": s.st.geo.Ready()}, nil
 }
 
 func (s *Server) timeline(r *http.Request) (any, error) {
@@ -718,12 +792,16 @@ func (s *Server) timeline(r *http.Request) (any, error) {
 	from := since(r)
 	const buckets = 96
 	step := int64(h) * 3600000 / buckets
-	args := []any{from, step, from}
-	where := ""
-	if ip := r.URL.Query().Get("ip"); ip != "" {
-		where, args = " AND ip=?", append(args, ip)
+	f, err := s.st.newFilter(r)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := s.st.db.Query(`SELECT ip,(ts-?)/? b,COUNT(*),MAX(sev),SUM(kind='login') FROM events WHERE ts>=? AND ip!=''`+where+` GROUP BY ip,b`, args...)
+	f.from = from
+	where, wargs := f.where()
+	if ip := r.URL.Query().Get("ip"); ip != "" {
+		where, wargs = "ts>=? AND ip=?", []any{from, ip}
+	}
+	rows, err := s.st.db.Query(`SELECT ip,(ts-?)/? b,COUNT(*),MAX(sev),SUM(kind='login') FROM events WHERE ip!='' AND `+where+` GROUP BY ip,b`, append([]any{from, step}, wargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +835,19 @@ func (s *Server) timeline(r *http.Request) (any, error) {
 		l.Info = s.st.IP(l.IP)
 		out = append(out, l)
 	}
-	return map[string]any{"from": from, "step": step, "buckets": buckets, "lanes": out}, nil
+	total := len(out)
+	recent := func(a, b *lane) int { return cmp.Compare(b.Info.Last, a.Info.Last) }
+	rank := map[string]int{"attack": 0, "watch": 1, "normal": 2, "known": 3}
+	slices.SortFunc(out, func(a, b *lane) int {
+		return cmp.Or(cmp.Compare(rank[a.Info.Verdict], rank[b.Info.Verdict]), recent(a, b))
+	})
+	if r.URL.Query().Get("short") == "1" && total > 40 { // skrót: najgroźniejsi i najświeżsi
+		rest := out[20:]
+		slices.SortFunc(rest, recent)
+		out = append(out[:20:20], rest[:20]...)
+	}
+	out = out[:min(len(out), 500)]
+	return map[string]any{"from": from, "step": step, "buckets": buckets, "lanes": out, "total": total}, nil
 }
 
 func (s *Server) ip(r *http.Request) (any, error) {
@@ -819,12 +909,16 @@ func (s *Server) ip(r *http.Request) (any, error) {
 	if err := s.st.db.QueryRow(`SELECT COALESCE(MAX(d),0),COALESCE(MAX(u),0) FROM (SELECT SUM(CASE WHEN inip=?1 THEN down ELSE up END) d,SUM(CASE WHEN inip=?1 THEN up ELSE down END) u FROM netflow WHERE (inip=?1 OR peer=?1) AND hour>=?2 GROUP BY agent)`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
 		return nil, err
 	}
-	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
+	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "why": s.st.why(ip), "half": cfg().Fade, "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
 }
 
 func (s *Server) loginList(r *http.Request) (any, error) {
-	from := since(r)
-	rows, err := s.st.db.Query(`SELECT user,service,SUM(outcome='ok'),SUM(outcome='fail'),COUNT(DISTINCT ip),MAX(ts) FROM events WHERE kind='login' AND user!='' AND ts>=? GROUP BY user,service ORDER BY SUM(outcome='ok')>0 DESC,COUNT(*) DESC LIMIT 200`, from)
+	f, err := s.st.newFilter(r)
+	if err != nil {
+		return nil, err
+	}
+	w, args := f.where()
+	rows, err := s.st.db.Query(`SELECT user,service,SUM(outcome='ok'),SUM(outcome='fail'),COUNT(DISTINCT ip),MAX(ts) FROM events WHERE kind='login' AND user!='' AND `+w+` GROUP BY user,service ORDER BY SUM(outcome='ok')>0 DESC,COUNT(*) DESC LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -837,15 +931,15 @@ func (s *Server) loginList(r *http.Request) (any, error) {
 		if err := rows.Scan(&u, &sv, &ok, &fail, &ips, &last); err != nil {
 			return nil, err
 		}
-		acc = append(acc, map[string]any{"user": u, "service": serviceLabel(sv), "ok": ok, "fail": fail, "ips": ips, "last": last})
+		acc = append(acc, map[string]any{"user": u, "service": serviceLabel(sv), "key": sv, "ok": ok, "fail": fail, "ips": ips, "last": last})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	good, err := s.st.Events("((kind='login' AND outcome!='fail') OR kind='sudo' OR kind='logout') AND ts>=?", 200, from)
+	good, err := s.st.Events("((kind='login' AND outcome!='fail') OR kind='sudo' OR kind='logout') AND "+w, 200, args...)
 	if err != nil {
 		return nil, err
 	}
-	bad, err := s.st.Events("kind='login' AND outcome='fail' AND ts>=?", 200, from)
+	bad, err := s.st.Events("kind='login' AND outcome='fail' AND "+w, 200, args...)
 	return map[string]any{"accounts": acc, "good": good, "bad": bad}, err
 }
