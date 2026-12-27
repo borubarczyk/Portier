@@ -410,3 +410,34 @@ func TestOIDC(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestNtopng(t *testing.T) {
+	n := &NetLive{}
+	t0 := time.Now()
+	parse := func(x string) (m map[string]any) {
+		if err := json.Unmarshal([]byte(x), &m); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for i, b := range []string{"1000", "4000"} {
+		if err := n.iface(parse(`{"bytes":`+b+`,"throughput":{"download":{"bps":30},"upload":{"bps":10}}}`), t0.Add(time.Duration(i)*3*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(n.series) != 1 || n.series[0][1] != 6000 || n.series[0][2] != 2000 { // 3000 B w 3 s = 8000 b/s
+		t.Fatalf("%v", n.series)
+	}
+	for i, b := range []string{"100", "400"} {
+		f := parse(`{"d":[{"client":{"ip":"192.168.1.4","port":5000},"server":{"ip":"203.0.113.9","port":443},"protocol":{"l4":"TCP","l7":"TLS"},"bytes":` + b + `}]}`)
+		if err := n.setFlows(f["d"].([]any), t0.Add(time.Duration(i)*3*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(n.flows) != 1 || n.flows[0].Bps != 800 || n.flows[0].App != "TLS" || n.flows[0].Port != 443 {
+		t.Fatalf("%+v", n.flows)
+	}
+	if n.setFlows([]any{map[string]any{"obce": 1.0}}, t0) == nil || n.iface(map[string]any{}, t0) == nil {
+		t.Fatal("nieznany format musi dać czytelny błąd")
+	}
+}

@@ -50,6 +50,7 @@ type Server struct {
 	st      *Store
 	book    *Book
 	auth    *Auth
+	net     *NetLive
 	token   string
 	demo    bool
 	home    []float64
@@ -84,7 +85,7 @@ func runServer(demo bool) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
+	s := &Server{net: &NetLive{}, st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
 	}
@@ -116,6 +117,7 @@ func runServer(demo bool) error {
 	retention := time.Duration(days) * 24 * time.Hour
 	if demo {
 		go runDemo(ctx, st, book)
+		go s.net.demo(ctx)
 	} else {
 		if a := env("PORTIER_SYSLOG", ":5514"); a != "off" {
 			if err := listenSyslog(ctx, a, st); err != nil {
@@ -123,6 +125,7 @@ func runServer(demo bool) error {
 			}
 		}
 		go pollUnifi(ctx, st, book)
+		go s.net.run(ctx)
 	}
 	go func() {
 		for {
@@ -229,6 +232,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/ip", s.ip)
 	api("GET /api/logins", s.loginList)
 	api("GET /api/web", s.web)
+	api("GET /api/net", s.netState)
 	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {

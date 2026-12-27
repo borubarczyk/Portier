@@ -2,7 +2,7 @@
 
 Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co. Opisuje to po polsku, zamiast pokazywać surowe logi.
 
-Zobacz bez instalowania czegokolwiek na serwerach (dane zmyślone, hasło `demo`):
+Zobacz bez instalowania czegokolwiek na serwerach (dane zmyślone, login `admin`, hasło `demo`):
 
 ```sh
 docker build -t portier .
@@ -39,6 +39,18 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 | Połączenia TCP | kto jest podłączony teraz i który program łączy się na zewnątrz |
 
 W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”.
+
+## Kto może wejść do panelu
+
+Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia adresów, nie widzi tokenu agentów ani kont).
+
+- **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin po kliknięciu swojej nazwy w rogu.
+- **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
+- **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
+
+## Ruch na żywo z ntopng
+
+Wpisz `NTOPNG_URL` i `NTOPNG_TOKEN` w `.env`. Zakładka „Ruch” pokaże wtedy prędkość oraz kto z kim rozmawia, z nazwami z Twojej książki adresowej. Jeśli wykres jest pusty, sprawdź numer interfejsu (`NTOPNG_IFID`) w ntopng.
 
 ## Kody odpowiedzi
 
