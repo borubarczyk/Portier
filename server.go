@@ -123,6 +123,11 @@ func runServer(demo bool) error {
 				return fmt.Errorf("syslog: %w", err)
 			}
 		}
+		if a := env("PORTIER_NETFLOW", ":2055"); a != "off" {
+			if err := listenNetFlow(ctx, a, st); err != nil {
+				return fmt.Errorf("netflow: %w", err)
+			}
+		}
 		go pollUnifi(ctx, st, book)
 	}
 	go func() {

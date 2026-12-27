@@ -9,6 +9,7 @@ services:
       - "8099:8099"
       - "5514:5514/udp"
       - "5514:5514/tcp"
+      - "2055:2055/udp"
     volumes:
       - ./data:/data
       - /etc/localtime:/etc/localtime:ro

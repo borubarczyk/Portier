@@ -72,8 +72,19 @@ Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia 
 Zakładka „Ruch” pokazuje prędkość na żywo, wykres **skąd dokąd** płyną dane i ile zużyło każde urządzenie. Mierzy to agent na Linuksie.
 
 - **Wykres skąd dokąd:** teraz albo z wybranego okresu, z podziałem na adresy docelowe, strony lub kraje. Im grubsza wstęga, tym więcej danych. Czerwone prowadzą do adresów, które wcześniej atakowały. Kliknij źródło, żeby zostawić tylko je.
-- **Domyślnie** widać ruch maszyny, na której działa agent.
-- **Cała sieć:** ustaw na przełączniku port lustrzany (w UniFi „port mirroring”) skierowany do wolnej karty serwera i wpisz jej nazwę w `PORTIER_NET`.
+
+Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Maszyna”):
+
+| Sposób | Co widać | Co trzeba zrobić |
+|---|---|---|
+| Agent, domyślnie | tylko maszynę, na której działa | nic |
+| NetFlow z routera | ruch przechodzący przez router, czyli całą sieć z internetem | włączyć eksport w routerze |
+| Port lustrzany | wszystko, co skopiuje przełącznik | osobna karta sieciowa i jej nazwa w `PORTIER_NET` |
+
+**NetFlow w UniFi (np. UCG Max):** Settings → CyberSecure → Traffic Logging → NetFlow (IPFIX). Adres Portiera, port 2055, wersja 10, próbkowanie wyłączone. Skróć „Timeout”, np. do 1 minuty, bo o tyle spóźnia się obraz. Według Ubiquiti ta funkcja wymaga pamięci (SSD) w bramie. Nazwy menu zależą od wersji.
+
+- **IPv6:** jeśli masz je w domu, wpisz swój prefiks w `PORTIER_LAN`. Bez tego ruch IPv6 z routera nie będzie policzony.
+- **NetFlow a agent:** router podaje adresy i ilość danych, bez nazw stron. Nazwy pojawią się, jeśli agent działa na serwerze z AdGuard, bo widzi tam odpowiedzi DNS.
 - **Prywatność:** agent czyta nagłówki pakietów i nazwy domen z DNS oraz TLS. Treści nie zapisuje.
 - **Windows** wymagałby dodatkowego sterownika, więc tam jest tylko lista połączeń.
 - Portier nie rozpoznaje setek protokołów jak ntopng, tylko nazwy domen i typowe porty.

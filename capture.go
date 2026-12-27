@@ -79,7 +79,7 @@ func (m *Meter) setOwn(ips []string) {
 }
 
 func (m *Meter) inside(a netip.Addr) bool {
-	return m.own[a] || a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
+	return m.own[a] || privateAddr(a)
 }
 
 // packet przyjmuje pakiet od nagłówka IP. b może być ucięty.

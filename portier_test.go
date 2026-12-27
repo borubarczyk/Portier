@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -550,5 +551,94 @@ func TestMeter(t *testing.T) {
 	v, err := srv.netState(httptest.NewRequest("GET", "/api/net?agent=srv", nil))
 	if err != nil || v.(map[string]any)["agent"] != "srv" {
 		t.Fatalf("%v %+v", err, v)
+	}
+}
+
+func be(n int, v uint64) []byte {
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, v)
+	return b[8-n:]
+}
+
+// ipfix składa pakiet IPFIX: opcjonalny szablon i rekordy danych.
+func ipfix(tpl bool, recs ...[]byte) []byte {
+	var sets []byte
+	set := func(id uint64, body []byte) {
+		sets = append(append(append(sets, be(2, id)...), be(2, uint64(len(body)+4))...), body...)
+	}
+	if tpl {
+		t := append(be(2, 256), be(2, 9)...)
+		for _, f := range [][2]uint64{{8, 4}, {12, 4}, {7, 2}, {11, 2}, {4, 1}, {1, 8}, {152, 8}, {153, 8}, {226, 4}} {
+			t = append(append(t, be(2, f[0])...), be(2, f[1])...)
+		}
+		set(2, t)
+	}
+	set(256, bytes.Join(recs, nil))
+	h := append(append(be(2, 10), be(2, uint64(16+len(sets)))...), make([]byte, 12)...)
+	return append(h, sets...)
+}
+
+func nfRec(src, dst string, sp, dp, size, ms uint64, nat string) []byte {
+	a, b, c := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4(), netip.MustParseAddr(nat).As4()
+	return bytes.Join([][]byte{a[:], b[:], be(2, sp), be(2, dp), {6}, be(8, size), be(8, 1000000), be(8, 1000000+ms), c[:]}, nil)
+}
+
+func TestNetFlow(t *testing.T) {
+	st := testStore(t)
+	n := &NetFlowIn{exp: map[string]*exporter{}}
+	now := time.Now()
+	down := nfRec("203.0.113.9", "192.168.1.4", 443, 50000, 100000, 30000, "0.0.0.0") // 100 kB w 30 s
+	n.packet("192.168.1.1", ipfix(false, down), now)
+	if e := n.exp["192.168.1.1"]; e.records != 0 || !strings.Contains(e.err, "czekam") {
+		t.Fatalf("bez szablonu: %+v", e)
+	}
+	n.packet("192.168.1.1", ipfix(true, down,
+		nfRec("203.0.113.9", "198.51.100.1", 443, 50000, 100000, 30000, "192.168.1.4"), // to samo od strony WAN, z NAT
+		nfRec("203.0.113.9", "198.51.100.1", 443, 50000, 100000, 30000, "0.0.0.0"),     // to samo bez informacji o NAT
+		nfRec("192.168.1.4", "203.0.113.9", 50000, 443, 5000, 30000, "0.0.0.0"),
+		nfRec("198.51.100.4", "192.168.1.5", 41000, 22, 700, 0, "0.0.0.0")), now)
+	e := n.exp["192.168.1.1"]
+	if e.records != 3 {
+		t.Fatalf("policzono %d rozmów, miały być 3", e.records)
+	}
+	s := e.tick()
+	if s.Down != 10000+700 || s.Up != 500 {
+		t.Fatalf("pierwsze 3 s: %d %d", s.Down, s.Up)
+	}
+	for _, f := range s.Flows {
+		if f.Port == 22 && (!f.Served || f.In != "192.168.1.5") || f.Port == 443 && (f.Served || f.In != "192.168.1.4" || f.Down != 10000) {
+			t.Fatalf("%+v", f)
+		}
+	}
+	total := s.Down + s.Up
+	for i := 0; i < 20; i++ {
+		x := e.tick()
+		total += x.Down + x.Up
+	}
+	if total != 100000+5000+700 || len(e.pending) != 0 {
+		t.Fatalf("zgubione bajty: %d", total)
+	}
+	n.flush(st, now)
+	srv := &Server{st: st, book: st.book}
+	st.net.Add("srv", &NetSample{Iface: "eth0", Secs: 3, Down: 1 << 40}, now)
+	if v, _ := srv.netState(httptest.NewRequest("GET", "/api/net", nil)); v.(map[string]any)["agent"] != "192.168.1.1 (NetFlow)" {
+		t.Fatalf("%+v", v)
+	}
+	good := ipfix(true, down)
+	for i := range good { // śmieci z sieci
+		n.packet("192.168.1.1", good[:i], now)
+		x := append([]byte(nil), good...)
+		x[i] ^= 0xff
+		n.packet("192.168.1.1", x, now)
+	}
+	v5 := append(append(be(2, 5), be(2, 1)...), make([]byte, 20)...)
+	r := make([]byte, 48)
+	copy(r, []byte{192, 168, 1, 4, 203, 0, 113, 9})
+	copy(r[20:], be(4, 900))
+	copy(r[32:], append(be(2, 50000), be(2, 443)...))
+	r[38] = 6
+	n.packet("192.168.1.2", append(v5, r...), now)
+	if s := n.exp["192.168.1.2"].tick(); s.Up != 900 || s.Iface != "NetFlow v5" {
+		t.Fatalf("%+v", s)
 	}
 }

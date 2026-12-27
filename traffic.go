@@ -166,8 +166,12 @@ func (s *Server) netState(r *http.Request) (any, error) {
 			continue
 		}
 		names = append(names, name)
-		if c := len(a.series); c > 0 { // domyślnie maszyna z największym ruchem
-			if v := a.series[c-1][1] + a.series[c-1][2]; v > best {
+		if c := len(a.series); c > 0 { // domyślnie router, a bez niego maszyna z największym ruchem
+			v := a.series[c-1][1] + a.series[c-1][2]
+			if strings.HasSuffix(name, "(NetFlow)") { // router widzi całą sieć, więc ma pierwszeństwo
+				v += 1e15
+			}
+			if v > best {
 				best, pick = v, name
 			}
 		} else if pick == "" {

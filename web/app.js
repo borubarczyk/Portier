@@ -355,7 +355,7 @@ let netAgent = ''
 const size = b => { const u = ['B', 'kB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1000 && i < 4) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < 10 && i ? 1 : 0 })} ${u[i]}` }
 const rate = b => { const u = ['b/s', 'kb/s', 'Mb/s', 'Gb/s']; let i = 0; while (b >= 1000 && i < 3) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < 10 && i ? 1 : 0 })} ${u[i]}` }
 function netPanel(d) {
-  if (!d.agents.length) return h('section', { class: 'panel' }, empty('Ruch pokaże się tu, gdy zgłosi się agent na Linuksie. Dodasz go w zakładce Źródła.'))
+  if (!d.agents.length) return h('section', { class: 'panel' }, empty('Ruch pokaże się tu, gdy zgłosi się agent na Linuksie albo router wyśle NetFlow. Jedno i drugie dodasz w zakładce Źródła.'))
   if (d.error) return h('section', { class: 'panel' }, empty(`${d.agent}: ${d.error}.`))
   const p = d.series, last = p[p.length - 1]
   if (p.length < 2) return h('section', { class: 'panel' }, empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.'))
@@ -454,6 +454,7 @@ function sankey(d, amount) {
 let cf = 'ext'
 async function viewConns(ok) {
   const [all, net] = await Promise.all([api('conns'), api(`net?h=${hrs}&agent=${encodeURIComponent(netAgent)}`)])
+  netAgent ||= net.agent
   const pk = `paths?h=${hrs}&agent=${encodeURIComponent(net.agent)}&live=${pathLive ? 1 : 0}&by=${pathBy}&src=${encodeURIComponent(pathSrc)}`
   if (net.agents.length && (pathLive || paths?.key !== pk || Date.now() - paths.at > 15000)) paths = { ...await api(pk), key: pk, at: Date.now() }
   if (!ok()) return
@@ -479,7 +480,7 @@ async function viewSources(ok) {
     h('div', {}, h('button', { class: 'btn', onclick: guard(async () => { if (!navigator.clipboard) throw new Error('Skopiuj ręcznie: kopiowanie wymaga HTTPS'); await navigator.clipboard.writeText(c); toast('Skopiowano') }) }, 'Kopiuj')))
   main.replaceChildren(head('Źródła', 'Skąd Portier wie, co się dzieje. Nierozpoznane linie też tu widać, żeby nic nie ginęło po cichu.'),
     h('section', { class: 'panel' }, d.agents.length ? table([
-      { t: 'Maszyna', f: a => h('b', {}, a.name) }, { t: 'Rodzaj', f: a => ({ linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API' })[a.os] || a.os }, { t: 'Stan', f: a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : now - a.last < 60000 ? 'Działa' : h('b', {}, 'Milczy') }, { t: 'Ostatnio', f: a => when(a.last) }
+      { t: 'Maszyna', f: a => h('b', {}, a.name) }, { t: 'Rodzaj', f: a => ({ linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API', netflow: 'NetFlow' })[a.os] || a.os }, { t: 'Stan', f: a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : a.os === 'netflow' && now - a.last < 600000 ? 'Działa' : now - a.last < 60000 ? 'Działa' : h('b', {}, 'Milczy') }, { t: 'Ostatnio', f: a => when(a.last) }
     ], d.agents) : empty('Żadna maszyna jeszcze się nie zgłosiła. Dodaj pierwszą poniżej.')),
     d.sources.length ? h('section', { class: 'panel', style: 'margin-top:18px' }, table([
       { t: 'Źródło', f: x => h('span', { class: 'cellname' }, h('b', {}, x.name), h('small', {}, x.agent)) }, { t: 'Rozpoznane jako', f: x => x.format || 'Nic o dostępie' }, { t: 'Linie', r: 1, l: 'linie', f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', f: x => nf.format(x.events) },
@@ -488,7 +489,7 @@ async function viewSources(ok) {
     admin() ? h('div', { class: 'two' },
       h('section', { class: 'panel pad' }, cmd('Dodaj Linuksa', `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${d.token}`, 'SSH, sudo, nginx, kontenery Dockera i otwarte połączenia. Agent znajdzie je sam.')),
       h('section', { class: 'panel pad' }, cmd('Dodaj Windows Server', `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${d.token}`, 'RDP, SSH, nieudane logowania i połączenia. Uruchom w PowerShellu jako administrator.')),
-      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'))),
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'), h('li', {}, `Chcesz widzieć ruch całej sieci? Włącz NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging: adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`))),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
   onLive = null
 }

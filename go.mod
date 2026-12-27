@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/pquerna/otp v1.5.0
 	golang.org/x/crypto v0.62.0

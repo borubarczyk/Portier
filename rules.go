@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 type rule struct {
@@ -56,8 +58,37 @@ func tagName(t string) string {
 
 func isPrivate(ip string) bool {
 	a, err := netip.ParseAddr(ip)
-	return err == nil && (a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || cgnat.Contains(a))
+	return err == nil && (a.IsLoopback() || privateAddr(a))
 }
+
+// privateAddr: adres z Twojej sieci, także z publicznych zakresów w PORTIER_LAN.
+func privateAddr(a netip.Addr) bool {
+	if !a.IsValid() {
+		return false
+	}
+	for _, p := range ownLAN() {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnat.Contains(a)
+}
+
+// W IPv6 urządzenia domowe mają adresy publiczne, więc trzeba podać swój zakres.
+var ownLAN = sync.OnceValue(func() (out []netip.Prefix) {
+	for _, s := range strings.Split(env("PORTIER_LAN", ""), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := parsePrefix(s)
+		if err != nil {
+			log.Printf("PORTIER_LAN: %s: %v", s, err)
+			continue
+		}
+		out = append(out, p)
+	}
+	return
+})
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 var dockerNet = netip.MustParsePrefix("172.16.0.0/12")
