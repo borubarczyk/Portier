@@ -193,4 +193,4 @@ export const openReport = () => open('Raport', 'raport', async () => {
     h('p', { class: 'soft' }, !ntfy ? 'Żeby dostawać raport na telefon, podłącz ntfy w Ustawieniach.' : at === 'off' ? 'Codzienne wysyłanie jest wyłączone.' : `Codziennie o ${at} trafia na ntfy.`),
     ntfy && admin() ? btn('Wyślij teraz', guard(async () => { await post('report'); toast('Wysłano na ntfy') }), 'main') : null]
 })
-export { open, part, fact, facts, ans } // klocki dla widoków, które mają własny plik
+export { ans } // klocek dla widoków, które mają własny plik
