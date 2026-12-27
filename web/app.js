@@ -288,7 +288,7 @@ function devicePanel({ devices: l, learning }) {
       { t: 'Stan', f: d => d.known ? 'Znane' : h('b', { class: 'v' }, mark('watch'), 'Nowe') }, { t: 'Producent', f: d => d.vendor || (d.random ? 'Ukryty adres' : 'Nieznany') }, { t: 'Połączenie', f: d => [d.how, d.guest ? 'gość' : ''].filter(Boolean).join(', ') },
       { t: 'Pierwszy raz', l: 'od', f: d => when(d.first) }, { t: 'Ostatnio', f: d => when(d.last) },
       { t: '', f: d => admin() && h('span', { class: 'rowacts' }, d.known ? '' : h('button', { class: 'btn', onclick: () => save(d, d.custom) }, 'Znam je'), h('button', { class: 'btn plain', onclick: () => rename(d) }, 'Nazwij'), h('button', { class: 'btn plain', 'aria-label': 'Zapomnij ' + devName(d), onclick: guard(async () => { await api('devices?mac=' + encodeURIComponent(d.mac), { method: 'DELETE' }); go(false) }) }, 'Zapomnij')) }
-    ], l) : empty('Lista wypełni się, gdy podłączysz UniFi (UNIFI_URL i UNIFI_KEY) albo agenta na Linuksie.')))
+    ], l) : empty('Lista wypełni się, gdy w zakładce Źródła podłączysz UniFi albo agenta na Linuksie.')))
 }
 const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
 const ratingOf = a => a.trusted ? 'known' : a.rating || ''
@@ -536,6 +536,48 @@ function adguardPanel(list) {
       c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); go(false) }) }, 'Odłącz'))))) : '', box]
 }
 let agNote = ''
+// Wspólny formularz: najpierw próba połączenia, potem zapis; błąd zostaje na ekranie.
+function connectForm(fields, label, send, cancel) {
+  const bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' }), b = h('button', { class: 'btn main' }, label)
+  const f = h('form', { class: 'form' }, fields, bad, h('div', { class: 'acts' }, b, cancel && h('button', { class: 'btn plain', type: 'button', onclick: cancel }, 'Anuluj')))
+  f.onsubmit = guard(async e => {
+    e.preventDefault(); b.disabled = true; b.textContent = 'Sprawdzam'; bad.hidden = true
+    try { await send(new FormData(f)); setTimeout(() => view === 'zrodla' && go(false), 1200) }
+    catch (e) { if (e.message === 'auth') throw e; bad.textContent = (e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'; bad.hidden = false }
+    finally { b.disabled = false; b.textContent = label }
+  })
+  return f
+}
+// Ustawienia z panelu mają pierwszeństwo; po odłączeniu wracają te z .env, jeśli są.
+function settingBox(c, info, open, off) {
+  const box = h('div', {}), idle = () => box.replaceChildren(h('div', { class: 'acts' }, h('button', { class: 'btn' + (c.from ? '' : ' main'), onclick: () => { box.replaceChildren(open(idle)); box.querySelector('input')?.focus({ preventScroll: true }) } }, c.from ? 'Zmień' : 'Podłącz'),
+    c.from === 'panel' && h('button', { class: 'btn plain', onclick: guard(async () => { if (!confirm('Odłączyć?')) return; await off(); toast('Odłączono'); go(false) }) }, 'Odłącz')))
+  idle()
+  return [c.from ? h('p', { style: 'margin-bottom:12px;overflow-wrap:anywhere' }, h('b', {}, c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block' }, [info, c.from === 'env' && 'z pliku .env'].filter(Boolean).join(' · '))) : '', box]
+}
+const wide = { style: 'grid-column:1/-1' }
+function unifiPanel(c) {
+  return [h('h2', {}, 'UniFi'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy urządzeń i powiadomienia o nowych. Klucz API utworzysz w UniFi Network, w ustawieniach integracji.'),
+    settingBox(c, c.state, cancel => connectForm([
+      h('label', wide, 'Adres konsoli', h('input', { type: 'text', name: 'url', required: true, value: c.url, placeholder: 'https://192.168.1.1', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', wide, 'Klucz API', h('input', { type: 'password', name: 'key', autocomplete: 'new-password', placeholder: c.from ? 'Bez zmian' : '' })),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: c.from ? !!c.insecure : true }), 'Zaakceptuj własny certyfikat konsoli')
+    ], 'Sprawdź i zapisz', async v => { await post('config/unifi', { url: v.get('url'), key: v.get('key'), insecure: v.has('insecure') }); toast('UniFi podłączone') }, cancel), () => api('config/unifi', { method: 'DELETE' })),
+    h('details', { style: 'margin-top:14px' }, h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Co jeszcze włączyć w UniFi'), h('ol', { class: 'steps' },
+      h('li', {}, `Logowania, zagrożenia i zapora: wysyłanie logów do serwera SIEM, adres ${location.hostname}, port 5514.`),
+      h('li', {}, `Ruch całej sieci: NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging, adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`)))]
+}
+function ntfyPanel(c) {
+  const off = c.report === 'off'
+  return [h('h2', {}, 'Powiadomienia ntfy'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Alarmy i raport dzienny na telefon. Przy zapisie wyślę próbne powiadomienie.'),
+    settingBox(c, off ? 'bez raportu dziennego' : `raport o ${c.report}`, cancel => connectForm([
+      h('label', wide, 'Adres z tematem', h('input', { type: 'text', name: 'url', required: true, value: c.url, placeholder: 'https://ntfy.example.com/portier', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', wide, 'Token (jeśli ntfy wymaga logowania)', h('input', { type: 'password', name: 'token', autocomplete: 'new-password', placeholder: c.token ? 'Bez zmian' : '' })),
+      c.token ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'drop' }), 'Usuń zapisany token') : '',
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'daily', checked: !off }), 'Wysyłaj raport dzienny'),
+      h('label', {}, 'Godzina raportu', h('input', { type: 'time', name: 'report', value: off ? '08:00' : c.report }))
+    ], 'Wyślij próbne i zapisz', async v => { await post('config/ntfy', { url: v.get('url'), token: v.get('token'), report: v.has('daily') ? v.get('report') : 'off', drop_token: v.has('drop') }); toast('Zapisano. Sprawdź telefon') }, cancel), () => api('config/ntfy', { method: 'DELETE' }))]
+}
 function tokenPanel(d) {
   const old = d.agents.filter(a => a.shared).map(a => a.name)
   return [h('h2', {}, 'Tokeny maszyn'), d.tokens.length ? h('ul', { class: 'kv', style: 'margin:12px 0' }, d.tokens.map(t => h('li', { style: 'align-items:center' }, h('span', {}, t.name, h('small', { class: 'soft', style: 'display:block;font-weight:400' }, t.last ? 'używany ' + when(t.last) : 'jeszcze nieużyty')),
@@ -574,7 +616,7 @@ function tilePanel(cmd) {
   return [h('h2', {}, 'Kafelek na stronę domową'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Stan Portiera obok reszty usług, dla strony zbudowanej na Homepage.'), h('button', { class: 'btn', onclick: show }, 'Pokaż konfigurację'), out]
 }
 async function viewSources(ok) {
-  const [d, ags] = await Promise.all([api('sources'), admin() ? api('adguard') : []])
+  const [d, ags, cfg] = await Promise.all([api('sources'), admin() ? api('adguard') : [], admin() ? api('config') : null])
   if (!ok()) return
   const url = location.origin, now = Date.now()
   const cmd = (t, c, note) => h('div', { class: 'copy' }, h('h2', {}, t), h('p', { class: 'soft' }, note), h('pre', {}, c),
@@ -591,7 +633,8 @@ async function viewSources(ok) {
     admin() ? h('div', { class: 'two' },
       h('section', { class: 'panel pad' }, addMachine(d, cmd)),
       h('section', { class: 'panel pad' }, tokenPanel(d)),
-      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'), h('li', {}, `Chcesz widzieć ruch całej sieci? Włącz NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging: adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`))),
+      h('section', { class: 'panel pad' }, unifiPanel(cfg.unifi)),
+      h('section', { class: 'panel pad' }, ntfyPanel(cfg.ntfy)),
       h('section', { class: 'panel pad' }, adguardPanel(ags)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Kopia zapasowa'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj plik w bezpiecznym miejscu, bo zawiera dane do logowania.'), h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią'))),
@@ -605,7 +648,7 @@ const openReport = guard(async () => {
   cur = ''
   dr.replaceChildren(h('div', { class: 'd-head' }, h('h1', {}, report.title.replace('Portier: ', '').replace(/^./, c => c.toUpperCase())), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
     h('p', { class: 'soft', style: 'margin-top:8px' }, 'Ostatnie 24 godziny.'), h('div', { class: 'story' }, report.lines.map(l => h('p', {}, l))),
-    h('p', { class: 'soft' }, !ntfy ? 'Żeby dostawać raport na telefon, wpisz NTFY_URL w pliku .env.' : at === 'off' ? 'Codzienne wysyłanie jest wyłączone.' : `Codziennie o ${at} trafia na ntfy.`),
+    h('p', { class: 'soft' }, !ntfy ? 'Żeby dostawać raport na telefon, podłącz ntfy w zakładce Źródła.' : at === 'off' ? 'Codzienne wysyłanie jest wyłączone.' : `Codziennie o ${at} trafia na ntfy.`),
     ntfy && admin() ? h('p', { style: 'margin-top:14px' }, h('button', { class: 'btn main', onclick: guard(async () => { await post('report'); toast('Wysłano na ntfy') }) }, 'Wyślij teraz')) : '')
   dr.hidden = $('#shade').hidden = false; document.body.style.overflow = 'hidden'; dr.scrollTop = 0; dr.focus()
 })

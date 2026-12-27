@@ -41,7 +41,7 @@ nav a[aria-current]{color:var(--ink);background:var(--raised)}
 .live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--normal)}
 .live.on::before{background:var(--accent)}
 .live.off::before{background:var(--attack)}
-select,input[type=text],input[type=search],input[type=password]{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-height:40px}
+select,input[type=text],input[type=search],input[type=password],input[type=time]{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-height:40px}
 .btn{background:var(--raised);border:1px solid var(--border);border-radius:8px;padding:8px 14px;min-height:40px;font-weight:600;white-space:nowrap}
 .btn:hover{border-color:var(--soft)}
 .btn.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}

@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -144,19 +141,6 @@ func (s *Server) report(now time.Time) (*Report, error) {
 	return r, nil
 }
 
-// reportTime czyta PORTIER_REPORT (GG:MM); ok=false oznacza wyłączony raport.
-func reportTime() (h, m int, ok bool, err error) {
-	v := env("PORTIER_REPORT", "08:00")
-	if v == "off" {
-		return 0, 0, false, nil
-	}
-	t, err := time.Parse("15:04", v)
-	if err != nil {
-		return 0, 0, false, errors.New("PORTIER_REPORT: podaj godzinę, np. 08:00, albo off")
-	}
-	return t.Hour(), t.Minute(), true, nil
-}
-
 // dueReport: czy pora na dzisiejszy raport. Spóźniony do trzech godzin
 // (np. przez restart) jeszcze wyślemy, późniejszy już nie ma sensu.
 func dueReport(now time.Time, h, m int, last string) bool {
@@ -164,10 +148,12 @@ func dueReport(now time.Time, h, m int, last string) bool {
 	return !now.Before(at) && now.Sub(at) < 3*time.Hour && last != now.Format("2006-01-02")
 }
 
-func (s *Server) dailyReport(ctx context.Context, h, m int) {
+func (s *Server) dailyReport(ctx context.Context) {
 	for {
 		now := time.Now()
-		if dueReport(now, h, m, s.st.getKV("report")) {
+		c, _ := s.ntfy.config() // godzina może zmienić się w panelu
+		at, err := time.Parse("15:04", c.Report)
+		if err == nil && c.URL != "" && dueReport(now, at.Hour(), at.Minute(), s.st.getKV("report")) {
 			r, err := s.report(now)
 			if err == nil {
 				err = s.ntfy.Push(r.Title, r.text(), 3)
@@ -182,73 +168,6 @@ func (s *Server) dailyReport(ctx context.Context, h, m int) {
 		case <-ctx.Done():
 			return
 		case <-time.After(time.Minute):
-		}
-	}
-}
-
-// Ntfy wysyła ważne alarmy i raport na telefon.
-type Ntfy struct {
-	url, token string
-	http       *http.Client
-	ch         chan *Alert
-}
-
-func NewNtfy() *Ntfy {
-	n := &Ntfy{url: env("NTFY_URL", ""), token: env("NTFY_TOKEN", ""), http: &http.Client{Timeout: 10 * time.Second}, ch: make(chan *Alert, 50)}
-	if n.url != "" {
-		go func() {
-			for a := range n.ch {
-				prio := 3
-				if a.Sev >= 3 {
-					prio = 5
-				}
-				if err := n.Push("Portier: "+a.Title, a.Text, prio); err != nil {
-					log.Println(err)
-				}
-			}
-		}()
-	}
-	return n
-}
-
-func (n *Ntfy) Push(title, text string, prio int) error {
-	if n.url == "" {
-		return errors.New("ustaw NTFY_URL w pliku .env")
-	}
-	rq, err := http.NewRequest("POST", n.url, bytes.NewReader([]byte(text)))
-	if err != nil {
-		return errors.New("NTFY_URL jest niepoprawny")
-	}
-	// tytuł w parametrze, bo nagłówki HTTP nie przenoszą polskich znaków
-	q := rq.URL.Query()
-	q.Set("title", title)
-	q.Set("priority", fmt.Sprint(prio))
-	rq.URL.RawQuery = q.Encode()
-	if n.token != "" {
-		rq.Header.Set("Authorization", "Bearer "+n.token)
-	}
-	rs, err := n.http.Do(rq)
-	if err != nil {
-		return errors.New("ntfy nie odpowiada")
-	}
-	defer rs.Body.Close()
-	if rs.StatusCode >= 300 {
-		return fmt.Errorf("ntfy odpowiedziało %s", rs.Status)
-	}
-	return nil
-}
-
-func (n *Ntfy) Send(al []*Alert) {
-	if n.url == "" {
-		return
-	}
-	for _, a := range al {
-		if a.Sev < 2 || time.Now().UnixMilli()-a.Ts > 3600000 { // historia z pierwszego uruchomienia nie dzwoni
-			continue
-		}
-		select {
-		case n.ch <- a:
-		default:
 		}
 	}
 }
