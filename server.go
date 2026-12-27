@@ -50,7 +50,6 @@ type Server struct {
 	st      *Store
 	book    *Book
 	auth    *Auth
-	net     *NetLive
 	token   string
 	demo    bool
 	home    []float64
@@ -85,7 +84,7 @@ func runServer(demo bool) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{net: &NetLive{}, st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
+	s := &Server{st: st, book: book, demo: demo, clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
 	}
@@ -117,7 +116,7 @@ func runServer(demo bool) error {
 	retention := time.Duration(days) * 24 * time.Hour
 	if demo {
 		go runDemo(ctx, st, book)
-		go s.net.demo(ctx)
+		go st.net.demo(ctx)
 	} else {
 		if a := env("PORTIER_SYSLOG", ":5514"); a != "off" {
 			if err := listenSyslog(ctx, a, st); err != nil {
@@ -125,7 +124,6 @@ func runServer(demo bool) error {
 			}
 		}
 		go pollUnifi(ctx, st, book)
-		go s.net.run(ctx)
 	}
 	go func() {
 		for {
@@ -135,6 +133,9 @@ func runServer(demo bool) error {
 			case <-time.After(20 * time.Second):
 				if err := st.Flush(retention); err != nil {
 					log.Println("zapis:", err)
+				}
+				if err := st.net.Save(st, time.Now().Add(-retention).UnixMilli()); err != nil {
+					log.Println("zapis ruchu:", err)
 				}
 				if err := book.reload(); err != nil {
 					log.Println("adresy.yaml:", err)
@@ -152,6 +153,9 @@ func runServer(demo bool) error {
 	err = srv.ListenAndServe()
 	if ferr := st.Flush(retention); ferr != nil {
 		log.Println("zapis:", ferr)
+	}
+	if ferr := st.net.Save(st, time.Now().Add(-retention).UnixMilli()); ferr != nil {
+		log.Println("zapis ruchu:", ferr)
 	}
 	st.db.Close()
 	if ctx.Err() != nil {
@@ -590,7 +594,11 @@ func (s *Server) ip(r *http.Request) (any, error) {
 			conns = append(conns, c)
 		}
 	}
-	return map[string]any{"info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
+	var moved struct{ Down, Up int64 } // z punktu widzenia tego adresu
+	if err := s.st.db.QueryRow(`SELECT COALESCE(SUM(down),0),COALESCE(SUM(up),0) FROM netuse WHERE ip=? AND hour>=?`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
+		return nil, err
+	}
+	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
 }
 
 func (s *Server) loginList(r *http.Request) (any, error) {

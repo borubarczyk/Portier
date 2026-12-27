@@ -36,6 +36,7 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 | Linux | SSH, sudo |
 | Windows Server | sesje RDP, SSH, nieudane logowania |
 | Kontenery Dockera | logowania w aplikacjach, np. Keycloak, Guacamole, Vaultwarden |
+| Ruch sieciowy (Linux) | prędkość, rozmowy, zużycie danych, nazwy stron |
 | Połączenia TCP | kto jest podłączony teraz i który program łączy się na zewnątrz |
 
 W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”.
@@ -48,9 +49,15 @@ Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia 
 - **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
 - **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
 
-## Ruch na żywo z ntopng
+## Ruch na żywo
 
-Wpisz `NTOPNG_URL` i `NTOPNG_TOKEN` w `.env`. Zakładka „Ruch” pokaże wtedy prędkość oraz kto z kim rozmawia, z nazwami z Twojej książki adresowej. Jeśli wykres jest pusty, sprawdź numer interfejsu (`NTOPNG_IFID`) w ntopng.
+Zakładka „Ruch” zastępuje podstawowy podgląd z ntopng: prędkość na żywo, kto z kim rozmawia (z nazwami stron) i ile danych zużyło każde urządzenie. Mierzy to agent na Linuksie.
+
+- **Domyślnie** widać ruch maszyny, na której działa agent.
+- **Cała sieć:** ustaw na przełączniku port lustrzany (w UniFi „port mirroring”) skierowany do wolnej karty serwera i wpisz jej nazwę w `PORTIER_NET`.
+- **Prywatność:** agent czyta nagłówki pakietów i nazwy domen z DNS oraz TLS. Treści nie zapisuje.
+- **Windows** wymagałby dodatkowego sterownika, więc tam jest tylko lista połączeń.
+- Portier nie rozpoznaje setek protokołów jak ntopng, tylko nazwy domen i typowe porty.
 
 ## Kody odpowiedzi
 
@@ -70,7 +77,7 @@ Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Adresy
 ## Warto wiedzieć
 
 - **Nie wystawiaj portu 8099 do internetu.** Używaj go w sieci lokalnej, przez VPN albo przez proxy z HTTPS. Panel pokazuje wrażliwe dane i token agentów.
-- **Agent widzi cały system.** Działa jako root i czyta pliki tylko do odczytu, ale to nadal duże zaufanie.
+- **Agent widzi cały system.** Działa jako root i czyta pliki tylko do odczytu, a także nagłówki pakietów. To nadal duże zaufanie. Pomiar ruchu wyłącza `PORTIER_NET=off`.
 - **Prawdziwy adres gościa.** Jeśli przed nginx stoi Cloudflare lub inne proxy, skonfiguruj `real_ip` w nginx. Inaczej wszyscy będą mieli adres tego proxy.
 - **Guacamole i Nexterm.** Serwer docelowy widzi adres bramki, nie osoby. Osobę widać w logach samej bramki.
 - **Bardzo krótkie połączenia** (poniżej 3 sekund) mogą nie trafić na listę połączeń. Logi stron i logowań są kompletne.

@@ -5,14 +5,19 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"github.com/pquerna/otp/totp"
+	"golang.org/x/net/dns/dnsmessage"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -411,33 +416,88 @@ func TestOIDC(t *testing.T) {
 	}
 }
 
-func TestNtopng(t *testing.T) {
-	n := &NetLive{}
-	t0 := time.Now()
-	parse := func(x string) (m map[string]any) {
-		if err := json.Unmarshal([]byte(x), &m); err != nil {
+func ipv4(src, dst string, proto byte, sp, dp uint16, data []byte) []byte {
+	hl := 8
+	if proto == 6 {
+		hl = 20
+	}
+	b := make([]byte, 20+hl, 20+hl+len(data))
+	b[0], b[9] = 0x45, proto
+	binary.BigEndian.PutUint16(b[2:], uint16(20+hl+len(data)))
+	s, d := netip.MustParseAddr(src).As4(), netip.MustParseAddr(dst).As4()
+	copy(b[12:], s[:])
+	copy(b[16:], d[:])
+	binary.BigEndian.PutUint16(b[20:], sp)
+	binary.BigEndian.PutUint16(b[22:], dp)
+	if proto == 6 {
+		b[32] = 5 << 4
+	}
+	return append(b, data...)
+}
+
+func TestMeter(t *testing.T) {
+	// prawdziwy ClientHello z biblioteki standardowej
+	c1, c2 := net.Pipe()
+	go tls.Client(c1, &tls.Config{ServerName: "video.example.com"}).Handshake()
+	hello := make([]byte, 4096)
+	n, _ := c2.Read(hello)
+	c2.Close()
+
+	m := NewMeter()
+	m.iface = "eth0"
+	m.setOwn([]string{"192.168.1.5"})
+	m.packet(ipv4("192.168.1.5", "203.0.113.9", 6, 50000, 443, hello[:n]))
+	m.packet(ipv4("203.0.113.9", "192.168.1.5", 6, 443, 50000, make([]byte, 960)))
+	m.packet(ipv4("198.51.100.4", "192.168.1.5", 6, 41000, 22, make([]byte, 60)))
+	q := dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("Blog.example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("cdn.example."), Class: dnsmessage.ClassINET}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 50}}}}}
+	raw, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.packet(ipv4("192.168.1.1", "192.168.1.9", 17, 53, 40000, raw))
+	for i := range hello[:n] { // ucięte i uszkodzone pakiety nie mogą wywrócić agenta
+		m2 := NewMeter()
+		p := ipv4("192.168.1.5", "203.0.113.9", 6, 50000, 443, hello[:n])
+		m2.packet(p[:i])
+		p[40+i] ^= 0xff
+		m2.packet(p)
+	}
+	s := m.sample(m.since.Add(3 * time.Second))
+	if s.Names["203.0.113.9"] != "video.example.com" || s.Names["203.0.113.50"] != "blog.example.org" {
+		t.Fatalf("%v", s.Names)
+	}
+	if s.Down != 1000+100 || s.Up != int64(n+40) {
+		t.Fatalf("down %d up %d", s.Down, s.Up)
+	}
+	var web, ssh NetFlow
+	for _, f := range s.Flows {
+		switch f.Port {
+		case 443:
+			web = f
+		case 22:
+			ssh = f
+		}
+	}
+	if web.In != "192.168.1.5" || web.Served || web.Down != 1000 || !ssh.Served || ssh.Out != "198.51.100.4" || ssh.Down != 100 {
+		t.Fatalf("%+v %+v", web, ssh)
+	}
+	st := testStore(t)
+	for i := 0; i < 2; i++ {
+		if err := st.Ingest(&Payload{Agent: "srv", Net: s}); err != nil {
 			t.Fatal(err)
 		}
-		return
-	}
-	for i, b := range []string{"1000", "4000"} {
-		if err := n.iface(parse(`{"bytes":`+b+`,"throughput":{"download":{"bps":30},"upload":{"bps":10}}}`), t0.Add(time.Duration(i)*3*time.Second)); err != nil {
+		if err := st.net.Save(st, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(n.series) != 1 || n.series[0][1] != 6000 || n.series[0][2] != 2000 { // 3000 B w 3 s = 8000 b/s
-		t.Fatalf("%v", n.series)
+	srv := &Server{st: st, book: st.book}
+	u, err := srv.usage(0)
+	if err != nil || len(u) == 0 || u[0].IP != "192.168.1.5" || u[0].Down != 2200 {
+		t.Fatalf("%v %+v", err, u)
 	}
-	for i, b := range []string{"100", "400"} {
-		f := parse(`{"d":[{"client":{"ip":"192.168.1.4","port":5000},"server":{"ip":"203.0.113.9","port":443},"protocol":{"l4":"TCP","l7":"TLS"},"bytes":` + b + `}]}`)
-		if err := n.setFlows(f["d"].([]any), t0.Add(time.Duration(i)*3*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(n.flows) != 1 || n.flows[0].Bps != 800 || n.flows[0].App != "TLS" || n.flows[0].Port != 443 {
-		t.Fatalf("%+v", n.flows)
-	}
-	if n.setFlows([]any{map[string]any{"obce": 1.0}}, t0) == nil || n.iface(map[string]any{}, t0) == nil {
-		t.Fatal("nieznany format musi dać czytelny błąd")
+	v, err := srv.netState(httptest.NewRequest("GET", "/api/net", nil))
+	if err != nil || v.(map[string]any)["agent"] != "srv" {
+		t.Fatalf("%v %+v", err, v)
 	}
 }

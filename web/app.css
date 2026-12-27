@@ -68,6 +68,8 @@ main{padding:28px 24px 60px;max-width:1560px;margin:0 auto}
 .beat{stroke-width:1.4;transform-box:fill-box;transform-origin:center;animation:beat 2.8s ease-out infinite}
 @keyframes beat{from{transform:scale(.5);opacity:.9}to{transform:scale(3);opacity:0}}
 .gauges{display:flex;flex-wrap:wrap;gap:8px 44px;margin-bottom:14px}
+.pickm{margin-left:auto;display:grid;gap:4px;font-size:13px;color:var(--soft)}
+.pickm select{color:var(--ink);font-size:15px}
 .gauges strong{display:block;font-size:34px;font-weight:720;font-stretch:112%;line-height:1.15}
 .net{display:block;width:100%;height:190px;border-bottom:1px solid var(--border)}
 .net .ln{fill:none;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
@@ -237,6 +239,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--raised);padding
   .range select{padding:6px 4px;width:104px}
   .live{font-size:0}
   .gauges{gap:8px 28px}
+  .pickm{margin:0;flex:1 1 100%}
   .gauges strong{font-size:25px}
   #me{padding:6px 10px;max-width:92px}
   .two.web>.stack{order:-1}

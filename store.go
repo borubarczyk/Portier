@@ -89,6 +89,7 @@ type Store struct {
 	logins  map[string]bool                 // ip|konto, z których już się logowano
 	onLive  func([]*Event, []*Alert)
 	started time.Time
+	net     *NetLive
 }
 
 const schema = `
@@ -108,12 +109,12 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + netSchema); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
 		agents: map[string]*AgentStat{}, conns: map[string]map[string]*OpenConn{}, seen: map[string]int64{}, logins: map[string]bool{},
-		onLive: func([]*Event, []*Alert) {}, started: time.Now()}
+		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}
 	rows, err := db.Query(`SELECT data FROM ips`)
 	if err != nil {
 		return nil, err
@@ -294,6 +295,9 @@ func (s *Store) Ingest(p *Payload) error {
 			s.decorate(e)
 			live = append(live, e)
 		}
+	}
+	if p.Net != nil {
+		s.net.Add(p.Agent, p.Net, now)
 	}
 	if len(live) > 100 {
 		live = live[len(live)-100:]

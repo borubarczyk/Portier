@@ -25,13 +25,14 @@ type Conn struct {
 
 // Payload wysyła agent do serwera.
 type Payload struct {
-	Agent   string   `json:"agent"`
-	OS      string   `json:"os"`
-	TZ      int      `json:"tz"` // przesunięcie strefy w sekundach
-	IPs     []string `json:"ips,omitempty"`
-	Batches []Batch  `json:"batches,omitempty"`
-	Conns   []Conn   `json:"conns,omitempty"`
-	HasConn bool     `json:"has_conn,omitempty"`
+	Agent   string     `json:"agent"`
+	OS      string     `json:"os"`
+	TZ      int        `json:"tz"` // przesunięcie strefy w sekundach
+	IPs     []string   `json:"ips,omitempty"`
+	Batches []Batch    `json:"batches,omitempty"`
+	Conns   []Conn     `json:"conns,omitempty"`
+	HasConn bool       `json:"has_conn,omitempty"`
+	Net     *NetSample `json:"net,omitempty"`
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

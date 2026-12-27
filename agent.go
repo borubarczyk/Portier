@@ -66,6 +66,8 @@ func runAgent() error {
 	a.load()
 	log.Printf("Agent %s wysyła do %s", a.name, a.url)
 	sys := newSystem(a)
+	meter := NewMeter()
+	go meter.run()
 	var lastScan, lastConn time.Time
 	bad := 0
 	for {
@@ -84,9 +86,11 @@ func runAgent() error {
 			} else if bad == 0 {
 				log.Println("połączenia:", err)
 			}
+			meter.setOwn(p.IPs)
+			p.Net = meter.sample(time.Now())
 			lastConn = time.Now()
 		}
-		if len(p.Batches) > 0 || p.HasConn {
+		if len(p.Batches) > 0 || p.HasConn || p.Net != nil {
 			if err := a.send(p); err != nil {
 				if bad++; bad == 1 || bad%60 == 0 {
 					log.Println("Nie mogę wysłać, ponawiam:", err)

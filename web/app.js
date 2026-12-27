@@ -351,10 +351,12 @@ async function viewLogins(ok) {
   onLive = m => m.events.some(e => e.kind === 'login') && later()
 }
 
+let netAgent = ''
+const size = b => { const u = ['B', 'kB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1000 && i < 4) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < 10 && i ? 1 : 0 })} ${u[i]}` }
 const rate = b => { const u = ['b/s', 'kb/s', 'Mb/s', 'Gb/s']; let i = 0; while (b >= 1000 && i < 3) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < 10 && i ? 1 : 0 })} ${u[i]}` }
 function netPanel(d) {
-  if (!d.on) return h('section', { class: 'panel' }, empty('Podłącz swoje ntopng, żeby widzieć tu ruch całej sieci. Wpisz NTOPNG_URL i NTOPNG_TOKEN w pliku .env.'))
-  if (d.error) return h('section', { class: 'panel' }, empty(d.error[0].toUpperCase() + d.error.slice(1) + '.'))
+  if (!d.agents.length) return h('section', { class: 'panel' }, empty('Ruch pokaże się tu, gdy zgłosi się agent na Linuksie. Dodasz go w zakładce Źródła.'))
+  if (d.error) return h('section', { class: 'panel' }, empty(`${d.agent}: ${d.error}.`))
   const p = d.series, last = p[p.length - 1]
   if (p.length < 2) return h('section', { class: 'panel' }, empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.'))
   const W = 1000, H = 190, t0 = p[0][0], t1 = last[0], top = Math.max(1e5, ...p.map(x => Math.max(x[1], x[2]))) * 1.08
@@ -372,17 +374,21 @@ function netPanel(d) {
     tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 12)) + 'px'; tip.style.top = e.clientY + 16 + 'px'
   })
   svg.addEventListener('pointerleave', () => { tip.hidden = true; tip.classList.remove('hold'); cross.setAttribute('hidden', '') })
-  const top1 = Math.max(1, ...d.flows.map(f => f.bps)), nm = (n, ip) => n && !n.startsWith('Sieć lokalna') ? n : ip
+  const top1 = Math.max(1, ...d.flows.map(f => f.bps)), nm = (n, ip) => n || ip
   return h('div', { class: 'stack' },
-    h('section', { class: 'panel pad' }, h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', { class: 'code' }, h('i', { class: 'c' + c }), n), h('strong', {}, rate(v))))),
+    h('section', { class: 'panel pad' }, h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', { class: 'code' }, h('i', { class: 'c' + c }), n), h('strong', {}, rate(v)))),
+      h('label', { class: 'pickm' }, 'Maszyna', h('select', { onchange: e => { netAgent = e.target.value; e.target.blur(); go(false) } }, d.agents.map(a => h('option', { value: a, selected: a === d.agent }, a))))),
       svg, h('div', { class: 'axis solo' }, h('div', {}, h('span', { style: 'left:0' }, clock(t0)), h('span', { style: 'left:100%' }, 'teraz'))), h('p', { class: 'soft num', style: 'font-size:13px' }, `Góra wykresu: ${rate(top)}`)),
-    h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto z kim teraz rozmawia')), d.flow_error ? empty(d.flow_error[0].toUpperCase() + d.flow_error.slice(1) + '.') : d.flows.length ? h('ul', { class: 'list', style: 'padding-bottom:10px' }, d.flows.slice(0, 15).map(f => h('li', {}, h('button', { class: 'flow', onclick: () => openIP(f.ip) }, mark(f.verdict),
+    h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto z kim teraz rozmawia')), d.flows.length ? h('ul', { class: 'list', style: 'padding-bottom:10px' }, d.flows.slice(0, 12).map(f => h('li', {}, h('button', { class: 'flow', onclick: () => openIP(f.ip) }, mark(f.verdict),
       h('b', {}, nm(f.src_name, f.src), h('span', { class: 'soft' }, ' → '), nm(f.dst_name, f.dst)), h('span', { class: 'num' }, rate(f.bps)),
-      h('span', { class: 'tx' }, [f.app, `port ${f.port}`, place(f.geo)].filter(Boolean).join(' · ')), h('i', { class: 'bar', 'aria-hidden': 'true' }, h('u', { style: `width:${f.bps / top1 * 100}%` })))))) : empty('Zbieram listę rozmów.')))
+      h('span', { class: 'tx' }, [f.app, f.port ? `port ${f.port}` : '', place(f.geo)].filter(Boolean).join(' · ')), h('i', { class: 'bar', 'aria-hidden': 'true' }, h('u', { style: `width:${f.bps / top1 * 100}%` })))))) : empty('Teraz cisza.')),
+    d.usage.length ? h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto ile zużył w wybranym okresie')), table([
+      { t: 'Urządzenie', f: who }, { t: 'Pobrane', r: 1, l: 'pobrane', f: u => size(u.down) }, { t: 'Wysłane', r: 1, l: 'wysłane', f: u => size(u.up) }, { t: 'Razem', r: 1, l: 'razem', f: u => size(u.down + u.up) }
+    ], d.usage)) : '')
 }
 let cf = 'ext'
 async function viewConns(ok) {
-  const [all, net] = await Promise.all([api('conns'), api('net')])
+  const [all, net] = await Promise.all([api('conns'), api(`net?h=${hrs}&agent=${encodeURIComponent(netAgent)}`)])
   if (!ok()) return
   const F = { ext: ['Z internetem', c => !c.private], in: ['Przychodzące', c => c.dir === 'in'], out: ['Wychodzące', c => c.dir === 'out'], all: ['Wszystkie', () => true] }
   const r = all.filter(F[cf][1])
@@ -394,7 +400,7 @@ async function viewConns(ok) {
       { t: 'Maszyna', f: c => c.agent }, { t: 'Port', r: 1, l: 'port', f: c => String(c.port) }, { t: 'Skąd', f: c => c.private ? 'Sieć lokalna' : place(c.geo) }, { t: 'Od', f: c => when(c.first) }
     ], r.slice(0, 500)) : empty(all.length ? 'Brak takich połączeń.' : 'Żaden agent nie zgłosił jeszcze połączeń.')))
   clearTimeout(viewConns.t)
-  viewConns.t = setTimeout(() => view === 'ruch' && !document.hidden && $('#drawer').hidden && !tip.classList.contains('hold') && go(false), 3000)
+  viewConns.t = setTimeout(() => view === 'ruch' && !document.hidden && $('#drawer').hidden && !main.querySelector('select:focus') && !tip.classList.contains('hold') && go(false), 3000)
   onLive = null
 }
 
@@ -437,7 +443,7 @@ async function paintIP() {
   const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || 'wynik nieznany'
   $('#drawer').replaceChildren(...kids([
     h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, i.name || i.ip), i.name ? h('p', { class: 'ip' }, i.ip) : ''), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
-    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x))),
+    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ' + d.domain + '.') : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
     h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.verdict)}` })), h('span', { class: 'soft num' }, `Zagrożenie ${i.score}/100`)),
     admin() && h('div', { class: 'panel pad' }, h('h2', { style: 'margin-bottom:12px' }, saved ? 'Twoje oznaczenie' : 'Kto to jest?'), addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć') ? i.name : '', trusted: i.verdict === 'normal' || i.verdict === 'known' }, false, again)),
     t.lanes.length ? h('section', {}, h('h2', {}, 'Kiedy'), h('div', { class: 'panel' }, soloLane(t))) : '',
