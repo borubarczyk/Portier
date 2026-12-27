@@ -3,6 +3,7 @@ import { $, h, st, app, api, post, main, admin, guard, toast, kids, icon, tip, n
 import { F, HOURS, readHash, hash, commit, paintBar, closePop, active } from './filter.js'
 import * as D from './details.js'
 import * as V from './views.js'
+import { ports, openPort } from './ports.js'
 import { settings } from './settings.js'
 import { mfaForm, field } from './forms.js'
 import { backdrop } from './net.js'
@@ -11,9 +12,10 @@ const EV = ['kind', 'outcome', 'user', 'service', 'site', 'code', 'tag', 'source
 // widok: nazwa, funkcja, grupa, filtry bez zastosowania
 const VIEWS = {
   przeglad: ['Przegląd', V.overview, 'Monitoring', []], zdarzenia: ['Zdarzenia', V.events, 'Monitoring', []], alarmy: ['Alarmy', V.alerts, 'Monitoring', ['agent', ...EV]], os: ['Oś czasu', V.timeline, 'Monitoring', []],
-  adresy: ['Adresy', V.addresses, 'Analiza', []], strony: ['Strony', V.web, 'Analiza', []], logowania: ['Logowania', V.logins, 'Analiza', []], polaczenia: ['Połączenia', V.connections, 'Analiza', EV.filter(x => x !== 'service')], ruch: ['Ruch sieciowy', V.traffic, 'Analiza', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Analiza', ALL],
+  adresy: ['Adresy', V.addresses, 'Analiza', []], strony: ['Strony', V.web, 'Analiza', []], logowania: ['Logowania', V.logins, 'Analiza', []], polaczenia: ['Połączenia', V.connections, 'Analiza', EV.filter(x => x !== 'service')], porty: ['Otwarte porty', ports, 'Analiza', ALL.filter(x => x !== 'agent' && x !== 'service')], ruch: ['Ruch sieciowy', V.traffic, 'Analiza', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Analiza', ALL],
   zrodla: ['Źródła', V.sources, 'System', ALL.filter(x => x !== 'agent')], ustawienia: ['Ustawienia', settings, 'System', null]
 }
+app.openPort = openPort
 const OLD = { teraz: 'przeglad' } // adresy z poprzedniej wersji
 const TAB = ['przeglad', 'zdarzenia', 'alarmy', 'ruch']
 let seq = 0, live = null, timer = 0

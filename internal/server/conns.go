@@ -81,6 +81,13 @@ var connClasses = []struct {
 	{"docker", "Sterowanie Dockerem", true, []string{"dockerd"}, []int{2375, 2376}, "Kto ma ten dostęp, przejmuje cały serwer."},
 	{"winrm", "Zdalne zarządzanie Windows (WinRM)", true, nil, []int{5985, 5986}, "Służy do pełnego zarządzania serwerem."},
 	{"telnet", "Telnet", true, []string{"telnetd", "in.telnetd"}, []int{23}, "Telnet przesyła hasła otwartym tekstem."},
+	{"ftp", "FTP", true, []string{"vsftpd", "proftpd", "pure-ftpd"}, []int{21}, "FTP przesyła hasła otwartym tekstem."},
+	{"nfs", "Udziały plików (NFS)", true, nil, []int{2049}, "NFS zwykle nie pyta o hasło, tylko ufa adresowi."},
+	{"rpc", "Usługi systemowe Windows (RPC)", true, nil, []int{135, 593}, "RPC służy komputerom w sieci lokalnej, a nie z internetu."},
+	{"dns", "DNS", false, []string{"named", "unbound", "dnsmasq", "systemd-resolve", "pihole-ftl", "coredns"}, []int{53, 853}, ""},
+	{"mail", "Poczta", false, []string{"dovecot", "exim"}, []int{25, 110, 143, 465, 587, 993, 995}, ""},
+	{"vpn", "VPN", false, []string{"openvpn", "tailscaled"}, []int{1194, 51820}, ""},
+	{"print", "Drukowanie", false, []string{"cupsd"}, []int{631, 9100}, ""},
 	{"web", "Strony WWW", false, []string{"nginx", "caddy", "traefik", "apache2", "httpd", "haproxy", "w3wp"}, []int{80, 443, 8080, 8443}, ""},
 }
 
@@ -102,14 +109,16 @@ func connClass(c *Conn) string {
 	if c.Dir != "in" {
 		return ""
 	}
-	for _, web := range []bool{false, true} { // serwer WWW może przekazywać ruch do bazy, więc jego nazwa jest na końcu
+	// serwer WWW może przekazywać ruch do bazy, więc jego nazwa jest na końcu
+	for _, step := range []struct{ web, proc bool }{{false, true}, {false, false}, {true, true}, {true, false}} {
 		for _, k := range connClasses {
-			for _, p := range k.procs {
-				if (k.id == "web") == web && strings.HasPrefix(proc, p) {
-					return k.id
-				}
+			if (k.id == "web") != step.web {
+				continue
 			}
-			if !web && slices.Contains(k.ports, c.Port) {
+			if !step.proc && slices.Contains(k.ports, c.Port) {
+				return k.id
+			}
+			if step.proc && slices.ContainsFunc(k.procs, func(p string) bool { return strings.HasPrefix(proc, p) }) {
 				return k.id
 			}
 		}

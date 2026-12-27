@@ -126,6 +126,7 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20", Name: "Laptop w salonie", How: "Wi-Fi"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31", Name: "NAS", How: "kabel"}}, "UniFi", now.Add(-48*time.Hour))
 	st.seeOrLog([]Neigh{{MAC: "00:1b:63:aa:10:01", IP: "192.168.1.20"}, {MAC: "00:11:32:aa:10:02", IP: "192.168.1.31"}, {MAC: "00:16:6c:aa:10:03", IP: "192.168.1.57", How: "Wi-Fi"}}, "UniFi", now)
 	st.demoConns(now)
+	st.demoPorts(now)
 	conns := []Conn{{Dir: "in", Proc: "sshd", Container: "", IP: "192.168.1.20", Port: 22, Open: 1}, {Dir: "out", Proc: "Plex Media Serv", Container: "plex", IP: "192.0.2.15", Port: 443, Open: 3}, {Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.10", Port: 443, Open: 4}, {Dir: "out", Proc: "qbittorrent-nox", Container: "qbittorrent", IP: "203.0.113.77", Port: 51413, Open: 2}}
 	vnc := []Conn{{Dir: "in", Proc: "winvnc", Container: "", IP: "198.51.100.91", Port: 5900, Open: 1}}
 	for i := 0; ; i++ {
@@ -137,6 +138,7 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 			if err := errors.Join(st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", IPs: []string{"192.168.1.31"}, HasConn: true, Conns: peers}), st.Ingest(&Payload{Agent: "serwer-win", OS: "windows", HasConn: true, Conns: vnc})); err != nil {
 				log.Println(err)
 			}
+			st.demoPortsTick(time.Now())
 			if i > 10 {
 				vnc = nil
 			}
@@ -168,4 +170,47 @@ func (st *Store) demoConns(now time.Time) {
 		add("serwer-www", Conn{Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.24", Port: 443, Open: 0}, time.Duration(70+i*200)*time.Minute, time.Duration(2+i*6)*time.Minute, int64(240e3*(i+1)), int64(18e6*(i+1)))
 	}
 	st.saveConnsOrLog(true)
+}
+
+var demoListen = map[string][]Listen{
+	"serwer-dom": {
+		{Proto: "tcp", Port: 22, Addrs: []string{"0.0.0.0", "::"}, Proc: "sshd"},
+		{Proto: "tcp", Port: 443, Addrs: []string{"0.0.0.0", "::"}, Proc: "nginx", Container: "npm", Inner: 443},
+		{Proto: "tcp", Port: 5432, Addrs: []string{"0.0.0.0", "::"}, Proc: "postgres", Container: "immich-db", Inner: 5432},
+		{Proto: "tcp", Port: 6379, Addrs: []string{"127.0.0.1"}, Proc: "redis-server"},
+		{Proto: "tcp", Port: 8080, Addrs: []string{"0.0.0.0", "::"}, Proc: "qbittorrent-nox", Container: "qbittorrent", Inner: 8080},
+		{Proto: "tcp", Port: 51413, Addrs: []string{"0.0.0.0", "::"}, Proc: "qbittorrent-nox", Container: "qbittorrent", Inner: 51413},
+		{Proto: "tcp", Port: 32400, Addrs: []string{"0.0.0.0"}, Proc: "Plex Media Serv", Container: "plex"},
+		{Proto: "udp", Port: 53, Addrs: []string{"192.168.1.31"}, Proc: "AdGuardHome"},
+	},
+	"serwer-win": {
+		{Proto: "tcp", Port: 135, Addrs: []string{"0.0.0.0", "::"}, Proc: "svchost"},
+		{Proto: "tcp", Port: 445, Addrs: []string{"0.0.0.0", "::"}, Proc: "System"},
+		{Proto: "tcp", Port: 3389, Addrs: []string{"0.0.0.0", "::"}, Proc: "svchost"},
+		{Proto: "tcp", Port: 49664, Addrs: []string{"0.0.0.0", "::"}, Proc: "lsass"},
+		{Proto: "tcp", Port: 5900, Addrs: []string{"0.0.0.0"}, Proc: "winvnc"},
+	},
+}
+
+// demoPorts: listy sprzed kilku dni i dzisiejsza, na której doszła baza danych.
+func (st *Store) demoPorts(now time.Time) {
+	for a, l := range demoListen {
+		old := slices.DeleteFunc(slices.Clone(l), func(x Listen) bool { return x.Port == 5432 })
+		if a == "serwer-dom" {
+			old = append(old, Listen{Proto: "tcp", Port: 21, Addrs: []string{"0.0.0.0"}, Proc: "vsftpd"})
+		}
+		for _, ago := range []time.Duration{9 * 24 * time.Hour, 30 * time.Hour} {
+			st.portsOrLog(&Payload{Agent: a, HasPorts: true, Ports: old}, now.Add(-ago))
+		}
+		st.portsOrLog(&Payload{Agent: a, HasPorts: true, Ports: l}, now.Add(-20*time.Minute))
+	}
+	if err := st.expectPort(portID{"serwer-win", "tcp", 445}, true, "admin", now.Add(-48*time.Hour)); err != nil {
+		log.Println(err)
+	}
+}
+
+func (st *Store) demoPortsTick(now time.Time) {
+	for a, l := range demoListen {
+		st.portsOrLog(&Payload{Agent: a, HasPorts: true, Ports: l}, now)
+	}
 }

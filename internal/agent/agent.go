@@ -31,7 +31,8 @@ type Agent struct {
 	skip             *regexp.Regexp
 	http             *http.Client
 	containers       map[string]string // id → nazwa
-	off              map[string]bool   // źródła wyłączone w panelu
+	published        []published
+	off              map[string]bool // źródła wyłączone w panelu
 }
 
 type source struct{ kind, name, image, path string }
@@ -74,7 +75,8 @@ func Run() error {
 	var lastScan, lastConn, lastNeigh time.Time
 	bad := 0
 	for {
-		if time.Since(lastScan) > time.Minute {
+		scan := time.Since(lastScan) > time.Minute
+		if scan {
 			a.discover()
 			lastScan = time.Now()
 		}
@@ -96,7 +98,14 @@ func Run() error {
 			}
 			lastConn = time.Now()
 		}
-		if len(p.Batches) > 0 || p.HasConn || p.Net != nil {
+		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
+			if l, err := sys.ports(); err == nil {
+				p.Ports, p.HasPorts = l, true
+			} else {
+				p.PortsErr = err.Error()
+			}
+		}
+		if len(p.Batches) > 0 || p.HasConn || p.Net != nil || scan {
 			if err := a.send(p); err != nil {
 				if bad++; bad == 1 || bad%60 == 0 {
 					log.Println("Nie mogę wysłać, ponawiam:", err)
@@ -275,6 +284,7 @@ func (a *Agent) glob(kind, name, pat string) {
 func (a *Agent) discoverDocker() {
 	dir := a.root + proto.Env("PORTIER_DOCKER", "/var/lib/docker")
 	cfgs, _ := filepath.Glob(dir + "/containers/*/config.v2.json")
+	a.published = nil
 	for _, c := range cfgs {
 		b, err := os.ReadFile(c)
 		if err != nil {
@@ -286,12 +296,16 @@ func (a *Agent) discoverDocker() {
 			State  struct{ Running bool }
 			Config struct{ Image string }
 			Mounts map[string]struct{ Source string } `json:"MountPoints"`
+			Net    struct{ Ports dockerPorts }        `json:"NetworkSettings"`
 		}
 		if json.Unmarshal(b, &d) != nil {
 			continue
 		}
 		name := strings.TrimPrefix(d.Name, "/")
 		a.containers[d.ID] = name
+		if d.State.Running {
+			a.published = append(a.published, d.Net.Ports.list(name)...)
+		}
 		if !d.State.Running || strings.Contains(name, "portier") {
 			continue
 		}

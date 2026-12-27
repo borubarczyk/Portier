@@ -23,19 +23,32 @@ type Conn struct {
 	Open      int    `json:"open"`
 }
 
+// Listen to port, na którym program tej maszyny czeka na połączenia.
+type Listen struct {
+	Proto     string   `json:"proto"` // tcp | udp
+	Port      int      `json:"port"`  // port na maszynie, także dla kontenera
+	Addrs     []string `json:"addrs"`
+	Proc      string   `json:"proc,omitempty"`
+	Container string   `json:"container,omitempty"`
+	Inner     int      `json:"inner,omitempty"` // port w kontenerze, gdy Docker go wystawia
+}
+
 // Payload wysyła agent do serwera.
 type Payload struct {
-	Agent   string     `json:"agent"`
-	OS      string     `json:"os"`
-	TZ      int        `json:"tz"` // przesunięcie strefy w sekundach
-	IPs     []string   `json:"ips,omitempty"`
-	Batches []Batch    `json:"batches,omitempty"`
-	Conns   []Conn     `json:"conns,omitempty"`
-	HasConn bool       `json:"has_conn,omitempty"`
-	Net     *NetSample `json:"net,omitempty"`
-	Neigh   []Neigh    `json:"neigh,omitempty"`
-	Version string     `json:"version,omitempty"`
-	Shared  bool       `json:"-"` // przysłane ze wspólnym tokenem
+	Agent    string     `json:"agent"`
+	OS       string     `json:"os"`
+	TZ       int        `json:"tz"` // przesunięcie strefy w sekundach
+	IPs      []string   `json:"ips,omitempty"`
+	Batches  []Batch    `json:"batches,omitempty"`
+	Conns    []Conn     `json:"conns,omitempty"`
+	HasConn  bool       `json:"has_conn,omitempty"`
+	Net      *NetSample `json:"net,omitempty"`
+	Neigh    []Neigh    `json:"neigh,omitempty"`
+	Version  string     `json:"version,omitempty"`
+	Ports    []Listen   `json:"ports,omitempty"`
+	HasPorts bool       `json:"has_ports,omitempty"`
+	PortsErr string     `json:"ports_err,omitempty"`
+	Shared   bool       `json:"-"` // przysłane ze wspólnym tokenem
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

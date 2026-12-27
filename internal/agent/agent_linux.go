@@ -232,6 +232,18 @@ func (s *system) conns() ([]proto.Conn, error) {
 
 var reCID = regexp.MustCompile(`[0-9a-f]{64}`)
 
+func (s *system) container(dir string) string {
+	cg, _ := os.ReadFile(dir + "/cgroup")
+	id := reCID.FindString(string(cg))
+	if id == "" {
+		return ""
+	}
+	if n := s.a.containers[id]; n != "" {
+		return n
+	}
+	return "kontener " + id[:12]
+}
+
 func (s *system) scanProcs(dirs []string) {
 	for _, d := range dirs {
 		fds, err := os.ReadDir(d + "/fd")
@@ -247,13 +259,7 @@ func (s *system) scanProcs(dirs []string) {
 			if info == nil {
 				info = &procInfo{}
 				b, _ := os.ReadFile(d + "/comm")
-				info.name = strings.TrimSpace(string(b))
-				cg, _ := os.ReadFile(d + "/cgroup")
-				if id := reCID.FindString(string(cg)); id != "" {
-					if info.container = s.a.containers[id]; info.container == "" {
-						info.container = "kontener " + id[:12]
-					}
-				}
+				info.name, info.container = strings.TrimSpace(string(b)), s.container(d)
 			}
 			s.procs[l[8:len(l)-1]] = *info
 		}

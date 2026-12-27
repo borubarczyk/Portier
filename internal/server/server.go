@@ -305,6 +305,18 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/paths", s.paths)
 	api("GET /api/conns", s.connList)
 	api("GET /api/conn", s.connOne)
+	api("GET /api/ports", s.portList)
+	api("GET /api/port", s.portOne)
+	admin("POST /api/port", func(r *http.Request, x *Session) (any, error) {
+		var in struct {
+			portID
+			Expected bool
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return "ok", s.st.expectPort(in.portID, in.Expected, x.Name, time.Now())
+	})
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {
 		a, b := s.st.sourceViews()
@@ -563,6 +575,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
+	s.st.portsOrLog(&p, time.Now())
 	w.Header().Set("X-Portier-Skip", skipHeader(s.st.skipFor(p.Agent)))
 	w.WriteHeader(204)
 }

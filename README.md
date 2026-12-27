@@ -16,7 +16,8 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Każdą pozycję można otworzyć:** zdarzenie, adres, konto, stronę, maszynę, połączenie, przepływ, urządzenie, alarm i źródło.
 - **Widać, z czego co wynika:** ocena adresu rozbita na punkty, warunek każdego alarmu i oryginalny wpis z logu przy każdym zdarzeniu.
 - **Historia połączeń:** kto się połączył, z którym programem, kiedy, na jak długo, ile danych przesłał i czy się zalogował. Gdy czegoś nie da się ustalić, panel pisze dlaczego. Torrenty są zebrane w jednym wierszu.
-- **Alarm o usłudze otwartej na internet:** VNC, RDP, baza danych, udziały plików, Docker, WinRM, Telnet lub panel programu do torrentów. Rozstrzyga nazwa programu, nie sam port.
+- **Alarm o usłudze otwartej na internet:** VNC, RDP, baza danych, udziały plików, Docker, WinRM, RPC, Telnet, FTP lub panel programu do torrentów. Rozstrzyga nazwa programu, nie sam port.
+- **Otwarte porty:** na czym słucha każda maszyna z agentem, jak groźne to jest, co zrobić i czy ktoś wszedł już na ten port z internetu. Szczegóły niżej.
 - **Mapa i sieć połączeń** z przybliżaniem.
 - **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
 
@@ -132,6 +133,15 @@ Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Masz
 - Portier nie rozpoznaje setek protokołów jak ntopng, tylko nazwy domen i typowe porty.
 - Historia ma dokładność do godziny. Po dwóch dobach znikają z niej połączenia, które przesłały mniej niż 100 kB na godzinę.
 
+## Otwarte porty
+
+Nic nie trzeba włączać: agent na Linuksie i Windows raz na minutę przysyła listę portów. Starszego agenta trzeba zaktualizować, a panel pokaże którego.
+
+- **Dostęp z internetu** oceniamy tylko z historii połączeń. „Potwierdzone” znaczy, że z publicznego adresu ktoś się już połączył. Brak takiego połączenia nie dowodzi, że port jest zamknięty. Portier nie skanuje z zewnątrz i nikogo o to nie pyta.
+- **Kontenery:** widać port na maszynie, nie ten w środku. Dane pochodzą z plików Dockera, więc działa to też bez `docker-proxy`. Nie widać portów przekazywanych regułami zapory spoza Dockera (np. Kubernetes) ani kontenerów z własnym adresem w sieci.
+- **UDP:** widać port, ale nie wiadomo, kto się z nim łączył. Portów UDP z zakresu tymczasowego (na Linuksie zwykle od 32768, na Windows od 49152) nie pokazujemy, chyba że to usługa systemu, Dockera albo program słuchający tam też po TCP.
+- **Alarm** przychodzi raz, gdy pojawi się nowy port wysokiego ryzyka. Przez pierwszą dobę Portier tylko zapamiętuje to, co już działa. Port, który ma być otwarty, admin oznacza w szczegółach przyciskiem „Tak ma być”.
+
 ## Kody odpowiedzi
 
 Widok „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
@@ -154,6 +164,7 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - logowanie o porze, o której dane konto nigdy się nie logowało (po dwóch tygodniach i 20 logowaniach)
 - urządzenie wysyła dużo więcej danych niż zwykle: ponad 200 MB w godzinę, 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord (po dwóch dobach obserwacji)
 - w sieci pojawiło się nowe urządzenie
+- na maszynie pojawił się nowy otwarty port wysokiego ryzyka, np. bazy danych
 - maszyna z agentem milczy od 5 minut
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
 - Twój program łączy się z adresem, który wcześniej atakował

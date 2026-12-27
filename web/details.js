@@ -110,7 +110,7 @@ export const openEntity = (f, v, label) => open(FIELDS[f][0], f + v, async () =>
 export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); redraw(); app.reload() })()
 export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
-  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null)),
+  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.port ? btn('Pokaż port', () => app.openPort(d.port)) : null)),
     h('div', { class: 'story' }, h('p', {}, a.text)),
     part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: [a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ') || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
     part('Dane', facts(fact('Ważność', sev(a.sev)), fact('Rodzaj', a.kind), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
@@ -136,10 +136,10 @@ export const connCols = own => [
   { t: 'Czas trwania', l: 'trwało', s: c => connEnd(c) - c.first, f: connSpan },
   { t: 'Dane', s: c => c.down + c.up, f: connData },
   { t: 'Czy ktoś się zalogował', l: 'logowanie', s: c => c.login.state, f: c => connLogin(c.login) }].filter(Boolean)
+const ans = (t, v, why) => h('div', { class: 'ans' }, h('dt', {}, t), h('dd', {}, h('b', {}, v), why ? h('p', { class: 'soft' }, why) : null))
 const inbound = c => c.dir === 'in'
 export const openConn = id => open('Połączenie', 'c' + id, async () => {
   const { conn: c, metered } = await api('conn?id=' + id), netflow = 'Pokaże je router, jeśli włączysz w nim NetFlow lub IPFIX na port 2055 Portiera.'
-  const ans = (t, v, why) => h('div', { class: 'ans' }, h('dt', {}, t), h('dd', {}, h('b', {}, v), why ? h('p', { class: 'soft' }, why) : null))
   return [h('div', { class: 'd-head' }, h('h1', {}, `${c.name || c.ip} ${inbound(c) ? '→' : '←'} ${connWho(c)}`), h('p', { class: 'soft' }, inbound(c) ? `Ktoś połączył się z ${c.agent}.` : `${c.agent} połączył się na zewnątrz.`), h('div', { class: 'acts' }, btn('Pokaż adres', () => openIP(c.ip)), btn('Wszystkie połączenia adresu', () => goTo('polaczenia', [['ip', c.ip, c.name ? `${c.name} (${c.ip})` : c.ip]]), 'plain'))),
     part('Najważniejsze', h('dl', { class: 'answers' },
       ans('Czy trwa teraz?', connState(c), c.state === 'unknown' ? `Agent na ${c.agent} milczy, więc nie wiadomo, czy połączenie nadal trwa. Ostatnio widziane ${exact(c.last)}.` : ''),
@@ -193,3 +193,4 @@ export const openReport = () => open('Raport', 'raport', async () => {
     h('p', { class: 'soft' }, !ntfy ? 'Żeby dostawać raport na telefon, podłącz ntfy w Ustawieniach.' : at === 'off' ? 'Codzienne wysyłanie jest wyłączone.' : `Codziennie o ${at} trafia na ntfy.`),
     ntfy && admin() ? btn('Wyślij teraz', guard(async () => { await post('report'); toast('Wysłano na ntfy') }), 'main') : null]
 })
+export { open, part, fact, facts, ans } // klocki dla widoków, które mają własny plik

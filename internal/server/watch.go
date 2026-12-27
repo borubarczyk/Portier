@@ -47,6 +47,9 @@ func (s *Store) forgetAgent(name string) error {
 	if _, err := s.db.Exec(`UPDATE alerts SET ack=1 WHERE key LIKE ? ESCAPE '\'`, likePrefix(ownAlert+"silent|"+name+"|")); err != nil {
 		return err
 	}
+	if err := s.dropPorts(name); err != nil {
+		return err
+	}
 	return s.saveAgents()
 }
 
