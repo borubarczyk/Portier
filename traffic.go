@@ -10,20 +10,6 @@ import (
 	"time"
 )
 
-// Flow to jedna rozmowa pokazywana w panelu.
-type Flow struct {
-	Src     string  `json:"src"`
-	Dst     string  `json:"dst"`
-	SrcName string  `json:"src_name"`
-	DstName string  `json:"dst_name"`
-	Port    int     `json:"port"`
-	App     string  `json:"app"`
-	Bps     float64 `json:"bps"`
-	IP      string  `json:"ip"` // strona, o którą warto zapytać (zwykle ta z internetu)
-	Verdict string  `json:"verdict"`
-	Geo     Geo     `json:"geo"`
-}
-
 type agentNet struct {
 	iface, err string
 	last       time.Time
@@ -42,22 +28,31 @@ type NetLive struct {
 	mu     sync.Mutex
 	agents map[string]*agentNet
 	names  map[string]string
-	use    map[useKey]*[2]int64
+	use    map[useKey]*useVal
 }
 
 type useKey struct {
-	hour   int64
-	ip     string
-	inside bool
+	hour            int64
+	agent, in, peer string
+	port            int
+	served          bool
+}
+
+type useVal struct {
+	down, up int64
+	name     string
 }
 
 const netPoints = 200
 
-const netSchema = `CREATE TABLE IF NOT EXISTS netuse(hour INTEGER, ip TEXT, inside INTEGER, down INTEGER, up INTEGER, PRIMARY KEY(hour,ip,inside)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS nu_ip ON netuse(ip,hour);`
+// Każda maszyna ma osobne wiersze, bo dwóch agentów może widzieć ten sam ruch.
+const netSchema = `DROP TABLE IF EXISTS netuse;
+CREATE TABLE IF NOT EXISTS netflow(hour INTEGER, agent TEXT, inip TEXT, peer TEXT, port INTEGER, served INTEGER, name TEXT, down INTEGER, up INTEGER, PRIMARY KEY(hour,agent,inip,peer,port,served)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS nf_in ON netflow(inip,hour);
+CREATE INDEX IF NOT EXISTS nf_peer ON netflow(peer,hour);`
 
 func NewNetLive() *NetLive {
-	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*[2]int64{}}
+	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*useVal{}}
 }
 
 func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
@@ -85,14 +80,6 @@ func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
 		a.series = a.series[len(a.series)-netPoints:]
 	}
 	hour := now.Truncate(time.Hour).UnixMilli()
-	add := func(ip string, inside bool, down, up int64) {
-		k := useKey{hour, ip, inside}
-		if n.use[k] == nil {
-			n.use[k] = &[2]int64{}
-		}
-		n.use[k][0] += down
-		n.use[k][1] += up
-	}
 	for _, x := range a.flows {
 		x.bps = 0
 	}
@@ -103,8 +90,15 @@ func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
 		}
 		k := f.In + "|" + f.Out + "|" + f.Proto + "|" + portName(f.Port)
 		a.flows[k] = &liveFlow{f, float64(f.Down+f.Up) * 8 / s.Secs, now}
-		add(f.In, true, f.Down, f.Up)
-		add(f.Out, false, f.Up, f.Down)
+		u := useKey{hour, agent, f.In, f.Out, f.Port, f.Served}
+		if n.use[u] == nil {
+			n.use[u] = &useVal{}
+		}
+		n.use[u].down += f.Down
+		n.use[u].up += f.Up
+		if d := n.names[f.Out]; d != "" {
+			n.use[u].name = d
+		}
 	}
 	for k, x := range a.flows {
 		if now.Sub(x.last) > 15*time.Second {
@@ -117,7 +111,7 @@ func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
 func (n *NetLive) Save(st *Store, before int64) error {
 	n.mu.Lock()
 	use := n.use
-	n.use = map[useKey]*[2]int64{}
+	n.use = map[useKey]*useVal{}
 	n.mu.Unlock()
 	err := func() error {
 		tx, err := st.db.Begin()
@@ -126,11 +120,12 @@ func (n *NetLive) Save(st *Store, before int64) error {
 		}
 		defer tx.Rollback()
 		for k, v := range use {
-			if _, err := tx.Exec(`INSERT INTO netuse VALUES(?,?,?,?,?) ON CONFLICT(hour,ip,inside) DO UPDATE SET down=down+excluded.down, up=up+excluded.up`, k.hour, k.ip, k.inside, v[0], v[1]); err != nil {
+			if _, err := tx.Exec(`INSERT INTO netflow VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET down=down+excluded.down, up=up+excluded.up, name=CASE WHEN excluded.name!='' THEN excluded.name ELSE name END`, k.hour, k.agent, k.in, k.peer, k.port, k.served, v.name, v.down, v.up); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(`DELETE FROM netuse WHERE hour<?`, before); err != nil {
+		// po dwóch dobach drobnica (skany, pojedyncze zapytania) tylko zajmuje miejsce
+		if _, err := tx.Exec(`DELETE FROM netflow WHERE hour<? OR (hour<? AND down+up<100000)`, before, time.Now().Add(-48*time.Hour).UnixMilli()); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -139,8 +134,8 @@ func (n *NetLive) Save(st *Store, before int64) error {
 		n.mu.Lock()
 		for k, v := range use {
 			if o := n.use[k]; o != nil {
-				o[0] += v[0]
-				o[1] += v[1]
+				o.down += v.down
+				o.up += v.up
 			} else {
 				n.use[k] = v
 			}
@@ -186,35 +181,10 @@ func (s *Server) netState(r *http.Request) (any, error) {
 		}
 	}
 	out := map[string]any{"agents": names, "agent": pick, "error": "", "iface": "", "series": [][3]float64{}}
-	var live []liveFlow
 	if a := n.agents[pick]; a != nil {
 		out["error"], out["iface"], out["series"] = a.err, a.iface, append([][3]float64{}, a.series...)
-		for _, f := range a.flows {
-			live = append(live, *f)
-		}
 	}
 	n.mu.Unlock()
-	sort.Slice(live, func(a, b int) bool {
-		if live[a].bps != live[b].bps {
-			return live[a].bps > live[b].bps
-		}
-		return live[a].In+live[a].Out < live[b].In+live[b].Out
-	})
-	flows := []Flow{}
-	for _, l := range live[:min(len(live), 40)] {
-		f := Flow{Src: l.In, Dst: l.Out, Port: l.Port, Bps: l.bps, App: appPorts[l.Port], IP: l.Out}
-		if l.Served {
-			f.Src, f.Dst = l.Out, l.In
-		}
-		if f.App == "" {
-			f.App = l.Proto
-		}
-		f.SrcName, f.DstName = s.label(f.Src), s.label(f.Dst)
-		v := s.st.IP(f.IP)
-		f.Verdict, f.Geo = v.Verdict, v.Geo
-		flows = append(flows, f)
-	}
-	out["flows"] = flows
 	use, err := s.usage(since(r))
 	out["usage"] = use
 	return out, err
@@ -240,7 +210,7 @@ type usageRow struct {
 }
 
 func (s *Server) usage(from int64) ([]usageRow, error) {
-	rows, err := s.st.db.Query(`SELECT ip,SUM(down),SUM(up) FROM netuse WHERE inside=1 AND hour>=? GROUP BY ip ORDER BY SUM(down)+SUM(up) DESC LIMIT 30`, from-3600000)
+	rows, err := s.st.db.Query(`SELECT inip,MAX(d),MAX(u) FROM (SELECT inip,agent,SUM(down) d,SUM(up) u FROM netflow WHERE hour>=? GROUP BY inip,agent) GROUP BY inip ORDER BY MAX(d+u) DESC LIMIT 30`, from-3600000)
 	if err != nil {
 		return nil, err
 	}
@@ -260,16 +230,24 @@ func (s *Server) usage(from int64) ([]usageRow, error) {
 // demo udaje ruch w sieci.
 func (n *NetLive) demo(ctx context.Context) {
 	down, up := 40e6, 8e6
-	fl := []NetFlow{{In: "192.168.1.20", Out: "192.0.2.15", Port: 443, Proto: "TCP"}, {In: "192.168.1.31", Out: "203.0.113.24", Port: 32400, Proto: "TCP", Served: true}, {In: "192.168.1.31", Out: "203.0.113.77", Port: 51413, Proto: "UDP"}, {In: "192.168.1.31", Out: "198.51.100.4", Port: 22, Proto: "TCP", Served: true}, {In: "192.168.1.20", Out: "192.168.1.31", Port: 445, Proto: "TCP"}}
+	fl := []NetFlow{{In: "192.168.1.20", Out: "192.0.2.15", Port: 443, Proto: "TCP"}, {In: "192.168.1.31", Out: "203.0.113.24", Port: 32400, Proto: "TCP", Served: true}, {In: "192.168.1.31", Out: "203.0.113.77", Port: 51413, Proto: "UDP"}, {In: "192.168.1.31", Out: "198.51.100.4", Port: 22, Proto: "TCP", Served: true}, {In: "192.168.1.20", Out: "192.168.1.31", Port: 445, Proto: "TCP"}, {In: "192.168.1.20", Out: "198.51.100.33", Port: 443, Proto: "TCP"}, {In: "192.168.1.31", Out: "192.0.2.80", Port: 443, Proto: "TCP"}, {In: "192.168.1.31", Out: "198.51.100.58", Port: 443, Proto: "TCP"}, {In: "192.168.1.31", Out: "203.0.113.10", Port: 443, Proto: "TCP", Served: true}, {In: "192.168.1.20", Out: "192.168.1.1", Port: 53, Proto: "UDP"}}
 	step := func(t time.Time) {
 		down = max(2e6, min(300e6, down*(0.82+rand.Float64()*0.38)))
 		up = max(1e6, min(90e6, up*(0.82+rand.Float64()*0.38)))
-		s := &NetSample{Iface: "eth0", Secs: 3, Down: int64(down * 3 / 8), Up: int64(up * 3 / 8), Names: map[string]string{"192.0.2.15": "video.example.com"}}
+		s := &NetSample{Iface: "eth0", Secs: 3, Names: map[string]string{"192.0.2.15": "video.example.com", "198.51.100.33": "cdn.example.net", "192.0.2.80": "updates.example.org", "198.51.100.58": "backup.example.net"}}
 		for i, f := range fl {
-			f.Down = int64(down / float64(i*i*3+2) * (0.7 + rand.Float64()*0.6) * 3 / 8)
-			f.Up = f.Down / 9
+			v := down
+			if f.Served {
+				v = up
+			}
+			big := int64(v / float64(i+2) * (0.7 + rand.Float64()*0.6) * 3 / 8)
+			f.Down, f.Up = big, big/12
 			if f.Served {
 				f.Down, f.Up = f.Up, f.Down
+			}
+			if !isPrivate(f.Out) {
+				s.Down += f.Down
+				s.Up += f.Up
 			}
 			s.Flows = append(s.Flows, f)
 		}

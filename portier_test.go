@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/net/dns/dnsmessage"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -496,7 +498,56 @@ func TestMeter(t *testing.T) {
 	if err != nil || len(u) == 0 || u[0].IP != "192.168.1.5" || u[0].Down != 2200 {
 		t.Fatalf("%v %+v", err, u)
 	}
-	v, err := srv.netState(httptest.NewRequest("GET", "/api/net", nil))
+	get := func(q string) map[string]any {
+		t.Helper()
+		v, err := srv.paths(httptest.NewRequest("GET", "/api/paths?agent=srv&h=1&"+q, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(map[string]any)
+	}
+	for _, q := range []string{"", "by=country", "by=site", "live=1"} {
+		d := get(q)
+		in, out, mid := 0.0, 0.0, 0.0
+		for _, x := range d["sources"].([]*pathNode) {
+			in += x.V
+		}
+		for _, x := range d["dests"].([]*pathNode) {
+			out += x.V
+		}
+		for _, x := range d["links"].([]*pathLink) {
+			mid += x.V
+		}
+		if tot := d["total"].(float64); tot <= 0 || math.Abs(in-tot) > 1 || math.Abs(out-tot) > 1 || math.Abs(mid-tot) > 1 {
+			t.Fatalf("%q: sumy się nie zgadzają: %v %v %v %v", q, in, out, mid, tot)
+		}
+	}
+	d := get("src=198.51.100.4") // ktoś z zewnątrz łączy się do nas: my jesteśmy celem
+	if x := d["dests"].([]*pathNode); len(x) != 1 || x[0].ID != "192.168.1.5" || x[0].V != 200 {
+		t.Fatalf("%+v", x)
+	}
+	if x := get("by=site&src=192.168.1.5")["dests"].([]*pathNode); len(x) != 1 || x[0].ID != "example.com" {
+		t.Fatalf("%+v", x[0])
+	}
+	// drugi agent widzący to samo nie podwaja zużycia
+	if err := st.Ingest(&Payload{Agent: "lustro", Net: s}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.net.Save(st, 0); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := srv.usage(0); u[0].Down != 2200 {
+		t.Fatalf("%+v", u)
+	}
+	many := &NetSample{Iface: "x", Secs: 1}
+	for i := 0; i < 200; i++ {
+		many.Flows = append(many.Flows, NetFlow{In: fmt.Sprintf("10.0.0.%d", i%50+1), Out: fmt.Sprintf("203.0.113.%d", i+1), Port: 443, Down: int64(i + 1)})
+	}
+	st.net.Add("srv", many, time.Now())
+	if d := get("live=1"); len(d["sources"].([]*pathNode)) != pathSrcs || len(d["dests"].([]*pathNode)) != pathDests {
+		t.Fatal("brak grupowania w Pozostałe")
+	}
+	v, err := srv.netState(httptest.NewRequest("GET", "/api/net?agent=srv", nil))
 	if err != nil || v.(map[string]any)["agent"] != "srv" {
 		t.Fatalf("%v %+v", err, v)
 	}

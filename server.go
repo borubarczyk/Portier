@@ -237,6 +237,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/logins", s.loginList)
 	api("GET /api/web", s.web)
 	api("GET /api/net", s.netState)
+	api("GET /api/paths", s.paths)
 	api("GET /api/conns", func(r *http.Request) (any, error) { return s.st.OpenConns(), nil })
 	api("GET /api/addresses", func(r *http.Request) (any, error) { return s.book.All(), nil })
 	user("GET /api/sources", func(r *http.Request, x *Session) (any, error) {
@@ -595,7 +596,7 @@ func (s *Server) ip(r *http.Request) (any, error) {
 		}
 	}
 	var moved struct{ Down, Up int64 } // z punktu widzenia tego adresu
-	if err := s.st.db.QueryRow(`SELECT COALESCE(SUM(down),0),COALESCE(SUM(up),0) FROM netuse WHERE ip=? AND hour>=?`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
+	if err := s.st.db.QueryRow(`SELECT COALESCE(MAX(d),0),COALESCE(MAX(u),0) FROM (SELECT SUM(CASE WHEN inip=?1 THEN down ELSE up END) d,SUM(CASE WHEN inip=?1 THEN up ELSE down END) u FROM netflow WHERE (inip=?1 OR peer=?1) AND hour>=?2 GROUP BY agent)`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
 		return nil, err
 	}
 	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil

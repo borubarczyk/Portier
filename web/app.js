@@ -370,25 +370,92 @@ function netPanel(d) {
     const b = svg.getBoundingClientRect(), t = t0 + (e.clientX - b.left) / b.width * (t1 - t0)
     const q = p.reduce((a, c) => Math.abs(c[0] - t) < Math.abs(a[0] - t) ? c : a)
     cross.setAttribute('x1', x(q[0])); cross.setAttribute('x2', x(q[0])); cross.removeAttribute('hidden')
-    tip.replaceChildren(h('b', {}, `${rate(q[1])} pobieranie`), h('b', {}, `${rate(q[2])} wysyłanie`), h('span', {}, clock(q[0]))); tip.hidden = false; tip.classList.add('hold')
+    tip.replaceChildren(h('b', {}, `${rate(q[1])} pobieranie`), h('b', {}, `${rate(q[2])} wysyłanie`), h('span', {}, clock(q[0]))); tip.hidden = false
     tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 12)) + 'px'; tip.style.top = e.clientY + 16 + 'px'
   })
-  svg.addEventListener('pointerleave', () => { tip.hidden = true; tip.classList.remove('hold'); cross.setAttribute('hidden', '') })
-  const top1 = Math.max(1, ...d.flows.map(f => f.bps)), nm = (n, ip) => n || ip
+  svg.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('hidden', '') })
   return h('div', { class: 'stack' },
     h('section', { class: 'panel pad' }, h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', { class: 'code' }, h('i', { class: 'c' + c }), n), h('strong', {}, rate(v)))),
       h('label', { class: 'pickm' }, 'Maszyna', h('select', { onchange: e => { netAgent = e.target.value; e.target.blur(); go(false) } }, d.agents.map(a => h('option', { value: a, selected: a === d.agent }, a))))),
       svg, h('div', { class: 'axis solo' }, h('div', {}, h('span', { style: 'left:0' }, clock(t0)), h('span', { style: 'left:100%' }, 'teraz'))), h('p', { class: 'soft num', style: 'font-size:13px' }, `Góra wykresu: ${rate(top)}`)),
-    h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto z kim teraz rozmawia')), d.flows.length ? h('ul', { class: 'list', style: 'padding-bottom:10px' }, d.flows.slice(0, 12).map(f => h('li', {}, h('button', { class: 'flow', onclick: () => openIP(f.ip) }, mark(f.verdict),
-      h('b', {}, nm(f.src_name, f.src), h('span', { class: 'soft' }, ' → '), nm(f.dst_name, f.dst)), h('span', { class: 'num' }, rate(f.bps)),
-      h('span', { class: 'tx' }, [f.app, f.port ? `port ${f.port}` : '', place(f.geo)].filter(Boolean).join(' · ')), h('i', { class: 'bar', 'aria-hidden': 'true' }, h('u', { style: `width:${f.bps / top1 * 100}%` })))))) : empty('Teraz cisza.')),
+    pathPanel(paths),
     d.usage.length ? h('section', { class: 'panel' }, h('div', { class: 'feed-head' }, h('h2', {}, 'Kto ile zużył w wybranym okresie')), table([
       { t: 'Urządzenie', f: who }, { t: 'Pobrane', r: 1, l: 'pobrane', f: u => size(u.down) }, { t: 'Wysłane', r: 1, l: 'wysłane', f: u => size(u.up) }, { t: 'Razem', r: 1, l: 'razem', f: u => size(u.down + u.up) }
     ], d.usage)) : '')
 }
+/* skąd → dokąd */
+let paths = null, pathLive = true, pathBy = 'ip', pathSrc = ''
+const flowColor = v => v === 'attack' ? 'var(--attack)' : v === 'watch' ? 'var(--watch)' : 'var(--c2)'
+function pathPanel(d) {
+  if (!d) return ''
+  const amount = v => pathLive ? rate(v) : size(v)
+  const seg = (cur, opts, set) => h('div', { class: 'seg' }, opts.map(([k, n]) => h('button', { 'aria-pressed': String(cur === k), onclick: () => { set(k); go(false) } }, n)))
+  const period = $('#range').selectedOptions[0].textContent
+  return h('section', { class: 'panel' },
+    h('div', { class: 'feed-head wrap' }, h('h2', {}, 'Skąd dokąd płynie ruch'), h('strong', { class: 'num' }, `Razem ${amount(d.total)}`)),
+    h('div', { class: 'filters pathf' }, seg(pathLive, [[true, 'Teraz'], [false, period]], k => pathLive = k), seg(pathBy, [['ip', 'Adresy docelowe'], ['site', 'Strony'], ['country', 'Kraje']], k => pathBy = k),
+      pathSrc && h('button', { class: 'btn', onclick: () => { pathSrc = ''; go(false) } }, 'Pokaż wszystkie źródła')),
+    d.links.length ? [sankey(d, amount), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw c2' }), 'Zwykły ruch'), h('span', {}, h('i', { class: 'sw c4' }), 'Podejrzany adres'), h('span', {}, h('i', { class: 'sw c5' }), 'Adres, który atakował')),
+      h('details', { class: 'more', open: pathOpen, ontoggle: e => pathOpen = e.target.open }, h('summary', {}, d.count > d.rows.length ? `Lista: ${d.rows.length} największych z ${nf.format(d.count)}` : 'Lista połączeń'), table([
+        { t: 'Skąd', f: r => h('span', { class: 'cellname' }, h('b', {}, r.src_name || r.src), h('small', { class: 'num' }, r.src_name ? r.src : '')) },
+        { t: 'Dokąd', f: r => h('span', { class: 'cellname' }, h('b', {}, r.dst_name || r.dst), h('small', { class: 'num' }, r.dst_name ? r.dst : '')) },
+        { t: 'Ocena', f: r => vlabel(r.verdict) }, { t: 'Usługa', f: r => [r.app, r.port ? `port ${r.port}` : ''].filter(Boolean).join(', ') }, { t: 'Kraj', f: r => country(r.geo.cc) }, { t: pathLive ? 'Prędkość' : 'Dane', r: 1, f: r => amount(r.v) }
+      ], d.rows))] : empty(pathLive ? 'Teraz cisza. Wybierz dłuższy okres, żeby zobaczyć historię.' : 'Brak zapisanego ruchu w tym okresie.'))
+}
+let pathOpen = false
+function sankey(d, amount) {
+  const W = Math.max(300, Math.min(1560, main.clientWidth || innerWidth) - (innerWidth < 860 ? 60 : 88)), small = W < 700
+  const lw = small ? W * .3 : 210, x0 = lw, rw = small ? W * .36 : 270, x1 = W - rw, bar = small ? 6 : 10, gap = 8, slot = small ? 34 : 24
+  const H0 = Math.max(240, Math.max(d.sources.length, d.dests.length) * (slot + gap) + 60)
+  // najmniejsze węzły dostają miejsce na podpis, reszta dzieli się proporcjonalnie
+  const lay = ns => {
+    const free = H0 - ns.length * gap, m = new Map(); let k = free / d.total
+    for (let i = 0; i < 6; i++) { const fix = ns.filter(n => n.v * k < slot); k = (free - fix.length * slot) / Math.max(1e-9, ns.filter(n => n.v * k >= slot).reduce((a, n) => a + n.v, 0)); if (!isFinite(k) || k < 0) { k = 0; break } }
+    return { ns, m, k }
+  }
+  const L = lay(d.sources), R = lay(d.dests), k = Math.max(1e-12, Math.min(...[L.k, R.k].filter(x => x > 0), H0 / d.total))
+  let H = 0
+  for (const c of [L, R]) { let y = 0; for (const n of c.ns) { const t = Math.max(2, n.v * k), s = Math.max(slot, t); c.m.set(n.id, { n, y: y + (s - t) / 2, t, mid: y + s / 2, off: 0 }); y += s + gap } c.h = y - gap; H = Math.max(H, c.h) }
+  for (const c of [L, R]) for (const p of c.m.values()) { p.y += (H - c.h) / 2; p.mid += (H - c.h) / 2 }
+  const cut = (t, n) => { // końcówka adresu (" .31") musi zostać widoczna
+    if (t.length <= n) return t
+    const e = t.match(/ [.:]\w+$/)?.[0] || ''
+    return t.slice(0, Math.max(3, n - 1 - e.length)).trimEnd() + '…' + e
+  }
+  const chars = Math.floor((lw - 8) / 7.8)
+  const order = (m, id) => [...m.keys()].indexOf(id)
+  const links = [...d.links].sort((a, b) => order(L.m, a.src) - order(L.m, b.src) || order(R.m, a.dst) - order(R.m, b.dst))
+  const label = (id, m) => m.get(id).n.label
+  const pos = new Map()
+  for (const l of links) { const a = L.m.get(l.src), t = a.t * l.v / a.n.v; pos.set(l, { y0: a.y + a.off, t0: t }); a.off += t }
+  for (const l of [...links].sort((a, b) => order(R.m, a.dst) - order(R.m, b.dst) || order(L.m, a.src) - order(L.m, b.src))) { const b = R.m.get(l.dst), t = b.t * l.v / b.n.v; Object.assign(pos.get(l), { y1: b.y + b.off, t1: t }); b.off += t }
+  const xm = (x0 + x1) / 2, a0 = x0 + bar, svg = s('svg', { class: 'sankey', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'group', 'aria-label': 'Ruch od źródeł po lewej do celów po prawej. Te same dane są na liście poniżej.' })
+  const paths = links.map(l => {
+    const p = pos.get(l)
+    const el = s('path', { class: 'rib', fill: flowColor(l.verdict), d: `M${a0} ${p.y0}C${xm} ${p.y0} ${xm} ${p.y1} ${x1} ${p.y1}V${p.y1 + Math.max(1, p.t1)}C${xm} ${p.y1 + Math.max(1, p.t1)} ${xm} ${p.y0 + Math.max(1, p.t0)} ${a0} ${p.y0 + Math.max(1, p.t0)}Z` })
+    el.link = l
+    return tipOn(el, () => [h('b', {}, amount(l.v)), h('span', {}, `${label(l.src, L.m)} → ${label(l.dst, R.m)}`)])
+  })
+  const focus = f => paths.forEach(p => p.classList.toggle('dim', !!f && !f(p.link)))
+  const node = (p, left) => {
+    const n = p.n, other = n.id === '*', act = left ? !other && (() => { pathSrc = pathSrc === n.id ? '' : n.id; tip.hidden = true; go(false) }) : n.ip && (() => openIP(n.ip))
+    const tx = left ? x0 - 8 : x1 + bar + 8
+    const g = s('g', { class: act ? 'node act' : 'node', tabindex: act ? 0 : null, role: act ? 'button' : null, 'aria-label': `${n.label}, ${amount(n.v)}`, onclick: act || null, onkeydown: e => act && e.key === 'Enter' && act() },
+      s('rect', { x: left ? 0 : x1, y: p.mid - Math.max(slot, p.t) / 2, width: left ? a0 : W - x1, height: Math.max(slot, p.t), fill: 'transparent' }),
+      s('rect', { x: left ? x0 : x1, y: p.y, width: bar, height: p.t, rx: 2, fill: flowColor(n.verdict) }),
+      small ? [s('text', { x: tx, y: p.mid - 3, 'text-anchor': left ? 'end' : 'start' }, cut(n.label, left ? chars : Math.floor((rw - 16) / 7.4))), s('text', { class: 'sub', x: tx, y: p.mid + 12, 'text-anchor': left ? 'end' : 'start' }, amount(n.v))]
+        : s('text', { x: tx, y: p.mid + 5, 'text-anchor': left ? 'end' : 'start' }, cut(n.label, left ? chars - 9 : Math.floor((rw - 100) / 7.8)), s('tspan', { class: 'sub', dx: 8 }, amount(n.v))))
+    g.addEventListener('pointerenter', () => focus(l => (left ? l.src : l.dst) === n.id)); g.addEventListener('pointerleave', () => focus(null))
+    return tipOn(g, () => [h('b', {}, n.label), h('span', {}, [amount(n.v), n.ip && n.ip !== n.label ? n.ip : '', left ? (other ? '' : pathSrc ? 'Kliknij, żeby pokazać wszystkich' : 'Kliknij, żeby zostawić tylko to źródło') : n.ip ? 'Kliknij po szczegóły' : ''].filter(Boolean).join(' · '))])
+  }
+  svg.append(...paths, ...[...L.m.values()].map(p => node(p, true)), ...[...R.m.values()].map(p => node(p, false)))
+  return h('div', { class: 'sankeybox' }, h('div', { class: 'ends' }, h('span', {}, 'Skąd'), h('span', {}, 'Dokąd')), svg)
+}
 let cf = 'ext'
 async function viewConns(ok) {
   const [all, net] = await Promise.all([api('conns'), api(`net?h=${hrs}&agent=${encodeURIComponent(netAgent)}`)])
+  const pk = `paths?h=${hrs}&agent=${encodeURIComponent(net.agent)}&live=${pathLive ? 1 : 0}&by=${pathBy}&src=${encodeURIComponent(pathSrc)}`
+  if (net.agents.length && (pathLive || paths?.key !== pk || Date.now() - paths.at > 15000)) paths = { ...await api(pk), key: pk, at: Date.now() }
   if (!ok()) return
   const F = { ext: ['Z internetem', c => !c.private], in: ['Przychodzące', c => c.dir === 'in'], out: ['Wychodzące', c => c.dir === 'out'], all: ['Wszystkie', () => true] }
   const r = all.filter(F[cf][1])
@@ -400,7 +467,7 @@ async function viewConns(ok) {
       { t: 'Maszyna', f: c => c.agent }, { t: 'Port', r: 1, l: 'port', f: c => String(c.port) }, { t: 'Skąd', f: c => c.private ? 'Sieć lokalna' : place(c.geo) }, { t: 'Od', f: c => when(c.first) }
     ], r.slice(0, 500)) : empty(all.length ? 'Brak takich połączeń.' : 'Żaden agent nie zgłosił jeszcze połączeń.')))
   clearTimeout(viewConns.t)
-  viewConns.t = setTimeout(() => view === 'ruch' && !document.hidden && $('#drawer').hidden && !main.querySelector('select:focus') && !tip.classList.contains('hold') && go(false), 3000)
+  viewConns.t = setTimeout(() => view === 'ruch' && !document.hidden && $('#drawer').hidden && !main.querySelector('select:focus') && tip.hidden && go(false), 3000)
   onLive = null
 }
 

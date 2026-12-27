@@ -1,8 +1,26 @@
 # Portier
 
-Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co. Opisuje to po polsku, zamiast pokazywać surowe logi.
+Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co, oraz dokąd płynie ruch w sieci. Opisuje to po polsku, zamiast pokazywać surowe logi. Jedno narzędzie zamiast GoAccess i podstawowego podglądu z ntopng.
 
-Zobacz bez instalowania czegokolwiek na serwerach (dane zmyślone, login `admin`, hasło `demo`):
+![Ekran główny: mapa ataków i lista zdarzeń na żywo](docs/teraz.png)
+
+| Ruch: skąd dokąd | Strony: kody odpowiedzi | Telefon |
+|---|---|---|
+| ![Wykres przepływu ruchu od źródeł do celów](docs/ruch.png) | ![Kody odpowiedzi HTTP w czasie](docs/strony.png) | ![Widok na telefonie](docs/telefon.png) |
+
+Zrzuty pochodzą z trybu demo, dane są zmyślone.
+
+## Jak to działa
+
+- **Serwer** zbiera zdarzenia, ocenia je i pokazuje panel. Wystarczy jeden.
+- **Agent** działa na każdej maszynie z Linuksem lub Windows, sam znajduje logi i wysyła je do serwera.
+- **UniFi, router, NAS** wysyłają logi przez syslog, bez agenta.
+
+Dane zostają u Ciebie, w katalogu `data`.
+
+## Wypróbuj
+
+Bez podłączania czegokolwiek (dane zmyślone, login `admin`, hasło `demo`):
 
 ```sh
 docker build -t portier .
@@ -51,13 +69,15 @@ Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia 
 
 ## Ruch na żywo
 
-Zakładka „Ruch” zastępuje podstawowy podgląd z ntopng: prędkość na żywo, kto z kim rozmawia (z nazwami stron) i ile danych zużyło każde urządzenie. Mierzy to agent na Linuksie.
+Zakładka „Ruch” pokazuje prędkość na żywo, wykres **skąd dokąd** płyną dane i ile zużyło każde urządzenie. Mierzy to agent na Linuksie.
 
+- **Wykres skąd dokąd:** teraz albo z wybranego okresu, z podziałem na adresy docelowe, strony lub kraje. Im grubsza wstęga, tym więcej danych. Czerwone prowadzą do adresów, które wcześniej atakowały. Kliknij źródło, żeby zostawić tylko je.
 - **Domyślnie** widać ruch maszyny, na której działa agent.
 - **Cała sieć:** ustaw na przełączniku port lustrzany (w UniFi „port mirroring”) skierowany do wolnej karty serwera i wpisz jej nazwę w `PORTIER_NET`.
 - **Prywatność:** agent czyta nagłówki pakietów i nazwy domen z DNS oraz TLS. Treści nie zapisuje.
 - **Windows** wymagałby dodatkowego sterownika, więc tam jest tylko lista połączeń.
 - Portier nie rozpoznaje setek protokołów jak ntopng, tylko nazwy domen i typowe porty.
+- Historia ma dokładność do godziny. Po dwóch dobach znikają z niej połączenia, które przesłały mniej niż 100 kB na godzinę.
 
 ## Kody odpowiedzi
 
