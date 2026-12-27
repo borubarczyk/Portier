@@ -1,5 +1,5 @@
 // Start panelu: logowanie, nawigacja i dane na żywo.
-import { $, h, st, app, api, post, main, admin, guard, toast, kids, icon, tip, narrow } from './ui.js'
+import { $, h, st, app, api, post, main, admin, guard, toast, kids, icon, tip, narrow, T, lang, langPick } from './ui.js'
 import { F, HOURS, readHash, hash, commit, paintBar, closePop, active } from './filter.js'
 import * as D from './details.js'
 import * as V from './views.js'
@@ -27,7 +27,7 @@ app.route = guard(async () => {
   $('#menu').setAttribute('aria-current', String(!TAB.includes(id)))
   $('#top').hidden = v[3] === null
   if (v[3]) paintBar(v[3])
-  document.title = `${v[0]} · Portier`; sheet(false)
+  document.title = `${T(v[0])} · Portier`; sheet(false)
   if (changed) { live = null; scrollTo(0, 0) }
   document.body.classList.add('busy')
   try { const l = await v[1](() => my === seq, sub); if (my === seq && l !== undefined) live = l } finally { if (my === seq) document.body.classList.remove('busy') }
@@ -41,7 +41,7 @@ let es
 const WHY = { rola: 'To konto nie ma dostępu do Portiera. Poproś admina o rolę w Keycloak.', niedostepny: 'Keycloak teraz nie odpowiada. Zaloguj się kontem lokalnym.', sso: 'Logowanie przez Keycloak się nie udało. Spróbuj jeszcze raz.' }
 function gate(...k) {
   es?.close(); es = null; seq++; clearTimeout(timer); timer = 0; D.hide(); closePop(); document.body.classList.remove('in', 'busy')
-  main.replaceChildren(backdrop(), h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', {}, 'Portier'), k))
+  main.replaceChildren(backdrop(), h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', {}, 'Portier'), k, langPick()))
   main.querySelector('input')?.focus()
 }
 app.showLogin = async () => {
@@ -54,7 +54,7 @@ app.showLogin = async () => {
     e.preventDefault()
     const r = await fetch('api/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(f))) }).catch(() => null)
     if (r?.ok) { const { need } = await r.json(); if (need !== 'code') return start(); codeL.hidden = false; err.hidden = true; code.required = true; code.focus(); return }
-    err.textContent = !r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę, a po wielu złych kodach godzinę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.'
+    err.textContent = T(!r ? 'Brak połączenia z serwerem.' : r.status === 429 ? 'Za dużo prób. Odczekaj minutę, a po wielu złych kodach godzinę.' : codeL.hidden ? 'Zły login lub hasło.' : 'Zły login, hasło lub kod. Każdy kod działa tylko raz.')
     err.hidden = false; code.value = ''
   }
   gate(f)
@@ -64,8 +64,8 @@ app.showLogin = async () => {
 function connect() {
   es?.close(); es = new EventSource('api/stream')
   const l = $('#live')
-  es.onopen = () => { l.className = 'live on'; l.textContent = 'Na żywo' }
-  es.onerror = () => { l.className = 'live off'; l.textContent = 'Brak łączności'; if (es?.readyState === 2) setTimeout(() => api('about').then(connect).catch(() => { if (es) setTimeout(connect, 5000) }), 3000) }
+  es.onopen = () => { l.className = 'live on'; l.textContent = T('Na żywo') }
+  es.onerror = () => { l.className = 'live off'; l.textContent = T('Brak łączności'); if (es?.readyState === 2) setTimeout(() => api('about').then(connect).catch(() => { if (es) setTimeout(connect, 5000) }), 3000) }
   es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; live?.(m); if (m.alerts?.length) toast(m.alerts[0].title) }
 }
 async function start() {
@@ -83,11 +83,11 @@ setInterval(() => { if (document.body.classList.contains('in') && !document.hidd
 const link = id => h('a', { 'data-v': id, href: '#' + id }, h('i', { 'aria-hidden': 'true' }), VIEWS[id][0])
 const groups = [...new Set(Object.values(VIEWS).map(v => v[2]))]
 $('#nav').append(...groups.map(g => h('div', { class: 'grp' }, h('span', {}, g), Object.keys(VIEWS).filter(k => VIEWS[k][2] === g).map(link))))
-$('#tabs').prepend(...TAB.map(id => h('a', { 'data-v': id, href: '#' + id }, icon(id), VIEWS[id][0].split(' ')[0])))
+$('#tabs').prepend(...TAB.map(id => h('a', { 'data-v': id, href: '#' + id }, icon(id), T(VIEWS[id][0].split(' ')[0]))))
 const sheet = on => { document.body.classList.toggle('menu', on); $('#menu').setAttribute('aria-expanded', String(on)) }
 $('#menu').onclick = () => sheet(!document.body.classList.contains('menu'))
 $('#scrim').onclick = () => sheet(false)
-if (narrow()) $('#q').placeholder = 'Szukaj'
+if (narrow()) $('#q').placeholder = T('Szukaj')
 $('#me').onclick = () => D.goTo('ustawienia/konto')
 $('#range').append(...Object.entries(HOURS).map(([k, n]) => h('option', { value: k }, n)))
 $('#range').onchange = e => { F.h = +e.target.value; e.target.blur(); commit(st.view) }

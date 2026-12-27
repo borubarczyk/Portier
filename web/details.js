@@ -1,7 +1,7 @@
 // Panel szczegółów. Każdą pozycję w każdym widoku da się tu otworzyć, a z niej
 // przejść dalej; „Wstecz” cofa o jeden krok, a nie zamyka całości.
-import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, codeChip, cap, tip, span } from './ui.js'
-import { F, FIELDS, addTerm, hash, params, valueLabel } from './filter.js'
+import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, codeChip, cap, tip, span, raw, named, LOC, T } from './ui.js'
+import { F, FIELDS, addTerm, hash, params, valueLabel, shown } from './filter.js'
 import { addrForm, ratingOf } from './forms.js'
 import { threatPart } from './threats.js'
 import { blockPart } from './blocks.js'
@@ -15,7 +15,7 @@ async function render() {
   if (my !== seq || !stack.length) return
   tip.hidden = true
   dr.replaceChildren(h('div', { class: 'd-bar' }, stack.length > 1 ? h('button', { class: 'icon-btn', 'aria-label': 'Wstecz', onclick: () => { stack.pop(); render() } }, icon('back')) : null, h('span', { class: 'soft' }, top.kind), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: close }, icon('close'))), ...body)
-  dr.dataset.key = top.key; dr.setAttribute('aria-label', top.kind)
+  dr.dataset.key = top.key; dr.setAttribute('aria-label', T(top.kind))
   if (dr.hidden) { dr.hidden = shade.hidden = false; document.body.style.overflow = 'hidden' }
   dr.scrollTop = keep; if (!dr.contains(document.activeElement)) dr.focus()
 }
@@ -46,7 +46,8 @@ export function goTo(view, terms = []) { for (const [f, v, l] of terms) addTerm(
 
 /* klocki */
 // Fakt: nazwa, wartość i ewentualnie co można z nią zrobić.
-export const fact = (n, v, o = {}) => v === null || v === undefined || v === '' ? null : h('div', { class: 'fact' }, h('dt', {}, n), h('dd', {}, o.open ? h('button', { type: 'button', class: 'linkish', onclick: o.open }, v) : h('span', {}, v), o.f ? h('button', { type: 'button', class: 'mini', title: 'Pokaż tylko takie', onclick: () => filterBy(o.f, o.v ?? v, o.l) }, 'Filtruj') : null))
+// Wartość z filtrem bez osobnej etykiety to dana (konto, maszyna), więc zostaje surowa.
+export const fact = (n, v, o = {}) => v === null || v === undefined || v === '' ? null : h('div', { class: 'fact' }, h('dt', {}, n), h('dd', {}, o.open ? h('button', { type: 'button', class: 'linkish', onclick: o.open }, o.f ? shown(o.f, v) : v) : h('span', {}, o.f ? shown(o.f, v) : v), o.f ? h('button', { type: 'button', class: 'mini', title: 'Pokaż tylko takie', onclick: () => filterBy(o.f, o.v ?? v, o.l) }, 'Filtruj') : null))
 export const facts = (...k) => h('dl', { class: 'facts' }, k)
 export const part = (t, ...k) => { const b = kids(k); return b.length ? h('section', { class: 'd-part' }, sec(t), b) : null }
 // Łańcuch węzłów: skąd wiemy to, co wiemy.
@@ -67,10 +68,10 @@ export const openEvent = id => open('Zdarzenie', 'e' + id, async () => {
   return [h('div', { class: 'd-head' }, h('h1', {}, e.text), h('p', { class: 'soft' }, exact(e.ts))),
     part('Skąd to wiemy', chain([...d.why.map(x => ({ d: x })), d.info ? { t: `Ocena adresu: ${VERDICT[d.info.verdict]}`, d: h('button', { type: 'button', class: 'linkish', onclick: () => openIP(e.ip) }, `Zobacz, z czego wynika ${d.info.score}/100`), cls: 'last ' + d.info.verdict } : null])),
     part('Dane', facts(
-      fact('Adres', e.ip && (e.name ? `${e.name} (${e.ip})` : e.ip), { open: () => openIP(e.ip), f: 'ip', v: e.ip }), fact('Kraj', country(e.cc), { f: 'country', v: e.cc, l: country(e.cc) }),
+      fact('Adres', e.ip && nameIP(e.name, e.ip), { open: () => openIP(e.ip), f: 'ip', v: e.ip }), fact('Kraj', country(e.cc), { f: 'country', v: e.cc, l: country(e.cc) }),
       fact('Konto', e.user, { open: () => openEntity('user', e.user), f: 'user' }), fact('Rodzaj', d.kind, { f: 'kind', v: e.kind, l: d.kind }), fact('Usługa', d.service, { open: () => openEntity('service', e.service, d.service), f: 'service', v: e.service, l: d.service }),
-      fact(e.kind === 'web' || e.path ? 'Strona' : 'Cel', e.target, e.kind === 'net' ? {} : { open: () => openEntity('site', e.target), f: 'site' }), fact('Żądanie', e.path && `${e.method} ${e.path}`), fact('Odpowiedź', e.code && [codeChip(e.status), ' ', e.code], { f: 'code', v: e.status, l: `${e.status} ${e.code}` }),
-      fact('Port', !e.path && e.status ? String(e.status) : ''), fact('Wynik', { ok: 'Udane', fail: 'Nieudane' }[e.outcome], { f: 'outcome', v: e.outcome }), fact('Powód', d.tag, { f: 'tag', v: e.tag, l: d.tag }), fact('Program gościa', e.ua),
+      fact(e.kind === 'web' || e.path ? 'Strona' : 'Cel', e.target, e.kind === 'net' ? {} : { open: () => openEntity('site', e.target), f: 'site' }), fact('Żądanie', raw(e.path && `${e.method} ${e.path}`)), fact('Odpowiedź', e.code && [codeChip(e.status), ' ', e.code], { f: 'code', v: e.status, l: `${e.status} ${e.code}` }),
+      fact('Port', !e.path && e.status ? String(e.status) : ''), fact('Wynik', { ok: 'Udane', fail: 'Nieudane' }[e.outcome], { f: 'outcome', v: e.outcome }), fact('Powód', d.tag, { f: 'tag', v: e.tag, l: d.tag }), fact('Program gościa', raw(e.ua)),
       fact('Maszyna', e.agent, { open: () => openEntity('agent', e.agent), f: 'agent' }), fact('Źródło', e.source, { open: () => openSource(e.agent, e.source), f: 'source' }), fact('Waga', sev(e.sev)))),
     d.conn ? part('Przebieg połączenia', h('p', { class: 'soft' }, 'Kiedy się skończyło, ile danych przesłano i czy ktoś się zalogował.'), btn('Pokaż przebieg', () => openConn(d.conn))) : null,
     e.raw ? part('Oryginalny wpis z logu', h('pre', {}, e.raw)) : null,
@@ -82,34 +83,34 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
   const [d, t, book, dns] = await Promise.all([api('ip?h=' + F.h + '&ip=' + encodeURIComponent(ip)), api(`entity?h=${F.h}&f=${encodeURIComponent('ip:' + ip)}`), api('addresses'), admin() ? api(`dns?h=${F.h}&ip=${encodeURIComponent(ip)}`) : []])
   const i = d.info, saved = book.find(b => b.ip === ip), sum = d.why.reduce((a, x) => a + x.points, 0)
   const again = () => { redraw(); app.reload() }
-  return [h('div', { class: 'd-head' }, h('h1', {}, i.name || i.ip), h('p', { class: 'soft num' }, i.name ? i.ip : ''), h('div', { class: 'acts' }, btn('Pokaż tylko ten adres', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip)), btn('Wszystkie zdarzenia', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip, 'zdarzenia'), 'plain'))),
-    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ' + d.domain + '.') : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
+  return [h('div', { class: 'd-head' }, h('h1', {}, named(i.name || i.ip)), h('p', { class: 'soft num' }, i.name ? i.ip : ''), h('div', { class: 'acts' }, btn('Pokaż tylko ten adres', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip)), btn('Wszystkie zdarzenia', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip, 'zdarzenia'), 'plain'))),
+    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ', raw(d.domain + '.')) : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
     admin() && !i.private ? blockPart(ip) : null,
     d.conns.length ? part('Połączenia', h('p', {}, d.conns.some(c => c.state === 'live') ? h('b', {}, 'Połączony teraz.') : `Teraz niepołączony. Ostatnio ${when(Math.max(...d.conns.map(c => c.last)))}.`, d.conns.some(c => c.login.state === 'ok') ? ' Ktoś zalogował się z tego adresu.' : ''), table('ipconn', connCols(true).filter((_, i) => [0, 2, 3, 5, 7].includes(i)), d.conns, c => openConn(c.id), 8)) : null,
     part('Z czego wynika ocena', h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` }), h('b', { style: 'left:20%' }), h('b', { style: 'left:60%' })), h('span', { class: 'num' }, `${i.score}/100`)),
-      d.why.length ? h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Powód'), h('th', { class: 'r' }, 'Ile razy'), h('th', { class: 'r' }, 'Punkty'))), h('tbody', {}, d.why.map(x => h('tr', {}, h('td', {}, x.text), h('td', { class: 'r' }, nf.format(x.count)), h('td', { class: 'r' }, x.points.toLocaleString('pl-PL')))), h('tr', {}, h('td', {}, h('b', {}, 'Razem')), h('td', {}), h('td', { class: 'r' }, h('b', {}, `${Math.min(100, Math.round(sum))}`))))) : h('p', { class: 'soft' }, 'Nic podejrzanego, więc zero punktów.'),
-      h('p', { class: 'soft note-s' }, i.manual ? 'Tę ocenę ustawiono ręcznie, więc punkty jej nie zmieniają.' : `Od 20 punktów adres jest podejrzany, od 60 uznajemy, że atakuje. Punkty słabną o połowę co ${d.half.toLocaleString('pl-PL')} dni bez nowych zdarzeń.`)),
+      d.why.length ? h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Powód'), h('th', { class: 'r' }, 'Ile razy'), h('th', { class: 'r' }, 'Punkty'))), h('tbody', {}, d.why.map(x => h('tr', {}, h('td', {}, x.text), h('td', { class: 'r' }, nf.format(x.count)), h('td', { class: 'r' }, x.points.toLocaleString(LOC)))), h('tr', {}, h('td', {}, h('b', {}, 'Razem')), h('td', {}), h('td', { class: 'r' }, h('b', {}, `${Math.min(100, Math.round(sum))}`))))) : h('p', { class: 'soft' }, 'Nic podejrzanego, więc zero punktów.'),
+      h('p', { class: 'soft note-s' }, i.manual ? 'Tę ocenę ustawiono ręcznie, więc punkty jej nie zmieniają.' : `Od 20 punktów adres jest podejrzany, od 60 uznajemy, że atakuje. Punkty słabną o połowę co ${d.half.toLocaleString(LOC)} dni bez nowych zdarzeń.`)),
     d.lists.length ? part('Na listach zagrożeń', threatPart(d.lists)) : null,
-    admin() ? part(saved ? 'Twoje oznaczenie' : 'Oznacz ten adres', addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)) : saved ? part('Oznaczenie', h('p', {}, [saved.name, saved.group, VERDICT[ratingOf(saved)]].filter(Boolean).join(' · '))) : null,
+    admin() ? part(saved ? 'Twoje oznaczenie' : 'Oznacz ten adres', addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)) : saved ? part('Oznaczenie', h('p', {}, raw([saved.name, saved.group].filter(Boolean).join(' · ')), saved.name || saved.group ? ' · ' : '', VERDICT[ratingOf(saved)])) : null,
     t.n ? part('Kiedy', bars({ data: t.chart, from: t.from, step: t.step, series: SEVS, height: 70, label: 'Zdarzenia w czasie' })) : null,
     part('Dane', facts(fact('Położenie', place(i.geo), { f: 'country', v: i.geo.cc, l: country(i.geo.cc) }), fact('Operator', i.geo.org, { f: 'org' }), fact('Sieć', i.private ? 'Lokalna' : 'Internet', { f: 'scope', v: i.private ? 'lan' : 'wan' }), fact('Pierwszy raz', exact(i.first)), fact('Ostatnio', exact(i.last)), fact('Żądania WWW', i.web ? `${nf.format(i.web)}, odrzucone ${nf.format(i.web_err)}` : ''), fact('Logowania', i.login_ok + i.login_fail ? `udane ${nf.format(i.login_ok)}, nieudane ${nf.format(i.login_fail)}` : ''))),
-    d.users.length ? part('Konta', rows(d.users, u => [u.name, res(u)], u => openEntity('user', u.name))) : null,
+    d.users.length ? part('Konta', rows(d.users, u => [raw(u.name), res(u)], u => openEntity('user', u.name))) : null,
     d.codes.length ? part('Co odpowiedział serwer', rows(d.codes, c => [c.text, `${nf.format(c.n)}×`, codeChip(c.code)])) : null,
-    d.sites.length ? part('Odwiedzane strony', rows(d.sites, x => [x.name, `${nf.format(x.n)}×, odrzucone ${nf.format(x.fail)}`], x => openEntity('site', x.name))) : null,
-    dns.length ? part('O jakie strony pytał (DNS)', rows(dns.slice(0, 25), x => [x.domain, `${nf.format(x.n)}×${x.blocked ? `, zablokowane ${nf.format(x.blocked)}` : ''}`])) : null,
+    d.sites.length ? part('Odwiedzane strony', rows(d.sites, x => [raw(x.name), `${nf.format(x.n)}×, odrzucone ${nf.format(x.fail)}`], x => openEntity('site', x.name))) : null,
+    dns.length ? part('O jakie strony pytał (DNS)', rows(dns.slice(0, 25), x => [raw(x.domain), `${nf.format(x.n)}×${x.blocked ? `, zablokowane ${nf.format(x.blocked)}` : ''}`])) : null,
     d.events.length ? part('Historia', evTable('iphist', d.events)) : null]
 })
 
 /* dowolna cecha: konto, strona, maszyna, usługa… */
 export const openEntity = (f, v, label) => open(FIELDS[f][0], f + v, async () => {
   const d = await api(`entity?h=${F.h}&f=${encodeURIComponent(f + ':' + v)}`), T = d.top, l = label || valueLabel(f, v)
-  const topL = (t, k, act) => k !== f && T[k].length ? part(t, rows(T[k], x => [x.label, res(x), k === 'ip' ? mark(x.verdict) : null], act)) : null
-  return [h('div', { class: 'd-head' }, h('h1', {}, l), h('div', { class: 'acts' }, btn('Filtruj cały panel', () => filterBy(f, v, l)), btn('Wszystkie zdarzenia', () => filterBy(f, v, l, 'zdarzenia'), 'plain'))),
+  const topL = (t, k, act) => k !== f && T[k].length ? part(t, rows(T[k], x => [k === 'ip' ? named(x.label) : shown(k, x.label), res(x), k === 'ip' ? mark(x.verdict) : null], act)) : null
+  return [h('div', { class: 'd-head' }, h('h1', {}, shown(f, l)), h('div', { class: 'acts' }, btn('Filtruj cały panel', () => filterBy(f, v, l)), btn('Wszystkie zdarzenia', () => filterBy(f, v, l, 'zdarzenia'), 'plain'))),
     !d.n ? empty('W wybranym okresie nic się tu nie działo. Wybierz dłuższy okres u góry.') : [
       h('div', { class: 'nums' }, [['Zdarzenia', d.n], ['Adresy', d.ips], ['Udane logowania', d.ok], ['Nieudane', d.fail], ['Błędy serwera', d.errors]].filter(x => x[1]).map(([n, x]) => h('div', {}, h('strong', {}, nf.format(x)), h('span', {}, n)))),
       part('Kiedy', bars({ data: d.chart, from: d.from, step: d.step, series: SEVS, height: 90, label: 'Zdarzenia w czasie' }), facts(fact('Pierwszy raz w tym okresie', exact(d.first)), fact('Ostatnio', exact(d.last)))),
       topL('Adresy', 'ip', x => openIP(x.name)), topL('Konta', 'user', x => openEntity('user', x.name)), topL('Strony', 'site', x => openEntity('site', x.name)),
-      d.codes.length ? part('Kody odpowiedzi', rows(d.codes, c => [c.text, `${nf.format(c.n)}×`, codeChip(c.code)])) : null, T.path.length ? part('Najczęstsze żądania', rows(T.path, x => [x.name, `${nf.format(x.n)}×`])) : null,
+      d.codes.length ? part('Kody odpowiedzi', rows(d.codes, c => [c.text, `${nf.format(c.n)}×`, codeChip(c.code)])) : null, T.path.length ? part('Najczęstsze żądania', rows(T.path, x => [raw(x.name), `${nf.format(x.n)}×`])) : null,
       topL('Usługi', 'service', x => openEntity('service', x.name, x.label)), topL('Maszyny', 'agent', x => openEntity('agent', x.name)), topL('Powody', 'tag', x => openEntity('tag', x.name, x.label)),
       part('Ostatnie zdarzenia', evTable('ent', d.events))]]
 })
@@ -120,7 +121,7 @@ export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
   return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.cert ? btn('Pokaż certyfikat', () => app.openCert(d.cert)) : null, d.port ? btn('Pokaż port', () => app.openPort(d.port)) : null)),
     h('div', { class: 'story' }, h('p', {}, a.text)),
-    part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: [a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ') || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
+    part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: raw([a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ')) || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
     part('Dane', facts(fact('Ważność', sev(a.sev)), fact('Rodzaj', a.kind), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
     d.events.length ? part('Co działo się w ciągu godziny przed alarmem', evTable('al', d.events)) : null]
 })
@@ -130,14 +131,17 @@ export const openAlert = id => open('Alarm', 'a' + id, async () => {
 const CST = { live: ['ok', 'Trwa'], ended: ['', 'Zakończone'], unknown: ['bad', 'Nie wiadomo'] }
 export const connState = c => h('span', { class: 'v' }, h('i', { class: 'led ' + CST[c.state][0], 'aria-hidden': 'true' }), c.state === 'live' ? h('b', {}, CST.live[1]) : CST[c.state][1])
 export const connWho = c => c.container || c.proc || 'Nieznany program'
+const whoT = c => raw(c.container || c.proc) || connWho(c)
+// „nazwa (adres)” albo sam adres.
+const nameIP = (n, ip) => n ? [named(n), ` (${ip})`] : ip
 const connEnd = c => c.ended || (c.state === 'live' ? Date.now() : c.last)
 export const connSpan = c => span(connEnd(c) - c.first)
 export const connData = c => c.down < 0 ? h('span', { class: 'soft' }, 'Nie zmierzono') : h('span', { class: 'num' }, `↓ ${size(c.down)}  ↑ ${size(c.up)}`)
 export const connLogin = l => l.state === 'ok' ? h('b', {}, l.text) : h('span', { class: l.state === 'fail' ? null : 'soft' }, l.text)
 export const connCols = own => [
-  own ? null : { t: 'Adres', s: c => c.name || c.ip, f: c => h('span', { class: 'cellname' }, h('b', { class: 'v' }, mark(c.verdict), c.name || c.ip), h('small', { class: 'num' }, c.name ? c.ip : c.private ? 'Sieć lokalna' : country(c.geo.cc))) },
-  { t: 'Program', s: connWho, f: c => two(connWho(c), `${c.label ? c.label.split(' (')[0] + ', ' : ''}port ${c.port}`) },
-  { t: 'Kierunek', s: c => c.dir, f: c => two(c.dir === 'in' ? 'Do' : 'Z', c.agent) },
+  own ? null : { t: 'Adres', s: c => c.name || c.ip, f: c => h('span', { class: 'cellname' }, h('b', { class: 'v' }, mark(c.verdict), named(c.name || c.ip)), h('small', { class: 'num' }, c.name ? c.ip : c.private ? 'Sieć lokalna' : country(c.geo.cc))) },
+  { t: 'Program', s: connWho, f: c => two(whoT(c), `${c.label ? c.label.split(' (')[0] + ', ' : ''}port ${c.port}`) },
+  { t: 'Kierunek', s: c => c.dir, f: c => two(c.dir === 'in' ? 'Do' : 'Z', raw(c.agent)) },
   { t: 'Stan', s: c => c.state, f: connState },
   { t: 'Początek', s: c => c.first, f: c => h('span', { class: 'num' }, stamp(c.first)) },
   { t: 'Koniec', s: connEnd, f: c => c.ended ? h('span', { class: 'num' }, stamp(c.ended)) : '' },
@@ -148,38 +152,39 @@ const ans = (t, v, why) => h('div', { class: 'ans' }, h('dt', {}, t), h('dd', {}
 const inbound = c => c.dir === 'in'
 export const openConn = id => open('Połączenie', 'c' + id, async () => {
   const { conn: c, metered } = await api('conn?id=' + id), netflow = 'Pokaże je router, jeśli włączysz w nim NetFlow lub IPFIX na port 2055 Portiera.'
-  return [h('div', { class: 'd-head' }, h('h1', {}, `${c.name || c.ip} ${inbound(c) ? '→' : '←'} ${connWho(c)}`), h('p', { class: 'soft' }, inbound(c) ? `Ktoś połączył się z ${c.agent}.` : `${c.agent} połączył się na zewnątrz.`), h('div', { class: 'acts' }, btn('Pokaż adres', () => openIP(c.ip)), btn('Wszystkie połączenia adresu', () => goTo('polaczenia', [['ip', c.ip, c.name ? `${c.name} (${c.ip})` : c.ip]]), 'plain'))),
+  return [h('div', { class: 'd-head' }, h('h1', {}, named(c.name || c.ip), inbound(c) ? ' → ' : ' ← ', whoT(c)), h('p', { class: 'soft' }, inbound(c) ? `Ktoś połączył się z ${c.agent}.` : `${c.agent} połączył się na zewnątrz.`), h('div', { class: 'acts' }, btn('Pokaż adres', () => openIP(c.ip)), btn('Wszystkie połączenia adresu', () => goTo('polaczenia', [['ip', c.ip, c.name ? `${c.name} (${c.ip})` : c.ip]]), 'plain'))),
     part('Najważniejsze', h('dl', { class: 'answers' },
       ans('Czy trwa teraz?', connState(c), c.state === 'unknown' ? `Agent na ${c.agent} milczy, więc nie wiadomo, czy połączenie nadal trwa. Ostatnio widziane ${exact(c.last)}.` : ''),
       ans('Kiedy się zaczęło?', exact(c.first)),
       ans('Kiedy się skończyło?', c.ended ? exact(c.ended) : c.state === 'live' ? 'Jeszcze się nie skończyło' : 'Nie wiadomo', c.lost ? 'Dokładny koniec przypadł, gdy agent nie wysyłał danych. To ostatnia chwila, w której połączenie na pewno trwało.' : ''),
       ans('Ile trwało?', connSpan(c), c.n > 1 ? `W tym czasie łączył się ${nf.format(c.n)} razy z przerwami krótszymi niż minuta.` : ''),
-      ans('Który program?', connWho(c) + (c.container && c.proc ? ` (${c.proc})` : ''), c.label),
+      ans('Który program?', [whoT(c), raw(c.container && c.proc ? ` (${c.proc})` : '')], c.label),
       ans('Ile danych przesłano?', c.down < 0 ? 'Nie zmierzono' : `Maszyna odebrała ${size(c.down)}, wysłała ${size(c.up)}`, c.down >= 0 ? 'To wartość zmierzona od chwili, gdy Portier zobaczył połączenie. Przy bardzo dużym ruchu może być zaniżona.' : metered ? 'Połączenie było za krótkie albo nie dało się go pewnie dopasować do zmierzonego ruchu.' : `Agent na tej maszynie nie mierzy ruchu (na Windows nie umie). ${netflow}`),
       ans('Czy ktoś się zalogował?', c.login.text, c.login.why)),
       c.login.event ? btn('Pokaż logowanie', () => openEvent(c.login.event)) : null),
     part('Skąd to wiemy', chain([{ d: `Agent na ${c.agent} co 3 sekundy czyta listę otwartych połączeń TCP systemu. Krótszych może nie zauważyć.` }, { d: inbound(c) ? `Program nasłuchuje na porcie ${c.port}, więc to ktoś połączył się do niego.` : 'Program nie nasłuchuje na tym porcie, więc sam rozpoczął połączenie.' }, { d: c.state === 'live' ? 'Połączenie jest na ostatniej liście, więc trwa.' : c.ended ? 'Połączenie zniknęło z listy, więc się skończyło.' : 'Agent przestał przysyłać listę.' }])),
-    part('Dane', facts(fact('Adres', c.name ? `${c.name} (${c.ip})` : c.ip, { open: () => openIP(c.ip), f: 'ip', v: c.ip }), fact('Ocena', vlabel(c.verdict)), fact('Położenie', place(c.geo)), fact('Operator', c.geo.org), fact('Maszyna', c.agent, { open: () => openEntity('agent', c.agent), f: 'agent' }), fact('Port', String(c.port)), fact('Najwięcej równoległych', nf.format(c.peak))))]
+    part('Dane', facts(fact('Adres', nameIP(c.name, c.ip), { open: () => openIP(c.ip), f: 'ip', v: c.ip }), fact('Ocena', vlabel(c.verdict)), fact('Położenie', place(c.geo)), fact('Operator', raw(c.geo.org)), fact('Maszyna', c.agent, { open: () => openEntity('agent', c.agent), f: 'agent' }), fact('Port', String(c.port)), fact('Najwięcej równoległych', nf.format(c.peak))))]
 })
 export const openP2P = g => open('Program torrent', 'p' + g.agent + '|' + g.who, async () => {
   const d = await api('conns?' + params({ group: g.agent + '|' + g.who })), n = d.groups.find(x => x.agent === g.agent && x.who === g.who) || g
-  return [h('div', { class: 'd-head' }, h('h1', {}, `${n.who} na ${n.agent}`), h('p', { class: 'soft' }, 'To inni użytkownicy sieci torrent, z którymi program wymienia pliki. Tak działa każdy klient torrentów, więc same połączenia nie są powodem do niepokoju.')),
+  return [h('div', { class: 'd-head' }, h('h1', {}, raw(n.who), ' na ', raw(n.agent)), h('p', { class: 'soft' }, 'To inni użytkownicy sieci torrent, z którymi program wymienia pliki. Tak działa każdy klient torrentów, więc same połączenia nie są powodem do niepokoju.')),
     h('div', { class: 'nums' }, [['Trwa', nf.format(n.live)], ['Zakończone', nf.format(n.ended)], ['Adresy', nf.format(n.ips)], ['Dane', n.down < 0 ? 'Nie zmierzono' : `↓ ${size(n.down)} ↑ ${size(n.up)}`]].map(([a, b]) => h('div', {}, h('strong', {}, b), h('span', {}, a)))),
     part('Połączenia', table('p2p', [connCols()[0], ...connCols().slice(3, 5), ...connCols().slice(6, 8)], d.rows, c => openConn(c.id), 40), d.total > d.rows.length ? h('p', { class: 'soft' }, `Widać ${d.rows.length} z ${nf.format(d.total)}.`) : null, h('p', { class: 'soft note-s' }, 'Połączenia torrentów trzymamy 2 dni.'))]
 })
 export const openFlow = (r, amount, agent) => open('Przepływ danych', ['p', r.src, r.dst, r.port].join('|'), async () => [
-  h('div', { class: 'd-head' }, h('h1', {}, `${r.src_name || r.src} → ${r.dst_name || r.dst}`)),
+  h('div', { class: 'd-head' }, h('h1', {}, named(r.src_name || r.src), ' → ', named(r.dst_name || r.dst))),
   part('Skąd to wiemy', chain([{ d: agent.endsWith('(NetFlow)') ? `Router przysłał podsumowanie tej rozmowy (${agent}).` : `Agent na ${agent} policzył pakiety na karcie sieciowej.` }, { d: 'Stronę, która zaczęła rozmowę, rozpoznajemy po numerach portów: serwer ma zwykle niższy.' }, r.dst_name && r.dst_name.includes('.') ? { d: 'Nazwa pochodzi z zapytania DNS albo z początku połączenia TLS.' } : null])),
-  part('Dane', facts(fact('Skąd', r.src_name ? `${r.src_name} (${r.src})` : r.src, { open: () => openIP(r.src) }), fact('Dokąd', r.dst_name ? `${r.dst_name} (${r.dst})` : r.dst, { open: () => openIP(r.dst) }), fact('Ocena drugiej strony', vlabel(r.verdict)), fact('Usługa', r.app), fact('Port', r.port ? String(r.port) : ''), fact('Kraj', country(r.geo.cc)), fact('Operator', r.geo.org), fact('Ilość', amount(r.v))))])
+  part('Dane', facts(fact('Skąd', nameIP(r.src_name, r.src), { open: () => openIP(r.src) }), fact('Dokąd', nameIP(r.dst_name, r.dst), { open: () => openIP(r.dst) }), fact('Ocena drugiej strony', vlabel(r.verdict)), fact('Usługa', r.app), fact('Port', r.port ? String(r.port) : ''), fact('Kraj', country(r.geo.cc)), fact('Operator', raw(r.geo.org)), fact('Ilość', amount(r.v))))])
 export const devName = d => d.custom || d.name || (d.vendor ? 'Urządzenie ' + d.vendor : 'Nieznane urządzenie')
+export const devT = d => d.custom || d.name ? raw(devName(d)) : devName(d)
 export const openDevice = mac => open('Urządzenie', 'd' + mac, async () => {
   const d = (await api('devices')).devices.find(x => x.mac === mac)
   if (!d) throw new Error('tego urządzenia nie ma już na liście')
   const save = name => guard(async () => { await post('devices', { mac, name }, 'PUT'); toast('Zapisano'); redraw(); app.reload() })()
   const f = h('form', { class: 'form' }, h('label', { class: 'wide' }, 'Nazwa', h('input', { type: 'text', name: 'n', value: d.custom, placeholder: d.name || 'Drukarka, piętro 2', maxlength: 80 })), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, d.known ? 'Zapisz nazwę' : 'Zapisz i oznacz jako znane'), btn('Usuń z listy', guard(async () => { if (!confirm('Usunąć? Gdy urządzenie wróci, będzie znów nowe.')) return; await api('devices?mac=' + encodeURIComponent(mac), { method: 'DELETE' }); close(); app.reload() }), 'plain')))
   f.onsubmit = e => { e.preventDefault(); save(new FormData(f).get('n')) }
-  return [h('div', { class: 'd-head' }, h('h1', {}, devName(d)), h('p', {}, d.known ? 'Znane urządzenie' : h('b', { class: 'v' }, mark('watch'), 'Nowe, niepotwierdzone'))), admin() ? part('Oznacz', f) : null,
-    part('Dane', facts(fact('Adres IP', d.ip, { open: () => openIP(d.ip) }), fact('Adres sprzętowy (MAC)', d.mac), fact('Producent', d.vendor || (d.random ? 'Ukryty: urządzenie używa losowego adresu' : 'Nieznany')), fact('Nazwa z UniFi', d.name), fact('Połączenie', d.how), fact('Sieć', d.guest ? 'Dla gości' : ''), fact('Pierwszy raz', exact(d.first)), fact('Ostatnio', exact(d.last)))),
+  return [h('div', { class: 'd-head' }, h('h1', {}, devT(d)), h('p', {}, d.known ? 'Znane urządzenie' : h('b', { class: 'v' }, mark('watch'), 'Nowe, niepotwierdzone'))), admin() ? part('Oznacz', f) : null,
+    part('Dane', facts(fact('Adres IP', d.ip, { open: () => openIP(d.ip) }), fact('Adres sprzętowy (MAC)', d.mac), fact('Producent', raw(d.vendor) || (d.random ? 'Ukryty: urządzenie używa losowego adresu' : 'Nieznany')), fact('Nazwa z UniFi', raw(d.name)), fact('Połączenie', d.how), fact('Sieć', d.guest ? 'Dla gości' : ''), fact('Pierwszy raz', exact(d.first)), fact('Ostatnio', exact(d.last)))),
     part('Skąd to wiemy', chain([{ d: 'Urządzenie rozpoznajemy po adresie sprzętowym, bo adres IP może się zmienić.' }, { d: d.how || d.name ? 'Zobaczyło je UniFi.' : 'Zobaczył je agent w tablicy sąsiadów sieciowych serwera.' }, d.vendor ? { d: 'Producenta podaje początek adresu sprzętowego według rejestru IEEE.' } : null]))]
 })
 export const STATE = { ok: 'Rozpoznawane', partial: 'Częściowo', none: 'Nic o dostępie', silent: 'Cisza', skipped: 'Pomijane' }
@@ -187,14 +192,14 @@ export const stateChip = x => h('span', { class: 'v' }, h('i', { class: 'led ' +
 export const openSource = (agent, name) => open('Źródło danych', 's' + agent + '|' + name, async () => {
   const d = await api('source?' + new URLSearchParams({ agent, name })), x = d.source
   const skip = on => guard(async () => { await post('source', { agent, name, skip: on }); toast(on ? 'Agent przestanie to czytać w ciągu minuty' : 'Agent wróci do czytania w ciągu minuty'); redraw(); app.reload() })()
-  return [h('div', { class: 'd-head' }, h('h1', {}, name), h('p', { class: 'soft' }, agent), h('div', { class: 'acts' }, btn('Zdarzenia z tego źródła', () => goTo('zdarzenia', [['source', name], ['agent', agent]])), admin() ? x.state === 'skipped' ? btn('Czytaj znowu', () => skip(false), 'main') : btn('Pomijaj to źródło', () => skip(true), x.can_skip && !x.events ? 'main' : 'plain') : null)),
+  return [h('div', { class: 'd-head' }, h('h1', {}, name), h('p', { class: 'soft' }, raw(agent)), h('div', { class: 'acts' }, btn('Zdarzenia z tego źródła', () => goTo('zdarzenia', [['source', name], ['agent', agent]])), admin() ? x.state === 'skipped' ? btn('Czytaj znowu', () => skip(false), 'main') : btn('Pomijaj to źródło', () => skip(true), x.can_skip && !x.events ? 'main' : 'plain') : null)),
     part('Co to znaczy', h('p', {}, stateChip(x.state)), h('p', {}, x.why), x.hint ? h('p', {}, x.hint) : null, x.can_skip && !x.events && x.state !== 'skipped' ? h('p', { class: 'soft' }, 'Możesz je bezpiecznie pominąć. Zmniejszy to ruch między agentem a serwerem i niczego nie ukryje.') : null),
     part('Dane', facts(fact('Linie', nf.format(x.lines)), fact('Zdarzenia', nf.format(x.events)), fact('Bez informacji o dostępie', nf.format(x.lines - x.known)), fact('Rozpoznany format', x.format), fact('Ostatnio', exact(x.last)), fact('Liczone od', exact(d.since)))),
-    d.patterns.length ? part('Najczęstsze nierozpoznane wpisy', h('p', { class: 'soft' }, 'Podobne linie są połączone, a pokazany jest ostatni przykład.'), h('div', { class: 'pats' }, d.patterns.map(p => h('details', { open: d.patterns.length < 4 }, h('summary', {}, h('span', { class: 'cut' }, p.text), h('b', { class: 'num' }, `${nf.format(p.n)}×`)), h('pre', {}, p.text)))), d.other ? h('p', { class: 'soft' }, `Oraz ${nf.format(d.other)} innych.`) : null) : null,
+    d.patterns.length ? part('Najczęstsze nierozpoznane wpisy', h('p', { class: 'soft' }, 'Podobne linie są połączone, a pokazany jest ostatni przykład.'), h('div', { class: 'pats' }, d.patterns.map(p => h('details', { open: d.patterns.length < 4 }, h('summary', {}, h('span', { class: 'cut' }, raw(p.text)), h('b', { class: 'num' }, `${nf.format(p.n)}×`)), h('pre', {}, p.text)))), d.other ? h('p', { class: 'soft' }, `Oraz ${nf.format(d.other)} innych.`) : null) : null,
     d.events.length ? part('Ostatnie rozpoznane zdarzenia', evTable('src', d.events)) : null]
 })
 export const openGroup = l => open('Adresy w jednym miejscu', 'g' + l.map(x => x.ip).join(), async () => [h('div', { class: 'd-head' }, h('h1', {}, place(l[0]) || 'To samo miejsce'), h('p', { class: 'soft' }, `Adresy: ${l.length}`)),
-  table('grp', [{ t: 'Adres', s: p => p.name || p.ip, f: p => two(p.name || p.ip, p.name && p.ip) }, { t: 'Ocena', f: p => vlabel(p.v) }, { t: 'Położenie', s: place, f: place }, { t: 'Ostatnio', r: 1, s: p => p.last, f: p => when(p.last) }], l, p => openIP(p.ip))])
+  table('grp', [{ t: 'Adres', s: p => p.name || p.ip, f: p => two(named(p.name || p.ip), p.name && p.ip) }, { t: 'Ocena', f: p => vlabel(p.v) }, { t: 'Położenie', s: place, f: place }, { t: 'Ostatnio', r: 1, s: p => p.last, f: p => when(p.last) }], l, p => openIP(p.ip))])
 export const openReport = () => open('Raport', 'raport', async () => {
   const { report, ntfy, at } = await api('report')
   return [h('div', { class: 'd-head' }, h('h1', {}, cap(report.title.replace('Portier: ', ''))), h('p', { class: 'soft' }, 'Ostatnie 24 godziny')), chain(report.lines.map(l => ({ d: l }))),

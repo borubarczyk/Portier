@@ -1,5 +1,5 @@
 // Blokady przez CrowdSec: część szczegółów adresu, lista i podłączenie.
-import { h, app, api, post, main, guard, toast, btn, empty, sec, panel, head, two, table, nf, when, exact, cap } from './ui.js'
+import { h, app, api, post, main, guard, toast, btn, empty, sec, panel, head, two, table, nf, when, exact, cap, raw, T } from './ui.js'
 import { openIP, redraw, goTo } from './details.js'
 import { connectForm, settingBox, cmd } from './forms.js'
 
@@ -33,7 +33,7 @@ export function blockPart(ip) {
   const show = (...k) => box.replaceChildren(sec('Blokada'), ...k.flat(3).filter(Boolean))
   api('block?ip=' + encodeURIComponent(ip)).then(d => {
     const again = () => { redraw(); app.reload() }
-    const hist = d.log.length ? h('ul', { class: 'kv', style: 'margin-top:12px' }, d.log.map(x => h('li', {}, h('span', {}, `${LOG[x.action]}${x.target === ip ? '' : ' ' + x.target}, ${x.who}`, x.action === 'block' ? h('small', { class: 'soft', style: 'display:block' }, `do ${exact(x.until)}`) : '', x.note && x.note !== REASON ? h('small', { class: 'soft', style: 'display:block' }, x.note) : ''), h('span', { class: 'num' }, exact(x.ts))))) : null
+    const hist = d.log.length ? h('ul', { class: 'kv', style: 'margin-top:12px' }, d.log.map(x => h('li', {}, h('span', {}, LOG[x.action], raw(`${x.target === ip ? '' : ' ' + x.target}, ${x.who}`), x.action === 'block' ? h('small', { class: 'soft', style: 'display:block' }, `do ${exact(x.until)}`) : '', x.note && x.note !== REASON ? h('small', { class: 'soft', style: 'display:block' }, raw(x.note)) : ''), h('span', { class: 'num' }, exact(x.ts))))) : null
     if (!d.on) return show(h('p', { class: 'soft' }, 'Podłącz CrowdSec, żeby blokować adresy z tego miejsca.'), h('div', { class: 'acts' }, btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje'))), hist)
     const list = d.blocks || []
     const go = days => guard(async () => {
@@ -42,7 +42,7 @@ export function blockPart(ip) {
       await post('block', { ip, days }); toast(`Zablokowano na ${name}`); again()
     })
     show(d.error ? h('p', { class: 'err' }, d.error + '.') : null,
-      list.map(b => h('div', { class: 'blocked' }, h('p', {}, h('b', {}, `${kind(b)} ${until(b)}`)), h('p', { class: 'soft' }, [origin(b), why(b), b.range ? `cała sieć ${b.target}` : ''].filter(Boolean).join(' · ')))),
+      list.map(b => h('div', { class: 'blocked' }, h('p', {}, h('b', {}, kind(b), ' ', until(b))), h('p', { class: 'soft' }, [origin(b), why(b), b.range ? `cała sieć ${b.target}` : ''].filter(Boolean).join(' · ')))),
       !list.length && !d.error ? h('p', {}, 'Nie jest zablokowany.') : null,
       d.deny ? h('p', { class: 'soft' }, d.deny + '.') : null,
       d.error ? null : h('div', { class: 'acts', style: 'margin-top:10px' }, list.length ? btn('Odblokuj', unblock(list, ip, again), 'main') : null, d.deny ? null : [h('span', { class: 'soft' }, list.length ? 'Zablokuj od teraz na' : 'Zablokuj na'), btn('1 dzień', go(1)), btn('7 dni', go(7)), btn('30 dni', go(30))]),
@@ -53,13 +53,13 @@ export function blockPart(ip) {
 
 // Znaczniki na liście adresów dochodzą po chwili, a lista na nie nie czeka.
 let marks = {}
-const paint = el => { const u = marks[el.dataset.block]; el.hidden = !u; el.textContent = u ? 'Zablokowany' : ''; el.title = u ? 'Do ' + exact(u) : ''; return el }
+const paint = el => { const u = marks[el.dataset.block]; el.hidden = !u; el.textContent = u ? T('Zablokowany') : ''; el.title = u ? T('Do ' + exact(u)) : ''; return el }
 export const blockMark = ip => paint(h('span', { class: 'blk', 'data-block': ip }))
 export function loadMarks(link) {
   api('blocks').then(d => {
     marks = d.marks || {}
     for (const el of document.querySelectorAll('[data-block]')) paint(el)
-    if (d.on) { link.hidden = false; link.textContent = d.error ? 'Blokady' : `Blokady: ${nf.format(d.blocks.length)}${d.more ? '+' : ''}` }
+    if (d.on) { link.hidden = false; link.textContent = T(d.error ? 'Blokady' : `Blokady: ${nf.format(d.blocks.length)}${d.more ? '+' : ''}`) }
   }).catch(() => {})
 }
 export const blocksLink = () => h('a', { class: 'tog', href: '#adresy/blokady', hidden: true, style: 'text-decoration:none' }, 'Blokady')
@@ -76,7 +76,7 @@ export async function blocksView(ok) {
         { t: 'Kto', s: origin, f: origin }, { t: 'Dlaczego', s: why, f: b => [b.type === 'ban' ? '' : kind(b), why(b)].filter(Boolean).join(', ') || (b.why === REASON ? 'Decyzja z panelu' : 'Bez podanego powodu') }, { t: '', f: b => h('span', { class: 'rowacts' }, btn('Odblokuj', unblock([b], b.target, app.reload), 'plain')) }
       ], d.blocks) : d.error ? null : d.on ? empty('Nikt nie jest teraz zablokowany. Zablokujesz adres w jego szczegółach.') : empty('CrowdSec nie jest podłączony.', btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje'))),
       d.on ? h('div', { class: 'pad' }, h('p', { class: 'soft note-s' }, `${d.more ? `Widać najwyżej ${nf.format(d.blocks.length)} najnowszych. ` : ''}Nie ma tu wspólnych list CrowdSec, bo mają dziesiątki tysięcy adresów. Czy adres na nich jest, zobaczysz w jego szczegółach.`), bouncerNote(d.bouncer)) : null),
-    d.log.length ? panel('Ostatnie zmiany w Portierze', null, table('blklog', [{ t: 'Kiedy', s: x => x.ts, f: x => exact(x.ts) }, { t: 'Co', s: x => x.action, f: x => LOG[x.action] }, { t: 'Adres', s: x => x.target, f: x => x.target }, { t: 'Kto', s: x => x.who, f: x => x.who }, { t: 'Do kiedy', l: 'do', f: x => x.until ? exact(x.until) : '' }, { t: 'Uwagi', f: x => x.note === REASON ? '' : x.note }], d.log, null, 20)) : '')
+    d.log.length ? panel('Ostatnie zmiany w Portierze', null, table('blklog', [{ t: 'Kiedy', s: x => x.ts, f: x => exact(x.ts) }, { t: 'Co', s: x => x.action, f: x => LOG[x.action] }, { t: 'Adres', s: x => x.target, f: x => x.target }, { t: 'Kto', s: x => x.who, f: x => raw(x.who) }, { t: 'Do kiedy', l: 'do', f: x => x.until ? exact(x.until) : '' }, { t: 'Uwagi', f: x => x.note === REASON ? '' : raw(x.note) }], d.log, null, 20)) : '')
   return null
 }
 

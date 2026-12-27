@@ -91,12 +91,23 @@ func clean(s string) string {
 	return reShort.ReplaceAllString(s, "$1$2\u00a0") // bez sierot na końcu wiersza
 }
 
+// rawText: nazwa maszyny, konta albo adresu, której nie wolno tłumaczyć.
+func rawText(s string) string { return "\x00" + s }
+
+// inLang tłumaczy napis na język raportu. Dopiero potem wolno go przycinać.
+func inLang(s string) string {
+	if raw, ok := strings.CutPrefix(s, "\x00"); ok {
+		return raw
+	}
+	return tr(s)
+}
+
 // lines łamie tekst na najwyżej most wierszy; długie słowa (IPv6, nazwy) dzieli.
 func (d *doc) lines(s string, w float64, most int) []string {
 	var out []string
 	cur := ""
 	fits := func(x string) bool { return d.GetStringWidth(x) <= w }
-	for _, word := range strings.Split(clean(s), " ") {
+	for _, word := range strings.Split(clean(inLang(s)), " ") {
 		if word == "" {
 			continue
 		}
@@ -151,7 +162,7 @@ func (d *doc) rule(y float64) {
 
 // put pisze wiersze od y w dół i zwraca, gdzie skończył.
 func (d *doc) put(x, y, w, lead float64, right bool, l []string) float64 {
-	for _, t := range l {
+	for _, t := range l { // wiersze są już przetłumaczone
 		d.SetXY(x, y)
 		d.CellFormat(w, lead, t, "", 0, map[bool]string{true: "RM", false: "LM"}[right], false, 0, "")
 		y += lead
@@ -192,7 +203,7 @@ func (d *doc) table(cols []column, rows [][]cell, more string) {
 		d.font(false, 7.8, cSoft)
 		x, y := edge, d.GetY()
 		for _, c := range cols {
-			d.put(x, y, c.w-3, 5, c.right, []string{c.title})
+			d.put(x, y, c.w-3, 5, c.right, []string{inLang(c.title)})
 			x += c.w
 		}
 		d.rule(y + 5.4)
@@ -256,8 +267,8 @@ func weekPDF(w *week, out io.Writer) (err error) {
 	d.SetMargins(edge, edge, edge)
 	d.SetAutoPageBreak(false, 0)
 	d.SetCellMargin(0)
-	d.SetLang("pl-PL")
-	d.SetTitle("Raport bezpieczeństwa "+spanPL(w.From, w.To), true)
+	d.SetLang(map[bool]string{true: "en-US", false: "pl-PL"}[cfg().Lang == "en"])
+	d.SetTitle(inLang("Raport bezpieczeństwa "+spanPL(w.From, w.To)), true)
 	d.SetAuthor("Portier", true)
 	d.SetCreator("Portier "+shortVersion(), true)
 	d.SetCreationDate(w.Made)
@@ -265,7 +276,7 @@ func weekPDF(w *week, out io.Writer) (err error) {
 	d.SetHeaderFunc(func() {
 		if d.PageNo() > 1 {
 			d.font(false, 8, cSoft)
-			d.put(edge, 11, inner, 4, false, []string{"Raport bezpieczeństwa " + spanPL(w.From, w.To)})
+			d.put(edge, 11, inner, 4, false, []string{inLang("Raport bezpieczeństwa " + spanPL(w.From, w.To))})
 			d.rule(16.5)
 			d.SetY(22)
 		}
@@ -273,8 +284,8 @@ func weekPDF(w *week, out io.Writer) (err error) {
 	d.SetFooterFunc(func() {
 		d.rule(pageH - 15)
 		d.font(false, 8, cSoft)
-		d.put(edge, pageH-13.5, inner, 4, false, []string{"© 2026 borubarczyk. Portier, wersja " + shortVersion()})
-		n := fmt.Sprintf("Strona %d z ", d.PageNo())
+		d.put(edge, pageH-13.5, inner, 4, false, []string{inLang("© 2026 borubarczyk. Portier, wersja " + shortVersion())})
+		n := inLang(fmt.Sprintf("Strona %d z ", d.PageNo()))
 		d.put(pageW-edge-d.GetStringWidth(n+"0"), pageH-13.5, 40, 4, false, []string{n + "{nb}"})
 	})
 	d.AddPage()
@@ -297,9 +308,9 @@ func shortVersion() string { return proto.Version[:min(7, len(proto.Version))] }
 func (d *doc) top() {
 	w := d.w
 	d.font(true, 22, cInk)
-	d.put(edge, 17, inner, 10, false, []string{"Raport bezpieczeństwa"})
+	d.put(edge, 17, inner, 10, false, []string{inLang("Raport bezpieczeństwa")})
 	d.font(false, 11.5, cSoft)
-	d.put(edge, 27.5, inner, 6, false, []string{titleCase(spanPL(w.From, w.To))})
+	d.put(edge, 27.5, inner, 6, false, []string{titleCase(inLang(spanPL(w.From, w.To)))})
 	d.SetY(39)
 
 	const pad = 6.0
@@ -341,16 +352,16 @@ func (d *doc) numbers() {
 		{"Udane logowania", c.OK, p.OK, false}, {"Nieudane logowania", c.Fail, p.Fail, true}, {"Żądania do stron WWW", c.Web, p.Web, false}, {"Błędy stron WWW", c.Broken, p.Broken, true}} {
 		px, py := edge+float64(i%4)*wide, y+float64(i/4)*21
 		d.font(false, 8.5, cSoft)
-		d.put(px, py, wide-3, 4.5, false, []string{x.name})
+		d.put(px, py, wide-3, 4.5, false, []string{inLang(x.name)})
 		d.font(true, 17, cInk)
-		n := thou(x.cur)
+		n := inLang(thou(x.cur))
 		if i == 3 && x.cur >= alertLimit {
-			n = thou(alertLimit) + "+"
+			n = inLang(thou(alertLimit)) + "+"
 		}
 		d.put(px, py+4.8, wide-3, 7.5, false, []string{n})
 		if w.HasPrev {
 			d.font(false, 8.5, cSoft)
-			d.put(px, py+12.6, wide-3, 4.5, false, []string{change(x.cur, x.prev)})
+			d.put(px, py+12.6, wide-3, 4.5, false, []string{inLang(change(x.cur, x.prev))})
 		}
 	}
 	d.SetY(y + 21 + map[bool]float64{true: 17.5, false: 13}[w.HasPrev])
@@ -375,7 +386,7 @@ func (d *doc) todo() {
 		d.font(true, 10, cGreen)
 		d.put(edge, y, 8, 5, false, []string{fmt.Sprintf("%d.", i+1)})
 		d.font(true, 10, cInk)
-		y = d.put(edge+8, y, inner-9, 5, false, []string{t.Title})
+		y = d.put(edge+8, y, inner-9, 5, false, []string{inLang(t.Title)})
 		d.font(false, 9.5, cInk)
 		d.SetY(d.put(edge+8, y, inner-9, 4.7, false, text) + 1.6)
 	}
@@ -405,7 +416,7 @@ func (d *doc) chart() {
 		}
 		y := d.GetY() + 1
 		d.font(true, 8.5, cInk)
-		d.put(edge+left, y, wide, 4.5, false, []string{x.name})
+		d.put(edge+left, y, wide, 4.5, false, []string{inLang(x.name)})
 		y += 5.5
 		for i := 0; i <= 8; i++ {
 			if t := first.AddDate(0, 0, i); !t.Before(from) && !t.After(w.To) {
@@ -428,9 +439,9 @@ func (d *doc) chart() {
 		d.Line(edge+left, y+high, pageW-edge, y+high)
 		d.font(false, 7.5, cSoft)
 		if top > 0 {
-			d.put(edge, y-1.6, left-2, 3.5, true, []string{thou(top)})
+			d.put(edge, y-1.6, left-2, 3.5, true, []string{inLang(thou(top))})
 		} else {
-			d.put(edge+left, y+high/2, wide, 4, false, []string{"Nic takiego nie zapisano."})
+			d.put(edge+left, y+high/2, wide, 4, false, []string{inLang("Nic takiego nie zapisano.")})
 		}
 		d.put(edge, y+high-1.8, left-2, 3.5, true, []string{"0"})
 		d.SetY(y + high + 1)
@@ -442,7 +453,11 @@ func (d *doc) chart() {
 		a, b := max(pos(t), edge+left), min(pos(t.AddDate(0, 0, 1)), pageW-edge)
 		if b-a > 12 {
 			d.SetXY(a, y)
-			d.CellFormat(b-a, 4, daysPL[t.Weekday()]+" "+t.Format("2.01"), "", 0, "CM", false, 0, "")
+			day := daysPL[t.Weekday()] + " " + t.Format("2.01")
+			if cfg().Lang == "en" {
+				day = t.Format("Mon, Jan 2")
+			}
+			d.CellFormat(b-a, 4, day, "", 0, "CM", false, 0, "")
 		}
 	}
 	d.SetY(y + 4)
@@ -487,7 +502,7 @@ func (d *doc) alerts() {
 		case a.AckBy == "": // np. maszyna sama wróciła
 			st = cell{text: "Zamknięty sam"}
 		}
-		rows = append(rows, []cell{{text: clip(a.Title, 60), sub: a.Text}, {text: stampPL(time.UnixMilli(a.Ts))}, st})
+		rows = append(rows, []cell{{text: rawText(clip(inLang(a.Title), 60)), sub: a.Text}, {text: stampPL(time.UnixMilli(a.Ts))}, st})
 	}
 	d.table([]column{{"Co się stało", 104, false}, {"Kiedy", 38, false}, {"Stan", 32, false}}, rows, moreText(len(w.Alerts), len(rows), "Alarmy"))
 }
@@ -509,7 +524,7 @@ func addrCell(name, ip string) cell {
 	if name == "" || strings.HasPrefix(name, "Sieć lokalna") {
 		return cell{text: ip}
 	}
-	return cell{text: name, sub: ip}
+	return cell{text: rawText(name), sub: ip}
 }
 
 func (d *doc) logins() {
@@ -530,10 +545,14 @@ func (d *doc) logins() {
 		if !l.Ack {
 			st = cell{text: "Do sprawdzenia", color: &cAmber}
 		}
-		who := cell{text: clip(orHost(l.User, "Nieznane konto"), 26), sub: l.Service}
+		who := cell{text: "Nieznane konto", sub: inLang(l.Service)}
+		if l.User != "" {
+			who.text = rawText(clip(l.User, 26))
+		}
 		if l.Agent != "" {
 			who.sub += ", " + l.Agent
 		}
+		who.sub = rawText(who.sub)
 		from := addrCell(l.Name, l.IP)
 		from.sub = strings.TrimPrefix(from.sub+", "+d.place(l.CC, l.IP), ", ")
 		rows = append(rows, []cell{who, from, {text: stampPL(time.UnixMilli(l.Ts))}, st})
@@ -555,7 +574,7 @@ func (d *doc) threats() {
 		if t.Verdict == "attack" {
 			v.color = &cRed
 		}
-		rows = append(rows, []cell{addrCell(t.Name, t.IP), {text: d.place(t.Geo.CC, t.IP), sub: clip(t.Geo.Org, 24)}, {text: t.Why}, {text: thou(t.N)}, v})
+		rows = append(rows, []cell{addrCell(t.Name, t.IP), {text: d.place(t.Geo.CC, t.IP), sub: rawText(clip(t.Geo.Org, 24))}, {text: t.Why}, {text: thou(t.N)}, v})
 	}
 	d.table([]column{{"Adres", 45, false}, {"Kraj i operator", 38, false}, {"Powód", 53, false}, {"Prób", 17, true}, {"Ocena", 21, true}}, rows, moreText(w.AttackN+w.WatchN, len(rows), "Adresy"))
 }
@@ -570,7 +589,7 @@ func (d *doc) exposed() {
 	d.section("Usługi dostępne z internetu", "Do tych usług dotarł ktoś spoza sieci. Samo połączenie nie znaczy, że się zalogował, ale takie usługi zwykle powinny być zamknięte. Ostatnia kolumna: ile obcych adresów połączyło się w tym okresie.", 24)
 	var rows [][]cell
 	for _, x := range l[:min(rowsExposed, len(l))] {
-		rows = append(rows, []cell{{text: x.Name, sub: x.Advice}, {text: clip(x.Agent, 24), sub: "port " + x.Port}, {text: datePL(time.UnixMilli(x.Ts))}, {text: thou(x.IPs)}})
+		rows = append(rows, []cell{{text: x.Name, sub: x.Advice}, {text: rawText(clip(x.Agent, 24)), sub: "port " + x.Port}, {text: datePL(time.UnixMilli(x.Ts))}, {text: thou(x.IPs)}})
 	}
 	d.table([]column{{"Usługa", 76, false}, {"Maszyna", 44, false}, {"Od kiedy wiadomo", 30, false}, {"Obce adresy", 24, true}}, rows, moreText(len(l), len(rows), "Alarmy"))
 }
@@ -604,7 +623,7 @@ func (d *doc) machines() {
 		if m.State == "Milczy" {
 			st.color = &cRed
 		}
-		rows = append(rows, []cell{{text: clip(m.Name, 45), sub: titleCase(m.Note)}, st, {text: stampPL(time.UnixMilli(m.Last))}, {text: thou(m.Events)}})
+		rows = append(rows, []cell{{text: rawText(clip(m.Name, 45)), sub: titleCase(m.Note)}, st, {text: stampPL(time.UnixMilli(m.Last))}, {text: thou(m.Events)}})
 	}
 	d.table([]column{{"Maszyna", 82, false}, {"Stan", 28, false}, {"Ostatnio", 38, false}, {"Zdarzenia", 26, true}}, rows, moreText(len(l), len(rows), "Źródła"))
 }

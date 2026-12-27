@@ -8,6 +8,7 @@ require (
 	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/pquerna/otp v1.5.0
+	github.com/tdewolff/parse/v2 v2.25.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0

@@ -1,6 +1,8 @@
 # Portier
 
-Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co, oraz dokąd płynie ruch w sieci. Opisuje to po polsku, zamiast pokazywać surowe logi. Jedno narzędzie zamiast GoAccess i podstawowego podglądu z ntopng.
+> **In English.** Portier is a self-hosted tool that shows who connects to your servers, from where, to which account and why, and where your network traffic goes. It explains this in plain sentences instead of raw logs. The panel, notifications and reports are available in English: switch the language on the login page, and choose the language of notifications under Settings → Reports. To try it with made-up data, run `docker build -t portier .` and then `docker run --rm -p 8099:8099 -e PORTIER_PASSWORD=demo portier demo`, open `http://localhost:8099` and log in as `admin` with the password `demo`. For a real setup, follow the commands under “Uruchomienie” below. © 2026 borubarczyk. All rights reserved. You may use the program only with the author's express permission, see [LICENSE](LICENSE).
+
+Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co, oraz dokąd płynie ruch w sieci. Opisuje to po polsku lub angielsku, zamiast pokazywać surowe logi. Jedno narzędzie zamiast GoAccess i podstawowego podglądu z ntopng.
 
 ![Przegląd: stan, alarmy, mapa i zdarzenia na żywo](docs/przeglad.png)
 
@@ -254,6 +256,8 @@ addresses:
 Bez Dockera: `go build -o portier . && PORTIER_PASSWORD=… ./portier server`. Bazy geolokalizacji (pliki `.mmdb` pobierane w `Dockerfile`) umieść wtedy w katalogu `geo`.
 
 Testy: `go test ./...`
+
+Język panelu (polski lub angielski) wybiera się na ekranie logowania i w „Ustawieniach” → „Moje konto”, a język powiadomień i raportów w „Ustawieniach” → „Raporty”. Teksty w kodzie piszemy po polsku, a tłumaczenie dopisujemy w `web/en.json`: miejsca na treść to `{0}`, a `{!0}` po prawej stronie zostawia nazwę bez tłumaczenia. Brakujące teksty wypisuje `go test ./internal/server -run TestTlumaczenia`.
 
 Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause). Listy zagrożeń: IPsum (Unlicense), The Spamhaus Project (DROP), The Tor Project.
 

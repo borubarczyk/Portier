@@ -1,6 +1,6 @@
 // Jeden filtr dla wszystkich widoków. Zapisuje się w adresie strony, więc
 // działa „wstecz”, można go dodać do zakładek i wysłać komuś.
-import { $, h, api, app, st, icon, guard, nf, seg, btn, narrow, kids } from './ui.js'
+import { $, h, api, app, st, icon, guard, nf, seg, btn, narrow, kids, raw, T, LOC, lang } from './ui.js'
 
 export const FIELDS = {
   ip: ['Adres lub sieć', 'ip'], verdict: ['Ocena', 'ip'], country: ['Kraj', 'ip'], org: ['Operator', 'ip'], scope: ['Skąd', 'ip'], list: ['Lista zagrożeń', 'ip'],
@@ -52,8 +52,12 @@ export function toggleTerm(f, v, label) {
 export function show(view, terms) { for (const [f, v, l] of terms) addTerm(f, v, l); commit(view) }
 
 const NAMES = { list: { ipsum: 'IPsum', spamhaus: 'Spamhaus DROP', tor: 'Sieć Tor' }, verdict: { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }, scope: { lan: 'Sieć lokalna', wan: 'Internet' }, outcome: { ok: 'Udane', fail: 'Nieudane' }, kind: { web: 'Żądania WWW', login: 'Logowania', logout: 'Rozłączenia', sudo: 'Polecenia sudo', conn: 'Połączenia', net: 'Zapora i sieć' } }
-const regions = new Intl.DisplayNames(['pl'], { type: 'region' })
+const regions = new Intl.DisplayNames([LOC], { type: 'region' })
 export const valueLabel = (f, v) => labels.get(f + ':' + v) || NAMES[f]?.[v] || (f === 'country' && /^[A-Z]{2}$/.test(v) ? regions.of(v) : v)
+
+// Pola, których wartości to dane, a nie nasze napisy.
+const DATA = ['ip', 'agent', 'user', 'site', 'org', 'method']
+export const shown = (f, label) => DATA.includes(f) && typeof label === 'string' ? raw(label) : label
 
 let pop
 export function closePop() { pop?.remove(); pop = null }
@@ -73,10 +77,10 @@ export function pickValue(anchor, f) {
   const list = h('div', { class: 'opts' }), inp = h('input', { type: 'search', placeholder: f === 'ip' ? 'np. 10.0.0.0/8 albo adres' : 'Szukaj wartości', 'aria-label': 'Szukaj wartości', autocapitalize: 'off', spellcheck: 'false' })
   const add = (v, l) => { addTerm(f, v, l, not); closePop(); commit() }
   const load = guard(async () => {
-    const l = await api('facets?' + params({ field: f, s: inp.value.trim() }))
+    const own = inp.value.trim(), here = own && lang !== 'pl' && !DATA.includes(f) // serwer szuka w polskich nazwach
+    const l = (await api('facets?' + params({ field: f, s: here ? '' : own }))).filter(x => !here || `${x.v} ${T(x.label)}`.toLowerCase().includes(own.toLowerCase()))
     if (!list.isConnected) return
-    const own = inp.value.trim()
-    list.replaceChildren(...kids([l.map(x => h('button', { type: 'button', class: 'opt', onclick: () => add(x.v, x.label) }, h('span', {}, x.label), h('small', { class: 'num' }, nf.format(x.n)))),
+    list.replaceChildren(...kids([l.map(x => h('button', { type: 'button', class: 'opt', onclick: () => add(x.v, x.label) }, h('span', {}, shown(f, x.label)), h('small', { class: 'num' }, nf.format(x.n)))),
       f === 'code' && !own ? ['2xx', '3xx', '4xx', '5xx'].map(x => h('button', { type: 'button', class: 'opt', onclick: () => add(x) }, h('span', {}, `Wszystkie ${x}`))) : null,
       own && !l.some(x => x.v === own) && f !== 'verdict' ? h('button', { type: 'button', class: 'opt', onclick: () => add(own) }, h('span', {}, `Użyj: ${own}`)) : null,
       !l.length && !own ? h('p', { class: 'soft pad-s' }, 'Brak wartości w tym okresie.') : null]))
@@ -94,7 +98,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop) { clo
 export function paintBar(notHere = []) {
   const bar = $('#filters')
   const chips = F.terms.map(t => h('span', { class: 'chip' + (t.not ? ' not' : '') + (notHere.includes(t.f) ? ' off' : ''), title: notHere.includes(t.f) ? 'Ten warunek nie dotyczy danych w tym widoku' : null },
-    h('small', {}, FIELDS[t.f][0] + (t.not ? ' nie jest' : '')), h('b', {}, valueLabel(t.f, t.v)),
+    h('small', {}, FIELDS[t.f][0] + (t.not ? ' nie jest' : '')), h('b', {}, shown(t.f, valueLabel(t.f, t.v))),
     h('button', { type: 'button', 'aria-label': `Usuń filtr ${FIELDS[t.f][0]}: ${valueLabel(t.f, t.v)}`, onclick: () => { F.terms = F.terms.filter(x => x !== t); commit() } }, icon('close'))))
   const add = h('button', { type: 'button', class: 'btn add-f', 'aria-label': 'Dodaj filtr', onclick: () => pop ? closePop() : pickField(add) }, icon('filter'), h('span', {}, 'Filtr'))
   $('#addf').replaceChildren(add)

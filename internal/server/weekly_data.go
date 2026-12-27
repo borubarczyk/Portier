@@ -402,7 +402,7 @@ func (s *Server) weekMachines(w *week, from, to int64) error {
 func (s *Server) weekTodo(w *week, from, to int64) error {
 	add := func(title, f string, a ...any) { w.Todo = append(w.Todo, weekTodo{title, fmt.Sprintf(f, a...)}) }
 	if w.Crit > 0 { // niesprawdzone krytyczne są na początku listy
-		add("Sprawdź krytyczne alarmy", "Niesprawdzonych: %s. Najnowszy: „%s”. Szczegóły są w panelu, w widoku Alarmy.", thou(w.Crit), clip(w.Alerts[0].Title, 80))
+		add("Sprawdź krytyczne alarmy", "Niesprawdzonych: %s. Najnowszy: „%s”. Szczegóły są w panelu, w widoku Alarmy.", thou(w.Crit), clip(tr(w.Alerts[0].Title), 80))
 	}
 	var open []weekExposed
 	for _, x := range w.Exposed {

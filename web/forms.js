@@ -1,5 +1,5 @@
 // Formularze konfiguracji: książka adresowa, integracje, maszyny, konta.
-import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids } from './ui.js'
+import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids, raw, T, lang } from './ui.js'
 import { hinted } from './hint.js'
 
 export const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
@@ -31,20 +31,20 @@ export function adguardPanel(list, hint) {
     const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz'), bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' })
     f.append(bad, h('div', { class: 'acts' }, go1, (c || list.length > 0) && h('button', { class: 'btn plain', type: 'button', onclick: () => box.replaceChildren(addBtn()) }, 'Anuluj')))
     f.onsubmit = guard(async e => {
-      e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = 'Sprawdzam połączenie'; bad.hidden = true
+      e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = T('Sprawdzam połączenie'); bad.hidden = true
       try {
         const { warning } = await post('adguard', { url: v.get('url'), user: v.get('user'), password: v.get('password'), name: v.get('name'), insecure: v.has('insecure') })
         agNote = warning; toast('AdGuard podłączony'); setTimeout(() => st.view === 'ustawienia' && app.reload(), 1500)
-      } catch (e) { if (e.message === 'auth') throw e; bad.textContent = (e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'; bad.hidden = false
-      } finally { go1.disabled = false; go1.textContent = 'Sprawdź i zapisz' }
+      } catch (e) { if (e.message === 'auth') throw e; bad.textContent = T((e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'); bad.hidden = false
+      } finally { go1.disabled = false; go1.textContent = T('Sprawdź i zapisz') }
     })
     box.replaceChildren(f); f.querySelector(c ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
   }
   const addBtn = () => h('button', { class: 'btn', onclick: () => edit() }, 'Dodaj AdGuard')
-  if (agNote) { warn.textContent = agNote; warn.hidden = false; agNote = '' }
+  if (agNote) { warn.textContent = T(agNote); warn.hidden = false; agNote = '' }
   box.append(addBtn())
   return [h('h3', {}, 'AdGuard Home'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy stron zamiast adresów i kto o co pytał. Użyj tego samego loginu i hasła, co do panelu AdGuarda.'), warn,
-    list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, c.name || c.url.replace(/^https?:\/\//, ''), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, [c.name && c.url, c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
+    list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, raw(c.name || c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, raw(c.name ? c.url + ' · ' : ''), [c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
       c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); app.reload() }) }, 'Odłącz'))))) : '', box]
 }
 let agNote = ''
@@ -52,10 +52,10 @@ export function connectForm(fields, label, send, cancel) {
   const bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' }), b = h('button', { class: 'btn main' }, label)
   const f = h('form', { class: 'form' }, fields, bad, h('div', { class: 'acts' }, b, cancel && h('button', { class: 'btn plain', type: 'button', onclick: cancel }, 'Anuluj')))
   f.onsubmit = guard(async e => {
-    e.preventDefault(); b.disabled = true; b.textContent = 'Sprawdzam'; bad.hidden = true
+    e.preventDefault(); b.disabled = true; b.textContent = T('Sprawdzam'); bad.hidden = true
     try { await send(new FormData(f)); setTimeout(() => st.view === 'ustawienia' && app.reload(), 1200) }
-    catch (e) { if (e.message === 'auth') throw e; bad.textContent = (e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'; bad.hidden = false }
-    finally { b.disabled = false; b.textContent = label }
+    catch (e) { if (e.message === 'auth') throw e; bad.textContent = T((e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'); bad.hidden = false }
+    finally { b.disabled = false; b.textContent = T(label) }
   })
   return f
 }
@@ -63,7 +63,7 @@ export function settingBox(c, info, open, off) {
   const box = h('div', {}), idle = () => box.replaceChildren(h('div', { class: 'acts' }, h('button', { class: 'btn' + (c.from ? '' : ' main'), onclick: () => { box.replaceChildren(open(idle)); box.querySelector('input')?.focus({ preventScroll: true }) } }, c.from ? 'Zmień' : 'Podłącz'),
     c.from === 'panel' && h('button', { class: 'btn plain', onclick: guard(async () => { if (!confirm('Odłączyć?')) return; await off(); toast('Odłączono'); app.reload() }) }, 'Odłącz')))
   idle()
-  return [c.from ? h('p', { style: 'margin-bottom:12px;overflow-wrap:anywhere' }, h('b', {}, c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block' }, [info, c.from === 'env' && 'z pliku .env'].filter(Boolean).join(' · '))) : '', box]
+  return [c.from ? h('p', { style: 'margin-bottom:12px;overflow-wrap:anywhere' }, h('b', {}, raw(c.url.replace(/^https?:\/\//, ''))), h('small', { class: 'soft', style: 'display:block' }, [info, c.from === 'env' && 'z pliku .env'].filter(Boolean).join(' · '))) : '', box]
 }
 const wide = { style: 'grid-column:1/-1' }
 const unifiHelp = () => h('details', { class: 'help' }, h('summary', {}, 'Skąd wziąć klucz API'), h('ol', { class: 'steps' },
@@ -101,15 +101,15 @@ export function addMachine(d) {
     const v = new FormData(f), n = v.get('name').trim()
     if (d.tokens.some(t => t.name.toLowerCase() === n.toLowerCase()) && !confirm(`${n} ma już token. Nowy unieważni poprzedni. Utworzyć?`)) return
     const { token, name } = await post('tokens', { name: n })
-    out.replaceChildren(v.get('os') === 'l' ? cmd('Uruchom na ' + name, `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${token} ${name}`, 'Polecenie widać tylko teraz. Agent sam znajdzie SSH, nginx, kontenery i połączenia.')
-      : v.get('os') === 'w' ? cmd('Uruchom na ' + name, `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${token} -Name ${name}`, 'Polecenie widać tylko teraz. Uruchom w PowerShellu jako administrator.')
+    out.replaceChildren(v.get('os') === 'l' ? cmd('Uruchom na ' + name, `curl -fsSL ${url}/dl/install.sh | sudo ${lang === 'en' ? 'PORTIER_JEZYK=en ' : ''}sh -s -- ${url} ${token} ${name}`, 'Polecenie widać tylko teraz. Agent sam znajdzie SSH, nginx, kontenery i połączenia.')
+      : v.get('os') === 'w' ? cmd('Uruchom na ' + name, `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${token} -Name ${name}${lang === 'en' ? ' -Lang en' : ''}`, 'Polecenie widać tylko teraz. Uruchom w PowerShellu jako administrator.')
         : cmd('Wpisz do .env na ' + name, `PORTIER_AGENT_TOKEN=${token}\nPORTIER_NAME=${name}`, 'Token widać tylko teraz. Potem uruchom: docker compose up -d'))
   })
   return [f, out]
 }
 export function tokenPanel(d) {
   const old = d.agents.filter(a => a.shared).map(a => a.name)
-  return [d.tokens.length ? h('ul', { class: 'kv', style: 'margin:12px 0' }, d.tokens.map(t => h('li', { style: 'align-items:center' }, h('span', {}, t.name, h('small', { class: 'soft', style: 'display:block;font-weight:400' }, t.last ? 'używany ' + when(t.last) : 'jeszcze nieużyty')),
+  return [d.tokens.length ? h('ul', { class: 'kv', style: 'margin:12px 0' }, d.tokens.map(t => h('li', { style: 'align-items:center' }, h('span', {}, raw(t.name), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, t.last ? 'używany ' + when(t.last) : 'jeszcze nieużyty')),
     h('button', { class: 'btn plain', onclick: guard(async () => { if (!confirm(`Odebrać token maszynie ${t.name}? Przestanie wysyłać dane.`)) return; await api('tokens?name=' + encodeURIComponent(t.name), { method: 'DELETE' }); app.reload() }) }, 'Odbierz')))) : h('p', { class: 'soft', style: 'margin:10px 0' }, 'Żadna maszyna nie ma jeszcze własnego tokenu.'),
   h('p', { class: 'soft', style: 'margin:10px 0' }, !d.shared ? 'Wspólny token jest wyłączony.' : old.length ? `Wspólnego tokenu używają jeszcze: ${old.join(', ')}. Daj im własne, potem go wyłącz.` : 'Wspólny token działa, ale nikt go nie używa. Możesz go wyłączyć.'),
   h('button', { class: 'btn', onclick: guard(async () => { if (d.shared && old.length && !confirm(`Te maszyny przestaną wysyłać dane: ${old.join(', ')}. Wyłączyć?`)) return; await post('shared', { on: !d.shared }); app.reload() }) }, d.shared ? 'Wyłącz wspólny token' : 'Włącz wspólny token')]
@@ -121,7 +121,7 @@ export function tilePanel() {
     out.replaceChildren(cmd('Wklej do services.yaml', `- Portier:
     icon: ${url}/icon.svg
     href: ${url}
-    description: Kto i po co się łączy
+    description: ${T('Kto i po co się łączy')}
     widget:
       type: customapi
       url: ${url}/api/status
@@ -130,15 +130,15 @@ export function tilePanel() {
         Authorization: Bearer ${key}
       mappings:
         - field: stan
-          label: Stan
+          label: ${T('Stan')}
         - field: sprawy
-          label: Do sprawdzenia
+          label: ${T('Do sprawdzenia')}
           format: number
         - field: atakuje
-          label: Atakuje
+          label: ${T('Atakuje')}
           format: number
         - field: zalogowani
-          label: Logowania
+          label: ${T('Logowania')}
           format: number`, 'Klucz pokazuje tylko te liczby. Nie da się nim wejść do panelu.'),
       h('button', { class: 'btn plain', style: 'margin-top:8px', onclick: guard(async () => { await post('tile'); toast('Nowy klucz, stary już nie działa'); show() }) }, 'Zmień klucz'))
   })

@@ -1,9 +1,9 @@
 # Instaluje agenta Portier jako zadanie uruchamiane przy starcie systemu.
-param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Token, [string]$Name = $env:COMPUTERNAME)
+param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Token, [string]$Name = $env:COMPUTERNAME, [string]$Lang = 'pl')
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) { throw 'Uruchom PowerShell jako administrator' }
+if (-not $admin) { throw $(if ($Lang -eq 'en') { 'Run PowerShell as administrator' } else { 'Uruchom PowerShell jako administrator' }) }
 $dir = Join-Path $env:ProgramFiles 'Portier'
 New-Item -ItemType Directory -Force $dir | Out-Null
 if (Get-ScheduledTask -TaskName 'Portier agent' -ErrorAction SilentlyContinue) {
@@ -26,4 +26,4 @@ Register-ScheduledTask -Force -TaskName 'Portier agent' -Action $action -Trigger
 Start-ScheduledTask -TaskName 'Portier agent'
 # Bez tego Windows nie zapisuje nieudanych logowań (GUID działa w każdej wersji językowej)
 auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /failure:enable | Out-Null
-Write-Host 'Gotowe. Agent działa jako zadanie "Portier agent".'
+Write-Host $(if ($Lang -eq 'en') { 'Done. The agent runs as the task "Portier agent".' } else { 'Gotowe. Agent działa jako zadanie "Portier agent".' })

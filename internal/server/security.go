@@ -268,6 +268,9 @@ func (a *Auth) protect(next http.Handler) http.Handler {
 }
 
 func refuse(w http.ResponseWriter, r *http.Request, msg string) {
+	if l := strings.ToLower(r.Header.Get("Accept-Language")); l != "" && !strings.HasPrefix(l, "pl") && !strings.HasPrefix(r.URL.Path, "/api/") {
+		msg = english().T(msg) // poza panelem nie wiemy, co wybrano, więc decyduje przeglądarka
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
