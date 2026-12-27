@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/language"
@@ -52,14 +53,16 @@ type Alert struct {
 }
 
 type SourceStat struct {
-	Agent  string `json:"agent"`
-	Name   string `json:"name"`
-	Format string `json:"format"`
-	Lines  int    `json:"lines"`
-	Events int    `json:"events"`
-	Known  int    `json:"known"`
-	Last   int64  `json:"last"`
-	Sample string `json:"sample"` // ostatnia nierozpoznana linia
+	Agent    string `json:"agent"`
+	Name     string `json:"name"`
+	Format   string `json:"format"`
+	Lines    int    `json:"lines"`
+	Events   int    `json:"events"`
+	Known    int    `json:"known"`
+	Last     int64  `json:"last"`
+	Sample   string `json:"sample"` // ostatnia nierozpoznana linia
+	patterns map[string]*pattern
+	other    int // linie ponad limit wzorów
 }
 
 type AgentStat struct {
@@ -81,6 +84,8 @@ type OpenConn struct {
 }
 
 type Store struct {
+	skipMu  sync.Mutex
+	busy    atomic.Bool // trwa porządkowanie bazy
 	devMu   sync.Mutex
 	mu      sync.Mutex
 	db      *sql.DB
@@ -102,11 +107,12 @@ const schema = `
 CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY, ts INTEGER, agent TEXT, source TEXT, kind TEXT, service TEXT, ip TEXT, user TEXT,
  outcome TEXT, target TEXT, method TEXT, path TEXT, status INTEGER, ua TEXT, text TEXT, tag TEXT, sev INTEGER, raw TEXT);
-CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
+DROP INDEX IF EXISTS ev_ts;
+CREATE INDEX IF NOT EXISTS ev_stat ON events(ts,kind,status,sev,ip,agent,outcome,service,target,tag,user,source,method);
 CREATE INDEX IF NOT EXISTS ev_ip ON events(ip,ts);
 CREATE INDEX IF NOT EXISTS ev_kind ON events(kind,ts);
 CREATE TABLE IF NOT EXISTS ips(ip TEXT PRIMARY KEY, last INTEGER, data TEXT);
-CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, ts INTEGER, key TEXT UNIQUE, ip TEXT, sev INTEGER, title TEXT, text TEXT, ack INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, ts INTEGER, key TEXT UNIQUE, ip TEXT, sev INTEGER, title TEXT, text TEXT, ack INTEGER DEFAULT 0, ack_by TEXT DEFAULT '', ack_ts INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 `
 
@@ -118,9 +124,21 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if _, err := db.Exec(allSchemas); err != nil {
 		return nil, err
 	}
+	// bazy założone przed dodaniem tych kolumn
+	for _, c := range []string{"ack_by TEXT DEFAULT ''", "ack_ts INTEGER DEFAULT 0"} {
+		if _, err := db.Exec(`ALTER TABLE alerts ADD COLUMN ` + c); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return nil, err
+		}
+	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
 		agents: map[string]*AgentStat{}, conns: map[string]map[string]*OpenConn{}, seen: map[string]int64{}, logins: map[string]bool{},
 		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}
+	if err := s.loadGeneral(); err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA optimize=0x10002`); err != nil { // statystyki dla planisty zapytań
+		return nil, err
+	}
 	rows, err := db.Query(`SELECT data FROM ips`)
 	if err != nil {
 		return nil, err
@@ -326,6 +344,7 @@ func (s *Store) Ingest(p *Payload) error {
 			r.stat.Format = r.format
 		} else {
 			r.stat.Sample = r.sample
+			r.stat.note(r.sample, now.UnixMilli())
 		}
 		if r.event {
 			r.stat.Events++

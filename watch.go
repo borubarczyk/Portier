@@ -13,7 +13,7 @@ import (
 // więc zaufanie do adresu ich nie ucisza.
 const ownAlert = "own|"
 
-const silentAfter = 5 * time.Minute
+func silentAfter() time.Duration { return time.Duration(cfg().Silent) * time.Minute }
 
 // raise zapisuje alarmy, które nie wynikają z pojedynczego zdarzenia.
 func (s *Store) raise(al ...*Alert) {
@@ -52,7 +52,7 @@ func (s *Store) forgetAgent(name string) error {
 
 // silent pilnuje, czy agenci się odzywają. Cisza to awaria albo ktoś ich wyłączył.
 func (s *Store) silent(now time.Time) {
-	if now.Sub(s.started) < silentAfter {
+	if now.Sub(s.started) < silentAfter() {
 		return // po restarcie serwera agenci mają czas wrócić
 	}
 	var quiet []*Alert
@@ -62,9 +62,9 @@ func (s *Store) silent(now time.Time) {
 		if a.OS != "linux" && a.OS != "windows" {
 			continue
 		}
-		if last := time.UnixMilli(a.Last); now.Sub(last) > silentAfter {
+		if last := time.UnixMilli(a.Last); now.Sub(last) > silentAfter() {
 			quiet = append(quiet, &Alert{Ts: now.UnixMilli(), Key: fmt.Sprintf("%ssilent|%s|%d", ownAlert, a.Name, a.Last), Sev: 2, Title: "Maszyna " + a.Name + " zamilkła",
-				Text: "Ostatnio odezwała się " + last.Format("02.01 o 15:04") + ". Sprawdź, czy działa i czy nikt nie zatrzymał agenta. Jeśli już jej nie używasz, usuń ją w zakładce Źródła."})
+				Text: "Ostatnio odezwała się " + last.Format("02.01 o 15:04") + ". Sprawdź, czy działa i czy nikt nie zatrzymał agenta. Jeśli już jej nie używasz, usuń ją w Ustawieniach."})
 		} else {
 			back = append(back, a.Name)
 		}
@@ -80,7 +80,6 @@ func (s *Store) silent(now time.Time) {
 
 // Próg wysyłania: co najmniej tyle i wielokrotnie więcej niż zwykle.
 const (
-	upMin     = 200 << 20
 	upTimes   = 10
 	upHistory = 48 // godzin obserwacji, zanim zaczniemy oceniać
 )
@@ -124,7 +123,7 @@ func (s *Store) unusualUpload(now time.Time) error {
 	var al []*Alert
 	for k, x := range m {
 		span := int((hour - x.first) / 3600000)
-		if x.cur < upMin || span < upHistory {
+		if x.cur < int64(cfg().UploadMB)<<20 || span < upHistory {
 			continue
 		}
 		// godziny bez wpisu to godziny bez ruchu
@@ -143,7 +142,7 @@ func (s *Store) unusualUpload(now time.Time) error {
 			name = k.ip
 		}
 		al = append(al, &Alert{Ts: now.UnixMilli(), Key: ownAlert + "upload|" + k.ip + "|" + now.Format("2006-01-02"), IP: k.ip, Sev: 2, Title: "Nietypowo dużo wysłanych danych",
-			Text: fmt.Sprintf("%s: %s w tej godzinie, dotąd najwięcej %s. To może być kopia zapasowa, ale też wyciek. Zobacz w zakładce Ruch, dokąd to idzie.", name, sizePL(x.cur), sizePL(top))})
+			Text: fmt.Sprintf("%s: %s w tej godzinie, dotąd najwięcej %s. To może być kopia zapasowa, ale też wyciek. Zobacz w widoku Ruch sieciowy, dokąd to idzie.", name, sizePL(x.cur), sizePL(top))})
 	}
 	s.raise(al...)
 	return nil

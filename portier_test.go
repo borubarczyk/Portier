@@ -213,7 +213,7 @@ func TestWebCodes(t *testing.T) {
 	// logowanie SSH i zapora nie mają kodu HTTP
 	send(t, s, "Failed password for root from 203.0.113.9 port 5 ssh2")
 	srv := &Server{st: s}
-	for q, want := range map[string]int{"": 5, "code=4": 2, "code=404": 1, "code=2&site=a.pl": 2, "code=5&site=a.pl": 0} {
+	for q, want := range map[string]int{"": 5, "f=code:4xx": 2, "f=code:404": 1, "f=code:2xx&f=site:a.pl": 2, "f=code:5xx&f=site:a.pl": 0} {
 		v, err := srv.web(httptest.NewRequest("GET", "/api/web?h=1&"+q, nil))
 		if err != nil {
 			t.Fatal(err)
@@ -1192,5 +1192,171 @@ func TestAdGuardPanel(t *testing.T) {
 		if got, _, err := cleanAdGuardURL(in); got != want || err != nil {
 			t.Errorf("%q → %q %v", in, got, err)
 		}
+	}
+}
+
+func TestRealWorldLogs(t *testing.T) {
+	p := NewParser()
+	con := func(name, line string) (*Event, string) {
+		return p.Parse("t", &Batch{Source: "container", Name: "Kontener " + name, Image: name}, Line{S: line}, 3600, tNow)
+	}
+	e, _ := con("docker-socket-proxy", `::ffff:192.168.1.58:35512 [27/Dec/2026:07:17:15.075] dockerfrontend dockerbackend/dockersocket 0/0/0/117/117 200 29042 - - ---- 5/5/0/0/0 0/0 "GET /containers/json?all=true HTTP/1.1"`)
+	if e == nil || e.IP != "192.168.1.58" || e.Status != 200 || e.Path != "/containers/json?all=true" || e.Target != "dockerfrontend" || time.UnixMilli(e.Ts).UTC().Hour() != 6 {
+		t.Fatalf("%+v", e)
+	}
+	e, _ = con("crowdsec", `time="2026-12-27T17:09:03+01:00" level=info msg="(localhost/crowdsec) crowdsecurity/http-probing by ip 203.0.113.9 (NL/64500) : 4h ban on Ip 203.0.113.9"`)
+	if e == nil || e.Tag != "crowdsec" || e.IP != "203.0.113.9" || !strings.Contains(e.Text, "4h") {
+		t.Fatalf("%+v", e)
+	}
+	for name, l := range map[string]string{
+		"crowdsec": `time="2026-12-27T17:09:03+01:00" level=info msg="172.18.0.1 - [Sun, 27 Dec 2026 17:09:03 CET] \"GET /v1/decisions/stream?additional_pull=false HTTP/1.1 200 43.345416ms \"crowdsec-firewall-bouncer/v0.0.38\" \""`,
+		"cadvisor": `E1227 16:09:06.867780       1 manager.go:1116] Failed to create existing container: /system.slice/docker-ed8d.scope: failed to identify the read-write layer ID for container`,
+		"adguard":  `2026/12/27 05:01:31.995845 [info] filtering: updated filter id=1771275036 rules_count=3032 prev_rules_count=3010`,
+	} {
+		if e, _ := con(name, l); e != nil {
+			t.Errorf("%s → %+v", name, e)
+		}
+		if name != "crowdsec" && reWorth.MatchString(l) {
+			t.Errorf("agent wysłałby linię bez adresu: %s", l)
+		}
+	}
+	for _, l := range []string{"from 2001:db8::7 port 5", "a 10.0.0.1 b", "[::ffff:10.0.0.1]"} {
+		if !reWorth.MatchString(l) {
+			t.Errorf("agent pominąłby %q", l)
+		}
+	}
+	if got := parseSkipHeader(skipHeader([]string{"Logi żółw", `a"b\c`})); len(got) != 2 || got[0] != "Logi żółw" || got[1] != `a"b\c` {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestFilterEverywhere(t *testing.T) {
+	s := testStore(t)
+	b := Batch{Source: "file", Name: "npm"}
+	for _, x := range [][3]string{{"200", "a.pl", "203.0.113.1"}, {"404", "a.pl", "203.0.113.2"}, {"502", "b.pl", "203.0.113.2"}} {
+		b.Lines = append(b.Lines, Line{S: "[" + time.Now().Format("02/Jan/2006:15:04:05 -0700") + "] - - " + x[0] + " - GET https " + x[1] + ` "/x" [Client ` + x[2] + `] [Length 1] [Gzip -] [Sent-to x] "M" "-"`})
+	}
+	if err := s.Ingest(&Payload{Agent: "www", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+	send(t, s, "Failed password for root from 203.0.113.3 port 5 ssh2", "Accepted password for bob from 192.168.1.4 port 5 ssh2")
+	if err := s.book.Put(Address{IP: "203.0.113.2", Name: "Skaner 100%", Rating: "attack"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{st: s, book: s.book}
+	get := func(f func(*http.Request) (any, error), q string) map[string]any {
+		t.Helper()
+		v, err := f(httptest.NewRequest("GET", "/x?h=1&"+q, nil))
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return v.(map[string]any)
+	}
+	for q, want := range map[string]int{
+		"": 5, "f=agent:www": 3, "f=-agent:www": 2, "f=code:404": 1, "f=code:5xx": 1, "f=code:4xx&f=code:5xx": 2, "f=-code:404": 4,
+		"f=site:a.pl&f=code:200": 1, "f=user:root": 1, "f=user:root&f=user:bob": 2, "f=-user:root&f=-user:bob": 3, "f=outcome:fail": 1,
+		"f=verdict:attack": 2, "f=-verdict:attack": 3, "f=scope:lan": 1, "f=ip:203.0.113.0/24": 4, "f=-ip:203.0.113.0/24": 1, "f=ip:203.0.113.2&f=site:b.pl": 1,
+		"q=skaner": 2, "q=b.pl": 1, "q=100%25": 2, "q=_": 0, "q=ROOT": 1, "f=kind:login&q=bob": 1,
+	} {
+		d := get(srv.eventList, q)
+		n := 0
+		for _, c := range d["chart"].([][4]int) {
+			n += c[0] + c[1] + c[2] + c[3]
+		}
+		if len(d["events"].([]*Event)) != want || d["total"] != want || n != want {
+			t.Errorf("%q: %d zdarzeń, razem %v, na wykresie %d, miało być %d", q, len(d["events"].([]*Event)), d["total"], n, want)
+		}
+	}
+	for _, q := range []string{"f=haslo:x", "f=user", "f=ip:abc"} {
+		if _, err := srv.eventList(httptest.NewRequest("GET", "/x?"+q, nil)); err == nil {
+			t.Errorf("przyjęto %q", q)
+		}
+	}
+	f, _ := s.newFilter(httptest.NewRequest("GET", "/x?h=1&f=site:a.pl&f=agent:www", nil))
+	if l, err := f.list(); err != nil || len(l) != 2 {
+		t.Fatalf("%v %+v", err, l)
+	}
+	if l, err := f.facets("site", ""); err != nil || len(l) != 2 { // podpowiedzi nie zawężają się same do siebie
+		t.Fatalf("%v %+v", err, l)
+	}
+	if l, err := f.facets("verdict", "atak"); err != nil || len(l) != 1 || l[0].Label != "Atakuje" {
+		t.Fatalf("%v %+v", err, l)
+	}
+	e := get(srv.entity, "f=site:a.pl")
+	if e["n"] != 2 || e["ips"] != 2 || len(e["codes"].([]codeStat)) != 2 {
+		t.Fatalf("%+v", e)
+	}
+	if g := get(srv.graph, ""); len(g["nodes"].([]map[string]any)) != 4 || g["nodes"].([]map[string]any)[0]["v"] != "attack" {
+		t.Fatalf("%+v", g)
+	}
+	// filtr nie ukrywa trwającego ataku
+	if st := get(srv.state, "f=scope:lan"); st["head"] != "Wykryto próby ataku" && st["head"] != "Alarmy do sprawdzenia" {
+		t.Fatalf("%v", st["head"])
+	}
+	for _, x := range []func(*http.Request) (any, error){srv.timeline, srv.web, srv.loginList, srv.paths} {
+		get(x, "f=verdict:attack&f=code:404&f=user:x&q=a")
+	}
+	id := get(srv.eventList, "f=code:404")["events"].([]*Event)[0].ID
+	if d := get(srv.event, fmt.Sprint("id=", id)); len(d["why"].([]string)) < 2 || len(d["near"].([]*Event)) != 1 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestScoreAddsUp(t *testing.T) {
+	i := &IPInfo{Tags: map[string]int{"secrets": 4}, LoginFail: 7, Last: time.Now().UnixMilli()}
+	i.adopt()
+	at := i.Last + 36*3600000
+	sum := 0.0
+	for _, p := range i.why(at) {
+		sum += p.Points
+	}
+	if s := score(i, at); s == 0 || math.Abs(sum-float64(s)) > 1.2 {
+		t.Fatalf("składniki %v, ocena %d", sum, s)
+	}
+}
+
+func TestSourcesAndSystem(t *testing.T) {
+	s := testStore(t)
+	b := Batch{Source: "container", Name: "Kontener cadvisor"}
+	for i := 0; i < 50; i++ {
+		b.Lines = append(b.Lines, Line{S: fmt.Sprintf("E1227 Failed to create container ed8dd1868b4d%04d", i)})
+	}
+	if err := s.Ingest(&Payload{Agent: "www", Batches: []Batch{b}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{st: s, book: s.book}
+	q := "/x?agent=www&name=" + url.QueryEscape("Kontener cadvisor")
+	v, err := srv.sourceOne(httptest.NewRequest("GET", q, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := v.(map[string]any)
+	if sv := m["source"].(sourceView); sv.State != "none" || sv.Hint == "" || !sv.Skip || len(m["patterns"].([]pattern)) != 1 || m["patterns"].([]pattern)[0].N != 50 {
+		t.Fatalf("%+v", m)
+	}
+	if err := s.setSkipped("www", "Kontener cadvisor", true); err != nil {
+		t.Fatal(err)
+	}
+	if l := s.skipFor("www"); len(l) != 1 || len(s.skipFor("inna")) != 0 {
+		t.Fatal(l)
+	}
+	d, err := s.dbStat(true)
+	if err != nil || d.Bytes == 0 || len(d.Tables) < 5 {
+		t.Fatalf("%v %+v", err, d)
+	}
+	if err := s.Vacuum(); err != nil {
+		t.Fatal(err)
+	}
+	defer general.Store(nil)
+	for _, g := range []General{{Days: 0, Fade: 1, UploadMB: 1, Silent: 1}, {Days: 5, Fade: 0, UploadMB: 1, Silent: 1}, {Days: 5, Fade: 1, UploadMB: 1, Silent: 1, Home: "abc"}} {
+		if s.SaveGeneral(g) == nil {
+			t.Errorf("przyjęto %+v", g)
+		}
+	}
+	if err := s.SaveGeneral(General{Days: 7, Fade: 1, UploadMB: 50, Silent: 9, Home: "52.2, 21"}); err != nil || cfg().Days != 7 || len(cfg().point()) != 2 {
+		t.Fatal(err)
+	}
+	if err := s.loadGeneral(); err != nil || cfg().Silent != 9 {
+		t.Fatal(err)
 	}
 }

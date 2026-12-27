@@ -2,13 +2,21 @@
 
 Pokazuje na żywo, kto łączy się z Twoimi serwerami, skąd, na jakie konto i po co, oraz dokąd płynie ruch w sieci. Opisuje to po polsku, zamiast pokazywać surowe logi. Jedno narzędzie zamiast GoAccess i podstawowego podglądu z ntopng.
 
-![Ekran główny: mapa ataków i lista zdarzeń na żywo](docs/teraz.png)
+![Przegląd: stan, alarmy, mapa i zdarzenia na żywo](docs/przeglad.png)
 
-| Ruch: skąd dokąd | Strony: kody odpowiedzi | Telefon |
+| Sieć połączeń | Skąd to wiemy | Telefon |
 |---|---|---|
-| ![Wykres przepływu ruchu od źródeł do celów](docs/ruch.png) | ![Kody odpowiedzi HTTP w czasie](docs/strony.png) | ![Widok na telefonie](docs/telefon.png) |
+| ![Graf: kto łączy się z którą maszyną](docs/siec.png) | ![Szczegóły adresu z rozbiciem oceny na punkty](docs/szczegoly.png) | ![Widok na telefonie](docs/telefon.png) |
 
 Zrzuty pochodzą z trybu demo, dane są zmyślone.
+
+## Co potrafi panel
+
+- **Filtr działa wszędzie.** Pole „Szukaj wszędzie” i przycisk „Filtr” zawężają każdy widok: po adresie lub sieci, ocenie, kraju, operatorze, maszynie, koncie, usłudze, stronie, kodzie HTTP i innych. Każdy warunek można odwrócić („nie jest”). Filtr zostaje przy zmianie widoku i zapisuje się w adresie strony. Alarmy i nagłówek na Przeglądzie celowo go ignorują, żeby nie ukryć trwającego ataku.
+- **Każdą pozycję można otworzyć:** zdarzenie, adres, konto, stronę, maszynę, połączenie, przepływ, urządzenie, alarm i źródło.
+- **Widać, z czego co wynika:** ocena adresu rozbita na punkty, warunek każdego alarmu i oryginalny wpis z logu przy każdym zdarzeniu.
+- **Mapa i sieć połączeń** z przybliżaniem.
+- **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
 
 ## Jak to działa
 
@@ -43,11 +51,11 @@ Gotowy obraz pobiera się z GitHuba (`ghcr.io`) i nie wymaga logowania. Możesz 
 
 Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
 
-**Kolejne maszyny:** w panelu otwórz „Źródła”, wpisz nazwę maszyny i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
+**Kolejne maszyny:** w panelu otwórz „Ustawienia” → „Maszyny i tokeny”, wpisz nazwę maszyny i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
 
 **UniFi:**
 1. W ustawieniach UniFi Network włącz wysyłanie logów do serwera SIEM: adres Portiera, port 5514. Stąd biorą się logowania administratorów, zagrożenia i zapora.
-2. Utwórz klucz API w ustawieniach integracji UniFi Network, a w panelu otwórz „Źródła” → „UniFi” i podaj adres konsoli oraz klucz. Urządzenia w sieci dostaną wtedy swoje nazwy, a o nowych przyjdzie powiadomienie.
+2. Utwórz klucz API w ustawieniach integracji UniFi Network, a w panelu otwórz „Ustawienia” → „Integracje” i podaj adres konsoli oraz klucz. Urządzenia w sieci dostaną wtedy swoje nazwy, a o nowych przyjdzie powiadomienie.
 
 **Cokolwiek innego:** skieruj syslog na port 5514 (UDP lub TCP).
 
@@ -62,24 +70,26 @@ Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej m
 | Ruch sieciowy (Linux) | prędkość, rozmowy, zużycie danych, nazwy stron |
 | Połączenia TCP | kto jest podłączony teraz i który program łączy się na zewnątrz |
 
-W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”.
+W nieznanym logu Portier szuka adresu, konta i słów mówiących o udanym lub nieudanym logowaniu. Linie, których nie rozumie, widać w „Źródłach”: pogrupowane według wzoru, z wyjaśnieniem, czego dotyczą. Źródła bez informacji o dostępie można tam pominąć i agent przestanie je wysyłać.
+
+Rozpoznaje też blokady CrowdSec i żądania w logach HAProxy, w tym docker-socket-proxy.
 
 ## Kto może wejść do panelu
 
 Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia adresów, nie widzi tokenu agentów ani kont).
 
-- **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin po kliknięciu swojej nazwy w rogu.
+- **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin w „Ustawieniach” → „Użytkownicy”.
 - **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
 - **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
 
 ## Tokeny maszyn
 
-Każda maszyna dodana w panelu dostaje własny token. Może nim wysyłać dane tylko pod swoją nazwą, a Ty możesz go w każdej chwili odebrać. Gdy wszystkie maszyny mają już własne, wyłącz w „Źródłach” wspólny token z `.env`.
+Każda maszyna dodana w panelu dostaje własny token. Może nim wysyłać dane tylko pod swoją nazwą, a Ty możesz go w każdej chwili odebrać. Gdy wszystkie maszyny mają już własne, wyłącz w „Ustawieniach” wspólny token z `.env`.
 
 ## Kopia zapasowa
 
 - **Codziennie** Portier zapisuje kopię ustawień do `data/kopie` (konta, tokeny, urządzenia, oceny) i trzyma 14 ostatnich. Ten katalog leży na tym samym dysku, więc kopiuj go też w inne miejsce, np. na NAS.
-- **Ręcznie:** „Źródła” → „Kopia zapasowa”, same ustawienia albo wszystko z historią.
+- **Ręcznie:** „Ustawienia” → „Baza i kopie”, same ustawienia albo wszystko z historią.
 - **Przywracanie:**
 
 ```sh
@@ -92,12 +102,12 @@ Dotychczasowe dane zostają w `data/przed-przywroceniem-…`. Pliki kopii zawier
 
 ## Aplikacja na telefon i kafelek
 
-- **Telefon:** otwórz Portiera przez HTTPS, kliknij swoją nazwę w rogu i „Zainstaluj aplikację”. Na iPhonie: Udostępnij → Do ekranu początkowego. Bez HTTPS przeglądarka pozwoli najwyżej na skrót.
-- **Strona domowa (Homepage):** „Źródła” → „Kafelek na stronę domową” pokaże gotowy fragment `services.yaml`.
+- **Telefon:** otwórz Portiera przez HTTPS, kliknij swoją nazwę i „Zainstaluj aplikację”. Na iPhonie: Udostępnij → Do ekranu początkowego. Bez HTTPS przeglądarka pozwoli najwyżej na skrót.
+- **Strona domowa (Homepage):** „Ustawienia” → „Strona domowa” pokaże gotowy fragment `services.yaml`.
 
 ## Ruch na żywo
 
-Zakładka „Ruch” pokazuje prędkość na żywo, wykres **skąd dokąd** płyną dane i ile zużyło każde urządzenie. Mierzy to agent na Linuksie.
+Widok „Ruch sieciowy” pokazuje prędkość na żywo, wykres **skąd dokąd** płyną dane i ile zużyło każde urządzenie. Mierzy to agent na Linuksie.
 
 - **Wykres skąd dokąd:** teraz albo z wybranego okresu, z podziałem na adresy docelowe, strony lub kraje. Im grubsza wstęga, tym więcej danych. Czerwone prowadzą do adresów, które wcześniej atakowały. Kliknij źródło, żeby zostawić tylko je.
 
@@ -120,11 +130,11 @@ Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Masz
 
 ## Kody odpowiedzi
 
-Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
+Widok „Strony” pokazuje, co serwer odpowiedział na każde żądanie (200, 301, 400, 404, 502…): w czasie, według stron i pojedynczo, z filtrem po kodzie i stronie. Kod widać też w liście zdarzeń i w szczegółach adresu.
 
 ## AdGuard
 
-W panelu otwórz „Źródła” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
+W panelu otwórz „Ustawienia” → „Integracje” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
 
 Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
 
@@ -146,11 +156,11 @@ Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz 
 - urządzenie w sieci lokalnej zachowuje się jak napastnik
 - UniFi zgłosiło zagrożenie
 
-Alarmy trafiają do panelu, a po podłączeniu ntfy w „Źródłach” także na telefon. Zaufane adresy nie alarmują, z wyjątkiem spraw dotyczących Twojej sieci: nowego urządzenia, nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
+Alarmy trafiają do panelu, a po podłączeniu ntfy w „Ustawieniach” także na telefon. Zaufane adresy nie alarmują, z wyjątkiem spraw dotyczących Twojej sieci: nowego urządzenia, nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
 
-**Nowe urządzenia** rozpoznaje po adresie sprzętowym (MAC), nie po IP. Dane bierze z UniFi, a bez niego z agenta na Linuksie, który widzi tylko urządzenia rozmawiające z jego serwerem. Przez pierwszą dobę, także po podłączeniu UniFi w panelu, zapamiętuje domowników po cichu. Listę, potwierdzanie i nazwy znajdziesz w zakładce „Adresy”. Telefony z ukrytym adresem Wi-Fi mogą po zmianie ustawień pojawić się jako nowe.
+**Nowe urządzenia** rozpoznaje po adresie sprzętowym (MAC), nie po IP. Dane bierze z UniFi, a bez niego z agenta na Linuksie, który widzi tylko urządzenia rozmawiające z jego serwerem. Przez pierwszą dobę, także po podłączeniu UniFi w panelu, zapamiętuje domowników po cichu. Listę, potwierdzanie i nazwy znajdziesz w widoku „Urządzenia”. Telefony z ukrytym adresem Wi-Fi mogą po zmianie ustawień pojawić się jako nowe.
 
-**Raport dzienny** przychodzi na ntfy o 8:00; godzinę zmienisz w „Źródłach”. Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
+**Raport dzienny** przychodzi na ntfy o 8:00; godzinę zmienisz w „Ustawieniach”. Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
 
 ## Warto wiedzieć
 
@@ -164,7 +174,7 @@ Alarmy trafiają do panelu, a po podłączeniu ntfy w „Źródłach” także n
 
 ## Ustawienia
 
-AdGuard, UniFi i ntfy najwygodniej ustawić w panelu, w „Źródłach”. Ustawienia UniFi i ntfy z panelu mają pierwszeństwo przed `.env`. Klucze i hasła leżą w bazie Portiera i trafiają do kopii zapasowych; panel ich nie pokazuje. Pozostałe ustawienia są opisane w `.env.example`. Książka adresowa to `data/adresy.yaml`; można ją zmieniać ręcznie lub w panelu:
+AdGuard, UniFi i ntfy najwygodniej ustawić w panelu, w „Ustawieniach”. Ustawienia UniFi i ntfy z panelu mają pierwszeństwo przed `.env`. Klucze i hasła leżą w bazie Portiera i trafiają do kopii zapasowych; panel ich nie pokazuje. Pozostałe ustawienia są opisane w `.env.example`. Książka adresowa to `data/adresy.yaml`; można ją zmieniać ręcznie lub w panelu:
 
 ```yaml
 addresses:

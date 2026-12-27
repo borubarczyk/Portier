@@ -5,30 +5,36 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>Portier</title>
-<meta name="theme-color" content="#0c1518" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#eef2f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#060b11" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f1f4f8" media="(prefers-color-scheme: light)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple.png">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header id="top" hidden>
-  <a class="brand" href="#teraz"><img src="icon.svg" alt="" width="26" height="26">Portier</a>
+<div id="scrim"></div>
+<aside id="side">
+  <a class="brand" href="#przeglad"><img src="icon.svg" alt="" width="28" height="28">Portier</a>
   <nav id="nav" aria-label="Widoki"></nav>
-  <div class="tools">
-    <span id="live" class="live" role="status">Łączę</span>
-    <label class="range"><span class="sr">Okres</span><select id="range">
-      <option value="1">Ostatnia godzina</option><option value="24" selected>Ostatnia doba</option><option value="168">7 dni</option><option value="720">30 dni</option>
-    </select></label>
-    <button id="me" class="btn" aria-label="Twoje konto"></button>
+  <div class="side-foot"><span id="live" class="live" role="status">Łączę</span><button id="me" type="button" class="btn plain" aria-label="Twoje konto"></button></div>
+</aside>
+<header id="top">
+  <div class="row1">
+    <a class="brand" href="#przeglad"><img src="icon.svg" alt="" width="26" height="26">Portier</a>
+    <input id="q" type="search" placeholder="Szukaj wszędzie: adres, konto, strona, treść" aria-label="Szukaj wszędzie" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <span id="addf"></span>
+    <label id="range-l"><span class="sr">Okres</span><select id="range"></select></label>
   </div>
+  <div id="filters" role="group" aria-label="Ustawione filtry"></div>
+  <i class="load" aria-hidden="true"></i>
 </header>
 <main id="main" tabindex="-1"></main>
+<nav id="tabs" aria-label="Główne widoki"><button id="menu" type="button" aria-expanded="false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>Więcej</button></nav>
 <div id="shade" hidden></div>
-<aside id="drawer" role="dialog" aria-modal="true" aria-label="Szczegóły adresu" tabindex="-1" hidden></aside>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="Szczegóły" tabindex="-1" hidden></aside>
 <div id="tip" role="tooltip" hidden></div>
-<div id="toast" role="alert" hidden></div>
+<div id="toast" role="status" hidden></div>
 <script src="app.js" type="module"></script>
 </body>
 </html>

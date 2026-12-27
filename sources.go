@@ -1,0 +1,182 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Wzór nierozpoznanej linii: bez liczb i identyfikatorów, żeby tysiące
+// podobnych wpisów pokazać jako jeden, z licznikiem.
+type pattern struct {
+	Text string `json:"text"` // ostatni przykład
+	N    int    `json:"n"`
+	Last int64  `json:"last"`
+}
+
+var rePattern = regexp.MustCompile(`[0-9a-fA-F]{8,}|\d+`)
+
+const maxPatterns = 40
+
+func (s *SourceStat) note(line string, now int64) {
+	k := clip(rePattern.ReplaceAllString(line, "#"), 120)
+	p := s.patterns[k]
+	if p == nil {
+		if len(s.patterns) >= maxPatterns {
+			s.other++
+			return
+		}
+		if s.patterns == nil {
+			s.patterns = map[string]*pattern{}
+		}
+		p = &pattern{}
+		s.patterns[k] = p
+	}
+	p.Text, p.N, p.Last = line, p.N+1, now
+}
+
+// Znane aplikacje: czego można się po ich logach spodziewać.
+var sourceHints = []struct {
+	re   *regexp.Regexp
+	text string
+	skip bool // logi czysto techniczne, można pominąć
+}{
+	{regexp.MustCompile(`(?i)adguard`), "To techniczne logi AdGuarda, bez zapytań DNS. Zapytania Portier pobiera przez API: podłącz AdGuard w Ustawieniach, w sekcji Integracje.", true},
+	{regexp.MustCompile(`(?i)cadvisor|prometheus|exporter|grafana|loki|promtail|telegraf|watchtower|portainer.agent|uptime|speedtest`), "Narzędzie do monitorowania. Jego logi opisują własną pracę, a nie to, kto się łączy.", true},
+	{regexp.MustCompile(`(?i)crowdsec`), "Portier czyta stąd blokady (decyzje „ban”). Pozostałe wpisy to wewnętrzne odpytywanie przez bouncery i są pomijane.", false},
+	{regexp.MustCompile(`(?i)socket-proxy|haproxy`), "Pośrednik HAProxy. Portier czyta stąd, kto i o co pytał.", false},
+	{regexp.MustCompile(`(?i)keycloak$|keycloak[^-]*$`), "Keycloak zapisuje nieudane logowania jako ostrzeżenia. Udane domyślnie pomija: włączysz je w Keycloak ustawieniem KC_SPI_EVENTS_LISTENER_JBOSS_LOGGING_SUCCESS_LEVEL=info.", false},
+	{regexp.MustCompile(`(?i)(?:^|[-_ ])(?:db|database|postgres\w*|mysql|mariadb|redis|valkey|mongo\w*)(?:$|[-_ \d])`), "Baza danych, z której korzysta inna aplikacja. O dostępie ludzi mówią logi tej aplikacji, a nie bazy.", true},
+	{regexp.MustCompile(`(?i)nginx-proxy-manager|\bnpm\b`), "To techniczne logi kontenera. Żądania do stron Portier czyta z plików logów Nginx Proxy Manager, widocznych jako osobne źródło „Logi …”.", true},
+}
+
+type sourceView struct {
+	SourceStat
+	State string `json:"state"` // ok | none | partial | silent | skipped
+	Why   string `json:"why"`
+	Hint  string `json:"hint"`
+	Skip  bool   `json:"can_skip"`
+}
+
+func (s *SourceStat) view(skipped bool) sourceView {
+	v := sourceView{SourceStat: *s}
+	for _, h := range sourceHints {
+		if h.re.MatchString(strings.TrimPrefix(strings.TrimPrefix(s.Name, "Kontener "), "Logi ")) && strings.HasPrefix(s.Name, "Kontener ") {
+			v.Hint, v.Skip = h.text, h.skip
+			break
+		}
+	}
+	miss := s.Lines - s.Known
+	switch {
+	case skipped:
+		v.State, v.Why = "skipped", "Pomijane na Twoje życzenie. Agent nie wysyła stąd danych."
+	case s.Lines == 0:
+		v.State, v.Why = "silent", "Od uruchomienia serwera nie przyszła stąd żadna linia."
+	case s.Events == 0:
+		v.State, v.Why = "none", "Czytam to źródło, ale żadna linia nie mówi, kto się łączył ani logował. Zdarzenie powstaje, gdy w linii jest adres IP oraz żądanie WWW albo słowa o udanym lub nieudanym logowaniu."
+		if v.Hint == "" {
+			v.Skip = true
+		}
+	case miss > s.Lines/2:
+		v.State, v.Why = "partial", "Część linii to zdarzenia, a reszta nie dotyczy dostępu. To normalne, gdy aplikacja miesza różne wpisy w jednym logu."
+	default:
+		v.State, v.Why = "ok", "Źródło działa i jest rozpoznawane."
+	}
+	return v
+}
+
+const skipKey = "cfg|skip" // „maszyna|źródło”
+
+func (s *Store) skipped() map[string]bool {
+	m := map[string]bool{}
+	_ = json.Unmarshal([]byte(s.getKV(skipKey)), &m)
+	return m
+}
+
+func (s *Store) setSkipped(agent, name string, on bool) error {
+	s.skipMu.Lock()
+	defer s.skipMu.Unlock()
+	m := s.skipped()
+	k := agent + "|" + name
+	if on {
+		m[k] = true
+	} else {
+		delete(m, k)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return s.setKV(skipKey, string(b))
+}
+
+// skipFor: źródła, których dana maszyna ma nie czytać. Agent dostaje je
+// w nagłówku odpowiedzi, starsze wersje po prostu go nie zauważą.
+func (s *Store) skipFor(agent string) []string {
+	out := []string{}
+	for k := range s.skipped() {
+		if a, n, ok := strings.Cut(k, "|"); ok && a == agent {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Store) sourceViews() ([]sourceView, []AgentStat) {
+	src, agents := s.Sources()
+	skip := s.skipped()
+	out := []sourceView{}
+	for i := range src {
+		k := src[i].Agent + "|" + src[i].Name
+		out = append(out, src[i].view(skip[k]))
+		delete(skip, k)
+	}
+	for k := range skip { // pominięte wcześniej, więc bez statystyk po restarcie
+		a, n, _ := strings.Cut(k, "|")
+		out = append(out, (&SourceStat{Agent: a, Name: n}).view(true))
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Agent+"|"+out[a].Name < out[b].Agent+"|"+out[b].Name })
+	return out, agents
+}
+
+func (s *Server) sourceOne(r *http.Request) (any, error) {
+	agent, name := r.URL.Query().Get("agent"), r.URL.Query().Get("name")
+	l, _ := s.st.sourceViews()
+	for _, v := range l {
+		if v.Agent != agent || v.Name != name {
+			continue
+		}
+		s.st.mu.Lock()
+		pats := []pattern{}
+		other := 0
+		if x := s.st.sources[agent+"|"+name]; x != nil {
+			for _, p := range x.patterns {
+				pats = append(pats, *p)
+			}
+			other = x.other
+		}
+		s.st.mu.Unlock()
+		sort.Slice(pats, func(a, b int) bool { return pats[a].N > pats[b].N })
+		ev, err := s.st.Events("agent=? AND source=?", 30, agent, name)
+		return map[string]any{"source": v, "patterns": pats, "other": other, "events": ev, "since": s.st.started.UnixMilli()}, err
+	}
+	return nil, errors.New("nie ma takiego źródła")
+}
+
+// skipHeader zapisuje listę samym ASCII, bo nagłówki HTTP nie przenoszą polskich znaków.
+func skipHeader(l []string) string {
+	b, _ := json.Marshal(l)
+	return strings.Trim(strconv.QuoteToASCII(string(b)), `"`)
+}
+
+func parseSkipHeader(h string) (out []string) {
+	if s, err := strconv.Unquote(`"` + h + `"`); err == nil {
+		_ = json.Unmarshal([]byte(s), &out)
+	}
+	return out
+}

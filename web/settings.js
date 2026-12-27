@@ -1,0 +1,76 @@
+// Ustawienia: cała konfiguracja w jednym miejscu, podzielona na sekcje.
+import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, VERDICT } from './ui.js'
+import { chain } from './details.js'
+import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
+
+const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
+const ROLE = { admin: 'Admin', podglad: 'Podgląd' }
+
+const SECTIONS = {
+  konto: ['Moje konto', false, async () => {
+    const me = st.me = await api('me'), box = h('div', {})
+    const pw = h('form', { class: 'form' }, field('Obecne hasło', { type: 'password', name: 'old', autocomplete: 'current-password' }), field('Nowe hasło (min. 10 znaków)', { type: 'password', name: 'new', minlength: 10, autocomplete: 'new-password' }), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zmień hasło')))
+    pw.onsubmit = guard(async e => { e.preventDefault(); await post('password', Object.fromEntries(new FormData(pw))); pw.reset(); toast('Hasło zmienione') })
+    if (!me.mfa) box.append(btn('Włącz MFA', guard(async () => box.replaceChildren(await mfaForm(app.reload))), 'main'))
+    return [card(me.name, `${ROLE[me.role]}${me.sso ? ', logowanie przez Keycloak' : ''}`, h('div', { class: 'acts' }, st.installer ? btn('Zainstaluj aplikację', guard(async () => { await st.installer.prompt(); st.installer = null; app.reload() }), 'main') : null, btn('Wyloguj', app.logout))),
+      me.sso ? card('Hasło i MFA', 'Tym kontem zarządza Keycloak. Tam zmienisz hasło i drugi składnik.') : [card('Weryfikacja dwuetapowa (MFA)', me.mfa ? 'Włączona. Po zmianie telefonu poproś admina o wyzerowanie.' : 'Kod z telefonu przy każdym logowaniu.', box), card('Hasło', '', pw)]]
+  }],
+  uzytkownicy: ['Użytkownicy', true, async () => {
+    const users = await api('users')
+    const act = (name, action, value, ask) => guard(async () => { if (ask && !confirm(ask)) return app.reload(); await post('users', { name, action, value }, 'PATCH'); toast('Zapisano'); app.reload() })()
+    const nu = h('form', { class: 'form' }, field('Login', { type: 'text', name: 'name', autocapitalize: 'off', autocomplete: 'off' }), field('Hasło na start (min. 10 znaków)', { type: 'text', name: 'password', minlength: 10, autocomplete: 'off' }), h('label', { class: 'wide' }, 'Rola', h('select', { name: 'role' }, h('option', { value: 'podglad' }, 'Podgląd: tylko patrzy'), h('option', { value: 'admin' }, 'Admin: może wszystko'))), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Dodaj konto')))
+    nu.onsubmit = guard(async e => { e.preventDefault(); await post('users', Object.fromEntries(new FormData(nu))); toast('Konto dodane'); app.reload() })
+    return [card('Konta lokalne', 'Kont z Keycloak tu nie widać, ich role nadaje się w Keycloak.', table('users', [{ t: 'Konto', s: u => u.name, f: u => h('b', {}, u.name) }, { t: 'MFA', s: u => u.mfa ? 1 : 0, f: u => u.mfa ? 'Włączone' : 'Jeszcze nie' }, { t: 'Rola', f: u => h('select', { 'aria-label': 'Rola konta ' + u.name, onchange: e => act(u.name, 'role', e.target.value, `Zmienić rolę konta ${u.name} na „${ROLE[e.target.value]}”?`) }, Object.entries(ROLE).map(([k, n]) => h('option', { value: k, selected: k === u.role }, n))) },
+      { t: '', f: u => h('span', { class: 'rowacts' }, u.mfa ? btn('Wyzeruj MFA', () => act(u.name, 'mfa', '', `Wyzerować MFA konta ${u.name}? Ustawi je od nowa przy logowaniu.`), 'plain') : null, btn('Usuń', () => act(u.name, 'delete', '', `Usunąć konto ${u.name}?`), 'plain')) }], users)), card('Nowe konto', '', nu)]
+  }],
+  maszyny: ['Maszyny i tokeny', true, async () => {
+    const d = await api('sources'), old = d.agents.filter(a => Date.now() - a.last > 60000)
+    return [card('Dodaj maszynę', 'Agent sam znajdzie logi, kontenery i połączenia. Każda maszyna dostaje własny token.', addMachine(d)), card('Tokeny', '', tokenPanel(d)),
+      card('Syslog i NetFlow', 'Dla routera, NAS-a, drukarki i innych urządzeń, na których nie da się uruchomić agenta.', h('dl', { class: 'facts' }, [['Syslog (UDP lub TCP)', `${location.hostname}, port 5514`], ['NetFlow lub IPFIX (UDP)', `${location.hostname}, port 2055`]].map(([a, b]) => h('div', { class: 'fact' }, h('dt', {}, a), h('dd', { class: 'num' }, b))))),
+      old.length ? card('Milczące maszyny', 'Usuń te, których już nie używasz, żeby nie wywoływały alarmu.', table('dead', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, a.name) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć ${a.name} z listy? Zebrane zdarzenia zostaną.`)) return; await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); app.reload() }), 'plain') }], old)) : null]
+  }],
+  integracje: ['Integracje', true, async () => {
+    const [ags, c] = await Promise.all([api('adguard'), api('config')])
+    return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
+  }],
+  adresy: ['Książka adresowa', true, async () => {
+    const book = await api('addresses')
+    return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true))]
+  }],
+  ocena: ['Ocena i alarmy', true, async () => {
+    const g = await api('general')
+    const num = (t, n, v, unit, hint, o = {}) => h('label', {}, t, h('span', { class: 'unit' }, h('input', { type: 'number', name: n, value: v, required: true, ...o }), unit), h('small', { class: 'soft' }, hint))
+    const f = h('form', { class: 'form' }, num('Ocena słabnie o połowę po', 'fade', g.fade, 'dniach', 'Bez nowych podejrzanych zdarzeń.', { min: .1, max: 365, step: .1 }), num('Maszyna milczy po', 'silent', g.silent, 'minutach', 'Tyle ciszy wywołuje alarm.', { min: 1, max: 10080 }), num('Nietypowe wysyłanie od', 'upload_mb', g.upload_mb, 'MB na godzinę', 'I tylko, gdy to dużo więcej niż zwykle dla tego urządzenia.', { min: 1 }),
+      h('label', {}, 'Położenie na mapie', h('input', { type: 'text', name: 'home', value: g.home, placeholder: '52.23,21.01' }), h('small', { class: 'soft' }, 'Szerokość i długość. Tam zbiegają się linie na mapie.')), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz')))
+    f.onsubmit = guard(async e => { e.preventDefault(); const v = new FormData(f); await post('general', { ...await api('general'), fade: +v.get('fade'), silent: +v.get('silent'), upload_mb: +v.get('upload_mb'), home: v.get('home') }); toast('Zapisano') })
+    return [card('Progi', 'Zmiany działają od razu.', f), card('Jak powstaje ocena adresu', '', chain([{ t: 'Zdarzenie', d: 'Każde podejrzane zachowanie dodaje punkty: szukanie plików z hasłami 30, próba ataku na bazę 45, uruchamianie poleceń 55, skanowanie 22, blokada CrowdSec 40, zagrożenie z UniFi 45.' }, { t: 'Powtórki', d: 'Kolejne takie same zdarzenia dodają coraz mniej, najwyżej drugie tyle.' }, { t: 'Logowania', d: '5 świeżych nieudanych prób to 28 punktów, 20 prób to 62, 100 prób to 80.' }, { t: 'Czas', d: `Punkty tracą połowę wartości co ${g.fade.toLocaleString('pl-PL')} dni.` }, { t: 'Ocena', d: 'Od 20 punktów Podejrzany, od 60 Atakuje. Ocena ręczna zawsze wygrywa.', cls: 'last attack' }]))]
+  }],
+  dane: ['Baza i kopie', true, async () => {
+    const [d, g] = await Promise.all([api('system'), api('general')]), b = d.db, top = Math.max(1, ...b.tables.map(t => t.bytes))
+    const f = h('form', { class: 'form' }, h('label', {}, 'Trzymaj historię przez', h('span', { class: 'unit' }, h('input', { type: 'number', name: 'days', value: g.days, min: 1, max: 3650, required: true }), 'dni')), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz')))
+    f.onsubmit = guard(async e => { e.preventDefault(); const days = +new FormData(f).get('days'); if (days < g.days && !confirm(`Historia starsza niż ${days} dni zostanie trwale usunięta. Kontynuować?`)) return; await post('general', { ...await api('general'), days }); toast('Zapisano'); app.reload() })
+    const vac = btn('Zwolnij miejsce', guard(async () => { if (!confirm('Porządkowanie może potrwać kilka minut. W tym czasie nowe dane poczekają na maszynach. Rozpocząć?')) return; vac.disabled = true; vac.textContent = 'Porządkuję'; try { await post('system/vacuum'); await api('system?fresh=1'); toast('Gotowe') } finally { app.reload() } }))
+    const grow = b.per_day * g.days
+    return [card('Baza danych', '', h('div', { class: 'nums' }, [[size(b.bytes), 'Rozmiar bazy'], [nf.format(b.events), 'Zdarzenia'], [b.per_day ? size(b.per_day) : 'Za wcześnie', 'Przyrost na dobę'], [d.disk_free ? size(d.disk_free) : 'Nieznane', 'Wolne na dysku']].map(([v, n]) => h('div', {}, h('strong', {}, v), h('span', {}, n)))),
+      h('ul', { class: 'sizes' }, b.tables.filter(t => t.rows).map(t => h('li', {}, h('span', {}, t.name), h('i', {}, h('u', { style: `width:${Math.max(.5, t.bytes / top * 100)}%` })), h('b', { class: 'num' }, size(t.bytes)), h('small', { class: 'soft num' }, nf.format(t.rows))))),
+      h('p', { class: 'soft note-s' }, `Najstarsze zdarzenie: ${exact(b.oldest) || 'brak'}. ${grow ? `Przy tym tempie i ${g.days} dniach historii baza urośnie do około ${size(grow)}. ` : ''}Plik: ${b.path}. Stan z ${exact(b.checked)}.`),
+      h('div', { class: 'acts' }, btn('Przelicz teraz', guard(async () => { await api('system?fresh=1'); app.reload() })), b.free > 1e6 ? vac : null, b.free > 1e6 ? h('span', { class: 'soft' }, `Do odzyskania: ${size(b.free)}`) : null)),
+    card('Historia', 'Starsze zdarzenia, alarmy i ruch usuwają się same. Zapytania DNS znikają po 7 dniach.', f),
+    card('Kopie zapasowe', 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj pliki w bezpiecznym miejscu, bo zawierają dane do logowania.', h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią')),
+      d.backup_keep ? h('p', { class: 'soft note-s' }, `Codzienna kopia ustawień trafia do ${d.backup_dir}, zostaje ${d.backup_keep} ostatnich.`) : h('p', { class: 'soft note-s' }, 'Codzienna kopia jest wyłączona (PORTIER_BACKUP).'), d.backups.length ? table('bak', [{ t: 'Plik', s: x => x.name, f: x => x.name }, { t: 'Rozmiar', r: 1, s: x => x.bytes, f: x => size(x.bytes) }, { t: 'Utworzona', s: x => x.ts, f: x => exact(x.ts) }], d.backups, null, 5) : null)]
+  }],
+  kafelek: ['Strona domowa', true, async () => [card('Kafelek dla Homepage', '', tilePanel())]],
+  system: ['O systemie', false, async () => {
+    const [a, d] = await Promise.all([api('about'), admin() ? api('system') : null])
+    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', a.version.length > 12 ? a.version.slice(0, 7) : a.version], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v))))),
+      card('Źródła i licencje', '', h('p', {}, 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
+  }]
+}
+export async function settings(ok, sub) {
+  const list = Object.entries(SECTIONS).filter(([, x]) => !x[1] || admin()), id = list.some(([k]) => k === sub) ? sub : admin() ? 'integracje' : 'konto'
+  const body = kids(await SECTIONS[id][2]())
+  if (!ok()) return
+  main.replaceChildren(head('Ustawienia'), h('div', { class: 'set' }, h('nav', { class: 'subnav', 'aria-label': 'Sekcje ustawień' }, list.map(([k, [n]]) => h('a', { href: '#ustawienia/' + k, 'aria-current': k === id ? 'page' : null }, n))), h('div', { class: 'stack' }, body)))
+  main.querySelector('.subnav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  return null
+}

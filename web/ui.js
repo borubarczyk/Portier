@@ -1,0 +1,138 @@
+// Wspólne klocki panelu. Dane z logów piszą obcy ludzie, więc wszystko trafia
+// do strony przez textContent, nigdy przez innerHTML.
+export const $ = s => document.querySelector(s)
+const NS = 'http://www.w3.org/2000/svg'
+function fill(el, attrs, kids) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else el.setAttribute(k, v === true ? '' : v)
+  }
+  el.append(...flat(kids))
+  return el
+}
+const flat = k => k.flat(4).filter(x => x !== null && x !== undefined && x !== false && x !== '')
+export const kids = flat
+export const h = (t, a, ...k) => fill(document.createElement(t), a, k)
+export const s = (t, a, ...k) => fill(document.createElementNS(NS, t), a, k)
+
+// Stan wspólny dla modułów; funkcje wpisuje app.js, żeby uniknąć zapętlonych importów.
+export const st = { me: {}, view: '', live: null, installer: null }
+export const app = {}
+export const admin = () => st.me.role === 'admin'
+export const main = $('#main')
+export const narrow = () => innerWidth < 900
+
+export const VERDICT = { known: 'Znany', normal: 'Zwykły', watch: 'Podejrzany', attack: 'Atakuje' }
+export const ORDER = { attack: 0, watch: 1, normal: 2, known: 3 }
+export const color = v => `var(--${VERDICT[v] ? v : 'normal'})`
+// Kształt mówi to samo co kolor, żeby dało się odróżnić bez kolorów.
+export function markPath(v, r) {
+  if (v === 'attack') return `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`
+  if (v === 'watch') return `M0 ${-r}L${r} ${r * .8}L${-r} ${r * .8}Z`
+  if (v === 'known') return `M${-r * .85} ${-r * .85}H${r * .85}V${r * .85}H${-r * .85}Z`
+  return `M${-r} 0A${r} ${r} 0 1 0 ${r} 0A${r} ${r} 0 1 0 ${-r} 0Z`
+}
+export const mark = v => s('svg', { class: 'mk', viewBox: '-6 -6 12 12', 'aria-hidden': 'true' }, s('path', { d: markPath(v, 5.2), fill: color(v) }))
+export const vlabel = v => h('span', { class: 'v' }, mark(v), VERDICT[v] || VERDICT.normal)
+export const SEV = ['Zwykłe', 'Warte uwagi', 'Ostrzeżenie', 'Krytyczne']
+export const sev = n => h('span', { class: 'v' }, h('i', { class: 'sev s' + n, 'aria-hidden': 'true' }), SEV[n])
+
+const ICON = {
+  close: 'M6 6l12 12M18 6L6 18', back: 'M14 6l-6 6 6 6', filter: 'M4 6h16M7 12h10M10 18h4', more: 'M5 12h.01M12 12h.01M19 12h.01', plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M15.5 15.5L20 20',
+  przeglad: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', zdarzenia: 'M4 6h16M4 12h16M4 18h10', alarmy: 'M12 4L2.8 19.5h18.4zM12 10v4.5M12 17v.01', ruch: 'M4 8h13l-3.5-3.5M20 16H7l3.5 3.5'
+}
+export const icon = n => s('svg', { class: 'ic', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICON[n] }))
+
+const regions = new Intl.DisplayNames(['pl'], { type: 'region' })
+export const country = cc => { try { return cc && cc.length === 2 ? regions.of(cc) : '' } catch { return '' } }
+export const nf = new Intl.NumberFormat('pl-PL')
+export const place = g => g ? [g.city, country(g.cc)].filter(Boolean).join(', ') : ''
+export const p2 = n => String(n).padStart(2, '0')
+export const clock = t => { const d = new Date(t); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}` }
+export function when(t) {
+  if (!t) return ''
+  const d = new Date(t), n = new Date(), a = (n - d) / 1000
+  if (a < 45) return 'przed chwilą'
+  if (a < 3600) return `${Math.max(1, Math.round(a / 60))} min temu`
+  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
+  if (d.toDateString() === n.toDateString()) return `dziś ${hm}`
+  if (d.toDateString() === new Date(n - 864e5).toDateString()) return `wczoraj ${hm}`
+  return `${d.getDate()}.${p2(d.getMonth() + 1)} ${hm}`
+}
+export const exact = t => t ? new Date(t).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'medium' }) : ''
+export const stamp = t => new Date(t).toDateString() === new Date().toDateString() ? clock(t) : when(t)
+const units = (u, d) => b => { let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++ } return `${b.toLocaleString('pl-PL', { maximumFractionDigits: b < d && i ? 1 : 0 })} ${u[i]}` }
+export const size = units(['B', 'kB', 'MB', 'GB', 'TB'], 10), rate = units(['b/s', 'kb/s', 'Mb/s', 'Gb/s'], 10)
+export const codeChip = (c, t) => h('span', { class: 'code', title: t || null }, h('i', { class: 'c' + Math.floor(c / 100), 'aria-hidden': 'true' }), String(c))
+export const cap = t => t ? t[0].toUpperCase() + t.slice(1) : ''
+
+export async function api(path, opt = {}) {
+  const r = await fetch('api/' + path, { ...opt, headers: opt.method ? { 'Content-Type': 'application/json' } : {} })
+  if (r.status === 401) { app.showLogin(); throw new Error('auth') }
+  const d = await r.json()
+  if (!r.ok) throw new Error(d.error || 'Coś poszło nie tak')
+  return d
+}
+export const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) })
+let toastT
+export function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3500) }
+export const guard = f => async (...a) => { try { await f(...a) } catch (e) { if (e.message !== 'auth') toast(e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : cap(e.message)) } }
+
+/* dymek */
+export const tip = $('#tip')
+export function tipAt(x, y, ...nodes) {
+  tip.replaceChildren(...kids(nodes)); tip.hidden = false
+  const b = tip.getBoundingClientRect()
+  tip.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, x + 14)) + 'px'
+  tip.style.top = (y + b.height + 22 > innerHeight ? y - b.height - 12 : y + 16) + 'px'
+}
+export function tipOn(el, make) {
+  el.addEventListener('pointermove', e => tipAt(e.clientX, e.clientY, make()))
+  el.addEventListener('focus', () => { const b = el.getBoundingClientRect(); tipAt(b.right, b.top, make()) })
+  for (const n of ['pointerleave', 'blur']) el.addEventListener(n, () => tip.hidden = true)
+  return el
+}
+
+/* układ */
+export const empty = (t, ...k) => h('div', { class: 'empty' }, h('p', {}, t), k)
+// Nagłówek sekcji: węzeł i linia. Prawa strona to przyciski albo liczba.
+export const sec = (title, ...right) => h('div', { class: 'sec' }, h('h2', {}, title), h('i', { class: 'wire', 'aria-hidden': 'true' }), right.length ? h('div', { class: 'sec-r' }, right) : null)
+export const panel = (title, right, ...body) => h('section', { class: 'panel' }, title ? sec(title, ...[right].flat().filter(Boolean)) : null, body)
+export const head = (t, sub, ...right) => h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, t), sub ? h('p', {}, sub) : null), right.length ? h('div', { class: 'acts' }, right) : null)
+export const seg = (cur, opts, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label || null }, opts.map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(cur === k), onclick: () => set(k) }, n)))
+export const btn = (t, f, cls = '') => h('button', { type: 'button', class: 'btn ' + cls, onclick: f }, t)
+export const two = (a, b) => h('span', { class: 'cellname' }, h('b', {}, a), b ? h('small', { class: 'num' }, b) : null)
+
+// Tabela: sortowanie po kliknięciu nagłówka, cały wiersz otwiera szczegóły.
+// Kolumna: t tytuł, f treść, s wartość do sortowania, r do prawej, l etykieta na telefonie.
+const sorts = new Map()
+export function table(id, cols, rows, open, step = 100) {
+  let max = step
+  const box = h('div', { class: 'tbl' })
+  const paint = () => {
+    const so = sorts.get(id), c = so && cols[so.i]
+    const val = c && (c.s || c.f), list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), 'pl', { numeric: true })) * so.d }) : rows
+    box.replaceChildren(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
+      const on = so?.i === i, can = c.s || c.r
+      return h('th', { class: c.r ? 'r' : null, scope: 'col', 'aria-sort': on ? (so.d > 0 ? 'ascending' : 'descending') : null }, can ? h('button', { type: 'button', onclick: () => { sorts.set(id, { i, d: on ? -so.d : (c.r ? -1 : 1) }); paint() } }, c.t, h('i', { class: 'arr' + (on ? so.d > 0 ? ' up' : ' dn' : ''), 'aria-hidden': 'true' })) : c.t)
+    }))), h('tbody', {}, list.slice(0, max).map(r => h('tr', { class: open ? 'go' : null, tabindex: open ? 0 : null, onclick: open ? e => { if (!e.target.closest('button,a,summary,select') && !String(getSelection())) open(r) } : null, onkeydown: open ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(r) } : null },
+      cols.map(c => { const v = c.f(r); return h('td', { class: [c.r ? 'r' : '', v === 0 || v === '0' ? 'zero' : '', c.c || ''].join(' ').trim() || null, 'data-l': c.l || null }, v) })))))),
+    ...(list.length > max ? [h('div', { class: 'more-row' }, btn(`Pokaż więcej (${nf.format(list.length - max)})`, () => { max += step * 3; paint() }))] : []))
+  }
+  paint()
+  return box
+}
+
+/* wykres słupkowy w czasie: kolejne serie jedna na drugiej */
+export function bars({ data, from, step, series, height = 120, label, pick }) {
+  const n = data.length, sum = b => series.reduce((a, x) => a + (b[x.i] || 0), 0), top = Math.max(1, ...data.map(sum)), span = step * n
+  const f = x => { const a = new Date(x); return span > 2 * 864e5 ? `${a.getDate()}.${p2(a.getMonth() + 1)}` : `${p2(a.getHours())}:${p2(a.getMinutes())}` }
+  const ticks = narrow() ? 3 : 7
+  return h('div', { class: 'bars' }, h('div', { class: 'cols', style: `height:${height}px`, role: 'img', 'aria-label': label }, data.map((b, i) => tipOn(h('div', { class: 'col' + (pick ? ' go' : ''), onclick: pick ? () => pick(from + i * step, from + (i + 1) * step) : null },
+    h('div', { style: `height:${sum(b) / top * 100}%` }, [...series].reverse().filter(x => b[x.i]).map(x => h('i', { style: `flex-grow:${b[x.i]};background:${x.color}` })))),
+  () => [h('b', {}, nf.format(sum(b))), ...series.filter(x => b[x.i]).map(x => h('span', { class: 'ln' }, `${x.name}: ${nf.format(b[x.i])}`)), h('span', { class: 'ln' }, when(from + i * step))]))),
+  h('div', { class: 'axis' }, Array.from({ length: ticks }, (_, i) => h('span', { style: `left:${i / (ticks - 1) * 100}%` }, i === ticks - 1 ? 'teraz' : f(from + span * i / (ticks - 1))))),
+  h('div', { class: 'legend' }, series.length > 1 ? series.map(x => h('span', {}, h('i', { class: 'sw', style: `background:${x.color}` }), x.name)) : null, h('span', { class: 'end' }, `Najwyższy słupek: ${nf.format(top)}`)))
+}
+export const SEVS = SEV.map((name, i) => ({ i, name, color: `var(--s${i})` }))
