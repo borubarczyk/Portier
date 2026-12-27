@@ -123,7 +123,7 @@ type dbInfo struct {
 }
 
 var tableNames = map[string]string{"events": "Zdarzenia", "netflow": "Ruch sieciowy", "conns": "Połączenia", "dns": "Zapytania DNS", "ips": "Adresy", "alerts": "Alarmy", "devices": "Urządzenia",
-	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "kv": "Ustawienia"}
+	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "kv": "Ustawienia", "audit": "Dziennik działań"}
 
 var dbCache struct {
 	sync.Mutex

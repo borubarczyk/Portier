@@ -55,11 +55,13 @@ Portier sam sprawdza dwa razy na dobę, czy na GitHubie jest nowsza wersja (moż
 
 Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
 
+Na górze „Ustawień” lista **Pierwsze kroki** sama sprawdza, co już działa, i prowadzi do reszty. W polach z podpowiedzią klawisz Tab (na telefonie „Wstaw”) wpisuje proponowany adres.
+
 **Kolejne maszyny:** w panelu otwórz „Ustawienia” → „Maszyny i tokeny”, wpisz nazwę maszyny i skopiuj gotowe polecenie dla Linuksa (usługa systemd, bez Dockera) lub Windows Server.
 
 **UniFi:**
 1. W ustawieniach UniFi Network włącz wysyłanie logów do serwera SIEM: adres Portiera, port 5514. Stąd biorą się logowania administratorów, zagrożenia i zapora.
-2. Utwórz klucz API w ustawieniach integracji UniFi Network, a w panelu otwórz „Ustawienia” → „Integracje” i podaj adres konsoli oraz klucz. Urządzenia w sieci dostaną wtedy swoje nazwy, a o nowych przyjdzie powiadomienie.
+2. Utwórz klucz API w UniFi Network (Settings, Control Plane, Integrations; nazwy zależą od wersji), a w panelu otwórz „Ustawienia” → „Integracje” i podaj adres konsoli oraz klucz. Urządzenia w sieci dostaną wtedy swoje nazwy, a o nowych przyjdzie powiadomienie.
 
 **Cokolwiek innego:** skieruj syslog na port 5514 (UDP lub TCP).
 
@@ -85,6 +87,17 @@ Są dwie role: **admin** może wszystko, **podgląd** tylko patrzy (nie zmienia 
 - **Konta lokalne:** pierwsze to `admin` z hasłem `PORTIER_PASSWORD`. Przy pierwszym logowaniu trzeba zeskanować kod QR i włączyć MFA. Kolejne konta dodaje admin w „Ustawieniach” → „Użytkownicy”.
 - **Zgubiony telefon lub hasło:** `docker exec portier portier reset admin` wypisze nowe hasło i wyzeruje MFA.
 - **Keycloak:** utwórz klienta OpenID Connect z adresem powrotu `https://ADRES_PORTIERA/auth/callback` i role `portier-admin` oraz `portier-podglad`. Uzupełnij `OIDC_*` i `PORTIER_PUBLIC_URL` w `.env`. MFA dla tych kont ustawiasz w Keycloak. Odebranie roli działa najpóźniej po 12 godzinach.
+
+### Ochrona panelu
+
+„Ustawienia” → „Bezpieczeństwo”. Ograniczenia dostępu są domyślnie wyłączone i panel nie pozwoli włączyć takiego, które odcięłoby Ciebie. Agentów, instalatora, syslogu i kafelka nie dotyczą.
+
+- **Wymagaj HTTPS:** najpierw dodaj Portiera w Nginx Proxy Manager (Proxy Host: http, adres serwera, port 8099, certyfikat, Force SSL), wejdź przez `https://` i kliknij przycisk. Portier zaufa temu proxy, bo tylko wtedy może wierzyć w jego nagłówki. Przeglądarka zapamięta HTTPS dla tej nazwy na 30 dni, także dla innych usług pod tą samą nazwą.
+- **Agenci po HTTP** działają dalej, ale ich dane i token nie są szyfrowane. Żeby to zmienić, ustaw im `PORTIER_URL=https://…`.
+- **Wylogowanie po bezczynności:** domyślnie po 12 godzinach. Otwarta karta, która tylko się odświeża, nie liczy się jako używanie. Na ekran, który ma wisieć na ścianie, wybierz „Wyłączone”.
+- **Panel tylko z tych sieci**, np. domowej i VPN. Za Nginx Proxy Managerem nie jest to twarda zapora wewnątrz domu: przyjmuje on od urządzeń z sieci lokalnej nagłówek `X-Real-IP`, więc mogą podać się za inny adres. Gości z internetu to nie dotyczy.
+- **Aktywne sesje i dziennik działań:** kto jest zalogowany, kto próbował wejść i co zmieniono.
+- **Gdy stracisz dostęp:** `docker exec portier portier reset-ochrona` wyłącza wymaganie HTTPS i ograniczenie sieci. Konta i MFA zostają. Wejdź potem przez adres IP.
 
 ## Tokeny maszyn
 

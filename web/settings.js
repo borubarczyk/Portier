@@ -2,6 +2,9 @@
 import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT } from './ui.js'
 import { chain } from './details.js'
 import { addrForm, ratingOf, adguardPanel, unifiPanel, ntfyPanel, addMachine, tokenPanel, tilePanel, field, mfaForm } from './forms.js'
+import { security } from './security.js'
+import { startPanel, startAgain } from './start.js'
+import { hints } from './hint.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
 const short = v => v.length > 12 ? v.slice(0, 7) : v
@@ -37,6 +40,7 @@ const SECTIONS = {
     return [card('Konta lokalne', 'Kont z Keycloak tu nie widać, ich role nadaje się w Keycloak.', table('users', [{ t: 'Konto', s: u => u.name, f: u => h('b', {}, u.name) }, { t: 'MFA', s: u => u.mfa ? 1 : 0, f: u => u.mfa ? 'Włączone' : 'Jeszcze nie' }, { t: 'Rola', f: u => h('select', { 'aria-label': 'Rola konta ' + u.name, onchange: e => act(u.name, 'role', e.target.value, `Zmienić rolę konta ${u.name} na „${ROLE[e.target.value]}”?`) }, Object.entries(ROLE).map(([k, n]) => h('option', { value: k, selected: k === u.role }, n))) },
       { t: '', f: u => h('span', { class: 'rowacts' }, u.mfa ? btn('Wyzeruj MFA', () => act(u.name, 'mfa', '', `Wyzerować MFA konta ${u.name}? Ustawi je od nowa przy logowaniu.`), 'plain') : null, btn('Usuń', () => act(u.name, 'delete', '', `Usunąć konto ${u.name}?`), 'plain')) }], users)), card('Nowe konto', '', nu)]
   }],
+  bezpieczenstwo: ['Bezpieczeństwo', true, security],
   maszyny: ['Maszyny i tokeny', true, async () => {
     const d = await api('sources'), old = d.agents.filter(a => Date.now() - a.last > 60000)
     return [card('Dodaj maszynę', 'Agent sam znajdzie logi, kontenery i połączenia. Każda maszyna dostaje własny token.', addMachine(d)), card('Tokeny', '', tokenPanel(d)),
@@ -44,12 +48,12 @@ const SECTIONS = {
       old.length ? card('Milczące maszyny', 'Usuń te, których już nie używasz, żeby nie wywoływały alarmu.', table('dead', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, a.name) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć ${a.name} z listy? Zebrane zdarzenia zostaną.`)) return; await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); app.reload() }), 'plain') }], old)) : null]
   }],
   integracje: ['Integracje', true, async () => {
-    const [ags, c] = await Promise.all([api('adguard'), api('config')])
-    return [h('div', { class: 'cards' }, [adguardPanel(ags), unifiPanel(c.unifi), ntfyPanel(c.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
+    const [ags, c, hi] = await Promise.all([api('adguard'), api('config'), hints()])
+    return [h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
   adresy: ['Książka adresowa', true, async () => {
-    const book = await api('addresses')
-    return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true))]
+    const [book, hi] = await Promise.all([api('addresses'), hints()])
+    return [card('Opisane adresy i sieci', 'Nazwij swoje sieci i zaufane adresy. Dokładniejszy wpis wygrywa z ogólnym.', book.length ? table('book', [{ t: 'Nazwa', s: a => a.name || a.ip, f: a => two(a.name || a.ip, a.name ? a.ip : '') }, { t: 'Grupa', s: a => a.group, f: a => a.group }, { t: 'Ocena', s: ratingOf, f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć wpis ${a.name || a.ip}?`)) return; await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); app.reload() }), 'plain') }], book) : empty('Zacznij od swojej sieci, np. 192.168.1.0/24, i oznacz ją jako znaną.')), card('Dodaj wpis', 'Istniejący wpis z tym samym adresem zostanie zastąpiony.', addrForm({ trusted: true }, true, null, hi.lan))]
   }],
   ocena: ['Ocena i alarmy', true, async () => {
     const g = await api('general')
@@ -90,16 +94,16 @@ const SECTIONS = {
   }],
   system: ['O systemie', false, async () => {
     const [a, d] = await Promise.all([api('about'), admin() ? api('system') : null])
-    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', short(a.version)], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v))))),
+    return [card('Portier', '', h('dl', { class: 'facts' }, [['Wersja', short(a.version)], ['Działa od', exact(a.started)], d && ['Baza geolokalizacji', d.geo ? new Date(d.geo).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' }) : 'Brak'], d && ['Środowisko', d.go]].filter(Boolean).map(([k, v]) => h('div', { class: 'fact' }, h('dt', {}, k), h('dd', { class: 'num' }, v)))), admin() ? startAgain() : null),
       card('Prawa autorskie', '', h('p', {}, '© 2026 borubarczyk. Wszelkie prawa zastrzeżone. Z programu można korzystać tylko za wyraźną zgodą autora.'), h('p', {}, h('a', { href: 'https://github.com/borubarczyk/Portier', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/borubarczyk/Portier'))),
       card('Cudze biblioteki i dane', '', h('p', {}, h('a', { href: 'licencje.txt', target: '_blank' }, 'Pełna lista licencji'), '. ', 'Geolokalizacja: ', h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'DB-IP'), ' (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: rejestr IEEE przez oui-data (BSD).'))]
   }]
 }
 export async function settings(ok, sub) {
   const list = Object.entries(SECTIONS).filter(([, x]) => !x[1] || admin()), id = list.some(([k]) => k === sub) ? sub : admin() ? 'integracje' : 'konto'
-  const body = kids(await SECTIONS[id][2]())
+  const [steps, made] = await Promise.all([startPanel(!sub), SECTIONS[id][2]()]), body = kids(made)
   if (!ok()) return
-  main.replaceChildren(head('Ustawienia'), h('div', { class: 'set' }, h('nav', { class: 'subnav', 'aria-label': 'Sekcje ustawień' }, list.map(([k, [n]]) => h('a', { href: '#ustawienia/' + k, 'aria-current': k === id ? 'page' : null }, n))), h('div', { class: 'stack' }, body)))
+  main.replaceChildren(head('Ustawienia'), h('div', { class: 'set' }, h('nav', { class: 'subnav', 'aria-label': 'Sekcje ustawień' }, list.map(([k, [n]]) => h('a', { href: '#ustawienia/' + k, 'aria-current': k === id ? 'page' : null }, n))), h('div', { class: 'stack' }, steps, body)))
   main.querySelector('.subnav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
   return null
 }

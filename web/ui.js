@@ -74,8 +74,14 @@ export const size = units(['B', 'kB', 'MB', 'GB', 'TB'], 10), rate = units(['b/s
 export const codeChip = (c, t) => h('span', { class: 'code', title: t || null }, h('i', { class: 'c' + Math.floor(c / 100), 'aria-hidden': 'true' }), String(c))
 export const cap = t => t ? t[0].toUpperCase() + t.slice(1) : ''
 
+// Serwer przedłuża sesję tylko po działaniu człowieka, a nie przez odświeżanie w tle.
+let human = Date.now(), told = 0
+for (const n of ['pointerdown', 'keydown', 'wheel', 'touchmove']) addEventListener(n, () => { human = Date.now() }, { passive: true, capture: true })
+setInterval(() => { if (human > told && document.body.classList.contains('in')) api('me').catch(() => {}) }, 60000)
 export async function api(path, opt = {}) {
-  const r = await fetch('api/' + path, { ...opt, headers: opt.method ? { 'Content-Type': 'application/json' } : {} })
+  const headers = opt.method ? { 'Content-Type': 'application/json' } : {}
+  if (human > told) { told = Date.now(); headers['X-Portier-Czlowiek'] = '1' }
+  const r = await fetch('api/' + path, { ...opt, headers })
   if (r.status === 401) { app.showLogin(); throw new Error('auth') }
   const d = await r.json()
   if (!r.ok) throw new Error(d.error || 'Coś poszło nie tak')

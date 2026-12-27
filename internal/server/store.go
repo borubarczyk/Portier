@@ -71,6 +71,7 @@ type AgentStat struct {
 	Last    int64  `json:"last"`
 	Shared  bool   `json:"shared,omitempty"` // używa wspólnego tokenu
 	Version string `json:"version,omitempty"`
+	Plain   bool   `json:"plain,omitempty"` // wysyła dane bez szyfrowania
 }
 
 type Store struct {
@@ -280,7 +281,7 @@ func (s *Store) Ingest(p *Payload) error {
 		}
 		s.agentIPs[p.Agent] = own
 	}
-	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.Shared, Version: p.Version}
+	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.Shared, Version: p.Version, Plain: p.Plain}
 
 	type res struct {
 		stat   *SourceStat
@@ -524,6 +525,9 @@ func (s *Store) Flush(retention time.Duration) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM alerts WHERE ts<?`, cut); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(auditTrim); err != nil {
 		return err
 	}
 	now := time.Now()

@@ -20,7 +20,7 @@ import (
 // wszystko, czego nie da się odtworzyć: konta, tokeny, urządzenia, oceny.
 var settingsTables = []string{"kv", "users", "agent_tokens", "devices", "adguards"}
 
-const allSchemas = schema + netSchema + dnsSchema + devSchema + tokenSchema + adguardSchema + connSchema
+const allSchemas = schema + netSchema + dnsSchema + devSchema + tokenSchema + adguardSchema + connSchema + auditSchema
 
 var reBackup = regexp.MustCompile(`^portier-\d{4}-\d{2}-\d{2}\.zip$`)
 

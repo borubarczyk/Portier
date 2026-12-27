@@ -5,6 +5,7 @@ import { openEvent, openIP, openEntity, openAlert, ack, openConn, openP2P, connC
 import { makeMap } from './map.js'
 import { makeGraph } from './graph.js'
 import { lanes, sankey, speed } from './charts.js'
+import { startLink } from './start.js'
 
 const nothing = () => active() ? empty('Nic nie pasuje do ustawionych filtrów w tym okresie.', btn('Wyczyść filtry', () => { F.q = ''; F.terms = []; commit() })) : empty('W tym okresie nic się nie wydarzyło. Wybierz dłuższy okres u góry.')
 const evName = e => e.name || e.ip || e.user || e.agent
@@ -34,7 +35,7 @@ export async function overview(ok) {
   const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => show(view, terms) }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, nf.format(n || 0)))
   map.set(d.points, d.home)
   main.replaceChildren(...kids([
-    h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), btn('Raport z doby', openReport)),
+    h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), startLink(), btn('Raport z doby', openReport)),
     h('div', { class: 'kpis' }, kpi(d.counts.attack, 'Atakujące adresy', 'attack', [['verdict', 'attack']]), kpi(d.counts.watch, 'Podejrzane adresy', 'watch', [['verdict', 'watch']]), kpi(d.logins_ok, 'Udane logowania', '', [['kind', 'login'], ['outcome', 'ok']], 'zdarzenia'), kpi(d.logins_fail, 'Nieudane logowania', '', [['kind', 'login'], ['outcome', 'fail']], 'zdarzenia'), kpi(d.web, 'Żądania do stron', '', [], 'strony')),
     d.alerts.length ? panel('Alarmy do sprawdzenia', d.alerts.length > 4 ? btn(`Wszystkie: ${d.alerts.length}`, () => goTo('alarmy'), 'plain') : null, h('div', { class: 'alerts' }, d.alerts.slice(0, 4).map(alertRow))) : null,
     h('div', { class: 'now' },

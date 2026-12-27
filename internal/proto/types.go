@@ -36,6 +36,7 @@ type Payload struct {
 	Neigh   []Neigh    `json:"neigh,omitempty"`
 	Version string     `json:"version,omitempty"`
 	Shared  bool       `json:"-"` // przysłane ze wspólnym tokenem
+	Plain   bool       `json:"-"` // przysłane przez sieć bez szyfrowania
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

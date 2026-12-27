@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"image/png"
 	"log"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -37,7 +36,7 @@ const authSchema = `
 CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, hash TEXT, role TEXT, totp TEXT DEFAULT '', totp_on INTEGER DEFAULT 0, last_step INTEGER DEFAULT 0, created INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, name TEXT, role TEXT, sso INTEGER, setup INTEGER, exp INTEGER);
 CREATE INDEX IF NOT EXISTS se_name ON sessions(name);
-`
+` + sessionSchema
 
 type Session struct {
 	Name  string `json:"name"`
@@ -52,6 +51,7 @@ type Auth struct {
 	mfa     bool // MFA obowiązkowe dla kont lokalnych
 	mu      sync.Mutex
 	fails   map[string][]time.Time
+	sec     *Security
 	issuer  string
 	oidcCfg oauth2.Config
 	oidcMu  sync.Mutex
@@ -69,8 +69,17 @@ func NewAuth(db *sql.DB, demo bool) (*Auth, error) {
 	if _, err := db.Exec(authSchema); err != nil {
 		return nil, err
 	}
-	a := &Auth{db: db, fails: map[string][]time.Time{}, mfa: !demo && env("PORTIER_MFA", "required") != "optional",
+	// sesje sprzed aktualizacji: bezczynność liczymy im od teraz
+	if _, err := db.Exec(`INSERT OR IGNORE INTO session_info SELECT id,0,?,'','',0 FROM sessions`, time.Now().UnixMilli()); err != nil {
+		return nil, err
+	}
+	a := &Auth{db: db, sec: &Security{db: db}, fails: map[string][]time.Time{}, mfa: !demo && env("PORTIER_MFA", "required") != "optional",
 		issuer: env("OIDC_ISSUER", ""), adminR: env("OIDC_ADMIN_ROLE", "portier-admin"), viewR: env("OIDC_VIEW_ROLE", "portier-podglad")}
+	if c, err := a.sec.read(); err != nil {
+		return nil, fmt.Errorf("ustawienia ochrony (pomoże: portier reset-ochrona): %w", err)
+	} else {
+		a.sec.cur = c
+	}
 	if a.issuer != "" {
 		pub := strings.TrimRight(env("PORTIER_PUBLIC_URL", ""), "/")
 		id := env("OIDC_CLIENT_ID", "")
@@ -113,43 +122,66 @@ func hashPassword(pw string) (string, error) {
 	return string(h), err
 }
 
-// blocked ogranicza zgadywanie: 10 błędów na minutę dla konta i dla adresu.
-func (a *Auth) blocked(keys ...string) bool {
+// limit: najwyżej n prób w czasie win.
+type limit struct {
+	key string
+	n   int
+	win time.Duration
+}
+
+// take rezerwuje próbę, zanim sprawdzimy hasło. Liczenie dopiero po fakcie
+// przepuszczało serię żądań wysłanych naraz.
+func (a *Auth) take(ls ...limit) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
 	if len(a.fails) > 10000 {
 		for k, l := range a.fails {
-			if now.Sub(l[len(l)-1]) > time.Minute {
+			if len(l) == 0 || now.Sub(l[len(l)-1]) > time.Hour || (!strings.HasPrefix(k, "c:") && now.Sub(l[len(l)-1]) > time.Minute) {
 				delete(a.fails, k)
 			}
 		}
 	}
-	for _, k := range keys {
-		n := 0
-		for _, t := range a.fails[k] {
-			if now.Sub(t) < time.Minute {
-				n++
-			}
-		}
-		if n >= 10 {
-			return true
+	for _, x := range ls {
+		if l := a.fails[x.key]; len(l) >= x.n && now.Sub(l[len(l)-x.n]) < x.win {
+			return false
 		}
 	}
-	return false
+	for _, x := range ls {
+		l := append(a.fails[x.key], now)
+		a.fails[x.key] = l[max(0, len(l)-x.n):]
+	}
+	return true
 }
 
-func (a *Auth) failed(keys ...string) {
+// forgive oddaje próbę, która okazała się udana.
+func (a *Auth) forgive(ls ...limit) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, k := range keys {
-		l := append(a.fails[k], time.Now())
-		if len(l) > 10 {
-			l = l[len(l)-10:]
+	for _, x := range ls {
+		if l := a.fails[x.key]; len(l) > 0 {
+			a.fails[x.key] = l[:len(l)-1]
 		}
-		a.fails[k] = l
 	}
 }
+
+// loginLimits: 10 błędów na minutę z adresu i na konto. Adresu, z którego to konto
+// już się logowało, limit konta nie dotyczy: obcy nie może nim odciąć właściciela.
+func (a *Auth) loginLimits(name, ip string) []limit {
+	key := ip
+	if x := toAddr(ip); x.Is6() { // jeden gość ma zwykle całą sieć /64
+		p, _ := x.Prefix(64)
+		key = p.String()
+	}
+	ls := []limit{{"ip:" + key, 10, time.Minute}}
+	var known int
+	if a.db.QueryRow(`SELECT 1 FROM audit WHERE who=? AND ip=? AND kind=? LIMIT 1`, name, ip, auditIn).Scan(&known) != nil {
+		ls = append(ls, limit{"u:" + clip(name, 64), 10, time.Minute})
+	}
+	return ls
+}
+
+func (a *Auth) ip(r *http.Request) string { return a.sec.get().from(r).ip.String() }
 
 func (a *Auth) newSession(w http.ResponseWriter, r *http.Request, s Session) error {
 	id := randHex(32)
@@ -161,13 +193,24 @@ func (a *Auth) newSession(w http.ResponseWriter, r *http.Request, s Session) err
 		life = 15 * time.Minute
 	}
 	now := time.Now()
-	if _, err := a.db.Exec(`DELETE FROM sessions WHERE exp<?`, now.UnixMilli()); err != nil {
+	old := ""
+	if c, err := r.Cookie("portier"); err == nil { // nowe logowanie zastępuje poprzednie z tej przeglądarki
+		old = sessionKey(c.Value)
+	}
+	if _, err := a.db.Exec(`DELETE FROM sessions WHERE exp<? OR id=?`, now.UnixMilli(), old); err != nil {
+		return err
+	}
+	if _, err := a.db.Exec(`DELETE FROM session_info WHERE id NOT IN (SELECT id FROM sessions)`); err != nil {
+		return err
+	}
+	o := a.sec.get().from(r)
+	if _, err := a.db.Exec(`INSERT INTO session_info VALUES(?,?,?,?,?,?)`, sessionKey(id), now.UnixMilli(), now.UnixMilli(), o.ip.String(), clip(strings.ToValidUTF8(r.UserAgent(), "?"), 300), o.claimed); err != nil {
 		return err
 	}
 	if _, err := a.db.Exec(`INSERT INTO sessions VALUES(?,?,?,?,?,?)`, sessionKey(id), s.Name, s.Role, s.SSO, s.Setup, now.Add(life).UnixMilli()); err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{Name: "portier", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r), MaxAge: int(life.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: "portier", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: o.claimed, MaxAge: int(life.Seconds())})
 	return nil
 }
 
@@ -177,8 +220,10 @@ func sessionKey(id string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// secure wierzy każdemu proxy, bo zmyślony nagłówek szkodzi tylko temu, kto go
+// wysłał: przeglądarka nie odeśle takiego ciasteczka po HTTP.
 func secure(r *http.Request) bool {
-	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	return r.TLS != nil || lastOf(r.Header, "X-Forwarded-Proto") == "https"
 }
 
 func (a *Auth) session(r *http.Request) *Session {
@@ -187,8 +232,18 @@ func (a *Auth) session(r *http.Request) *Session {
 		return nil
 	}
 	s := &Session{key: sessionKey(c.Value)}
-	if a.db.QueryRow(`SELECT name,role,sso,setup FROM sessions WHERE id=? AND exp>?`, s.key, time.Now().UnixMilli()).Scan(&s.Name, &s.Role, &s.SSO, &s.Setup) != nil {
+	now := time.Now().UnixMilli()
+	var seen int64
+	var tls bool
+	if a.db.QueryRow(`SELECT s.name,s.role,s.sso,s.setup,COALESCE(i.seen,0),COALESCE(i.tls,0) FROM sessions s LEFT JOIN session_info i ON i.id=s.id WHERE s.id=? AND s.exp>?`, s.key, now).Scan(&s.Name, &s.Role, &s.SSO, &s.Setup, &seen, &tls) != nil {
 		return nil
+	}
+	cf := a.sec.get()
+	if idled(cf.Idle, seen, now) || (cf.HTTPS && !tls) { // ciasteczko wysłane kiedyś po HTTP mógł ktoś podsłuchać
+		return nil
+	}
+	if r.Header.Get(humanHeader) == "1" && now-seen > 30000 {
+		_, _ = a.db.Exec(`UPDATE session_info SET seen=?,ip=? WHERE id=?`, now, cf.from(r).ip.String(), s.key)
 	}
 	return s
 }
@@ -227,9 +282,9 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(in.User))
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	keys := []string{"u:" + clip(name, 64), "ip:" + host}
-	if a.blocked(keys...) {
+	ip := a.ip(r)
+	keys := a.loginLimits(name, ip)
+	if !a.take(keys...) {
 		w.WriteHeader(429)
 		return
 	}
@@ -240,20 +295,29 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		hash = string(dummyHash()) // ten sam czas odpowiedzi dla nieistniejącego konta
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil || err != nil {
-		a.failed(keys...)
+		a.audit(name, ip, auditRefuse, "Zły login lub hasło")
 		w.WriteHeader(403)
 		return
 	}
+	a.forgive(keys...)
 	if on {
 		if in.Code == "" {
 			reply(w, map[string]string{"need": "code"}, nil)
 			return
 		}
+		// kto zna hasło, nie może w spokoju zgadywać kodu przez całą dobę
+		code := limit{"c:" + name, 10, time.Hour}
+		if !a.take(code) {
+			a.audit(name, ip, auditRefuse, "Za dużo złych kodów MFA przy poprawnym haśle")
+			w.WriteHeader(429)
+			return
+		}
 		if !a.checkCode(name, secret, in.Code) {
-			a.failed(keys...)
+			a.audit(name, ip, auditRefuse, "Zły kod MFA przy poprawnym haśle")
 			w.WriteHeader(403)
 			return
 		}
+		a.forgive(code)
 	}
 	setup := a.mfa && !on
 	if err := a.newSession(w, r, Session{Name: name, Role: role, Setup: setup}); err != nil {
@@ -261,6 +325,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(500)
 		return
 	}
+	a.audit(name, ip, auditIn, "Logowanie, "+device(r.UserAgent()))
 	need := ""
 	if setup {
 		need = "setup"
@@ -296,8 +361,8 @@ func (a *Auth) mfaStart(s *Session) (any, error) {
 }
 
 func (a *Auth) mfaEnable(s *Session, code string) error {
-	key := "u:" + s.Name
-	if a.blocked(key) {
+	key := limit{"s:" + s.Name, 10, time.Minute}
+	if !a.take(key) {
 		return errors.New("za dużo prób, odczekaj minutę")
 	}
 	var secret string
@@ -305,9 +370,9 @@ func (a *Auth) mfaEnable(s *Session, code string) error {
 		return errors.New("zacznij konfigurację MFA od nowa")
 	}
 	if !a.checkCode(s.Name, secret, code) {
-		a.failed(key)
 		return errors.New("kod się nie zgadza, spróbuj z następnym")
 	}
+	a.forgive(key)
 	if _, err := a.db.Exec(`UPDATE users SET totp_on=1 WHERE name=?`, s.Name); err != nil {
 		return err
 	}
@@ -319,8 +384,8 @@ func (a *Auth) changePassword(s *Session, old, pw string) error {
 	if s.SSO {
 		return errors.New("hasło do tego konta zmienia się w Keycloak")
 	}
-	key := "u:" + s.Name
-	if a.blocked(key) {
+	key := limit{"s:" + s.Name, 10, time.Minute}
+	if !a.take(key) {
 		return errors.New("za dużo prób, odczekaj minutę")
 	}
 	var hash string
@@ -328,9 +393,9 @@ func (a *Auth) changePassword(s *Session, old, pw string) error {
 		return err
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(old)) != nil {
-		a.failed(key)
 		return errors.New("obecne hasło się nie zgadza")
 	}
+	a.forgive(key)
 	h, err := hashPassword(pw)
 	if err != nil {
 		return err
@@ -418,9 +483,18 @@ func (a *Auth) changeUser(q string, args ...any) error {
 	return tx.Commit()
 }
 
+// openData otwiera bazę dla poleceń z wiersza poleceń, także obok działającego serwera.
+func openData() (*sql.DB, error) {
+	db, err := sql.Open("sqlite", "file:"+env("PORTIER_DATA", "data")+"/portier.db?mode=rw&_pragma=busy_timeout(10000)")
+	if err == nil { // baza mogła powstać w starszej wersji
+		_, err = db.Exec(auditSchema)
+	}
+	return db, err
+}
+
 // resetAccount to wyjście awaryjne z wiersza poleceń: nowe hasło i MFA od nowa.
 func ResetAccount(name string) error {
-	db, err := sql.Open("sqlite", "file:"+env("PORTIER_DATA", "data")+"/portier.db?mode=rw&_pragma=busy_timeout(10000)")
+	db, err := openData()
 	if err != nil {
 		return err
 	}
@@ -434,6 +508,7 @@ func ResetAccount(name string) error {
 	if err := a.changeUser(`UPDATE users SET hash=?,totp='',totp_on=0,last_step=0 WHERE name=?`, h, strings.ToLower(name)); err != nil {
 		return err
 	}
+	a.audit("serwer", "", auditChange, "Polecenie reset: nowe hasło i MFA konta "+strings.ToLower(name))
 	fmt.Printf("Nowe hasło konta %s: %s\nMFA ustawisz przy następnym logowaniu.\n", name, pw)
 	return nil
 }
@@ -489,6 +564,7 @@ func (a *Auth) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		msg := "sso"
 		if errors.Is(err, errNoRole) {
 			msg = "rola"
+			a.audit("", a.ip(r), auditRefuse, titleCase(err.Error()))
 		}
 		a.back(w, r, msg)
 		return
@@ -498,6 +574,7 @@ func (a *Auth) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		a.back(w, r, "sso")
 		return
 	}
+	a.audit(s.Name, a.ip(r), auditIn, "Logowanie przez Keycloak, "+device(r.UserAgent()))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -556,7 +633,7 @@ func (a *Auth) oidcFinish(r *http.Request) (*Session, error) {
 			all = append(all, c2)
 		}
 	}
-	s := &Session{SSO: true, Name: orHost(cl.User, orHost(cl.Email, id.Subject))}
+	s := &Session{SSO: true, Name: clip(orHost(cl.User, orHost(cl.Email, id.Subject)), 64)}
 	for _, c := range all {
 		roles := append(append(append([]string{}, c.Groups...), c.Roles...), c.Realm.Roles...)
 		roles = append(roles, c.Res[cfg.ClientID].Roles...)
