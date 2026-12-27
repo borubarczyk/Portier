@@ -38,25 +38,25 @@ func parse1(p *Parser, src, line string) (*Event, string) {
 
 func TestFormats(t *testing.T) {
 	for _, c := range []struct{ name, src, line, kind, ip, user, outcome, target, tag string }{
-		{"npm", "file", `[27/Dec/2026:08:17:00 +0100] - 200 200 - GET https immich.ebkk.pl "/api/assets" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to 192.168.1.5] "Mozilla" "-"`, "web", "203.0.113.9", "", "", "immich.ebkk.pl", ""},
+		{"npm", "file", `[27/Dec/2026:08:17:00 +0100] - 200 200 - GET https immich.example.com "/api/assets" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to 192.168.1.5] "Mozilla" "-"`, "web", "203.0.113.9", "", "", "immich.example.com", ""},
 		{"npm atak", "file", `[27/Dec/2026:08:17:00 +0100] - - 404 - GET https a.pl "/.env" [Client 2001:db8::7] [Length 12] [Gzip -] [Sent-to x] "curl" "-"`, "web", "2001:db8::7", "", "", "a.pl", "secrets"},
-		{"npm logowanie", "file", `[27/Dec/2026:08:17:00 +0100] - 401 401 - POST https immich.ebkk.pl "/api/auth/login" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to x] "M" "-"`, "login", "203.0.113.9", "", "fail", "immich.ebkk.pl", ""},
+		{"npm logowanie", "file", `[27/Dec/2026:08:17:00 +0100] - 401 401 - POST https immich.example.com "/api/auth/login" [Client 203.0.113.9] [Length 12] [Gzip -] [Sent-to x] "M" "-"`, "login", "203.0.113.9", "", "fail", "immich.example.com", ""},
 		{"combined", "file", `203.0.113.9 - jan [27/Dec/2026:08:17:00 +0100] "GET /a?x=%27%20or%201=1 HTTP/1.1" 200 5 "-" "Mozilla \"x\""`, "web", "203.0.113.9", "jan", "", "", "sqli"},
 		{"combined śmieci", "file", `203.0.113.9 - - [27/Dec/2026:08:17:00 +0100] "\x16\x03\x01" 400 157 "-" "-"`, "web", "203.0.113.9", "", "", "", ""},
 		{"caddy", "file", `{"level":"info","ts":1798360000.5,"request":{"remote_ip":"203.0.113.9","method":"GET","host":"x.pl","uri":"/","headers":{"User-Agent":["Moz"]}},"status":200}`, "web", "203.0.113.9", "", "", "x.pl", ""},
 		{"traefik", "file", `{"ClientHost":"203.0.113.9","RequestHost":"x.pl","RequestPath":"/wp-login.php","RequestMethod":"GET","DownstreamStatus":404,"StartUTC":"2026-12-27T10:00:00Z"}`, "web", "203.0.113.9", "", "", "x.pl", "wordpress"},
-		{"ssh ok", "auth", `Dec 27 08:17:00 srv sshd[12]: Accepted publickey for borys from 192.168.1.4 port 5022 ssh2: ED25519 SHA256:abc`, "login", "192.168.1.4", "borys", "ok", "", ""},
+		{"ssh ok", "auth", `Dec 27 08:17:00 srv sshd[12]: Accepted publickey for adam from 192.168.1.4 port 5022 ssh2: ED25519 SHA256:abc`, "login", "192.168.1.4", "adam", "ok", "", ""},
 		{"ssh fail", "auth", `2026-12-27T08:17:00.123456+01:00 srv sshd-session[13]: Failed password for root from 203.0.113.9 port 5022 ssh2`, "login", "203.0.113.9", "root", "fail", "", ""},
 		{"ssh podstęp", "auth", `Dec 27 08:17:00 srv sshd[14]: Invalid user x from 1.1.1.1 port 1 from 203.0.113.9 port 5022`, "login", "203.0.113.9", "x from 1.1.1.1 port 1", "fail", "", "no_user"},
-		{"sudo", "auth", `Dec 27 08:17:00 srv sudo:    borys : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/apt update`, "sudo", "", "borys", "ok", "root", ""},
-		{"rdp", "winevent", `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>21</EventID><TimeCreated SystemTime='2026-12-27T07:17:00.1234567Z'/><Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel></System><UserData><EventXML xmlns='Event_NS'><User>MARS\borys</User><SessionID>2</SessionID><Address>192.168.1.4</Address></EventXML></UserData></Event>`, "login", "192.168.1.4", `MARS\borys`, "ok", "", ""},
+		{"sudo", "auth", `Dec 27 08:17:00 srv sudo:    adam : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/apt update`, "sudo", "", "adam", "ok", "root", ""},
+		{"rdp", "winevent", `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>21</EventID><TimeCreated SystemTime='2026-12-27T07:17:00.1234567Z'/><Channel>Microsoft-Windows-TerminalServices-LocalSessionManager/Operational</Channel></System><UserData><EventXML xmlns='Event_NS'><User>serwer-win\adam</User><SessionID>2</SessionID><Address>192.168.1.4</Address></EventXML></UserData></Event>`, "login", "192.168.1.4", `serwer-win\adam`, "ok", "", ""},
 		{"rdp fail", "winevent", `<Event xmlns='x'><System><EventID>4625</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>Security</Channel></System><EventData><Data Name='TargetUserName'>admin</Data><Data Name='TargetDomainName'></Data><Data Name='SubStatus'>0xc000006a</Data><Data Name='LogonType'>3</Data><Data Name='IpAddress'>203.0.113.9</Data></EventData></Event>`, "login", "203.0.113.9", "admin", "fail", "", "bad_password"},
-		{"win ssh", "winevent", `<Event xmlns='x'><System><EventID>4</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>OpenSSH/Operational</Channel></System><EventData><Data Name='process'>sshd</Data><Data Name='payload'>Accepted password for borys from 192.168.1.4 port 1 ssh2</Data></EventData></Event>`, "login", "192.168.1.4", "borys", "ok", "", ""},
-		{"unifi", "syslog", `<14>Dec 27 08:17:00 UDM CEF:0|Ubiquiti|UniFi Network|9.4.1|544|Admin Accessed UniFi Network|1|UNIFIcategory=System UNIFIsubCategory=Admin UNIFIadmin=Borys K src=192.168.1.4 msg=Borys K accessed UniFi Network.`, "login", "192.168.1.4", "Borys K", "ok", "UniFi Network", ""},
+		{"win ssh", "winevent", `<Event xmlns='x'><System><EventID>4</EventID><TimeCreated SystemTime='2026-12-27T07:17:00Z'/><Channel>OpenSSH/Operational</Channel></System><EventData><Data Name='process'>sshd</Data><Data Name='payload'>Accepted password for adam from 192.168.1.4 port 1 ssh2</Data></EventData></Event>`, "login", "192.168.1.4", "adam", "ok", "", ""},
+		{"unifi", "syslog", `<14>Dec 27 08:17:00 UDM CEF:0|Ubiquiti|UniFi Network|9.4.1|544|Admin Accessed UniFi Network|1|UNIFIcategory=System UNIFIsubCategory=Admin UNIFIadmin=Adam K src=192.168.1.4 msg=Adam K accessed UniFi Network.`, "login", "192.168.1.4", "Adam K", "ok", "UniFi Network", ""},
 		{"zapora", "syslog", `<4>Dec 27 08:17:00 UDM kernel: [WAN_LOCAL-D-30000] DESCR="block" IN=eth8 OUT= MAC=aa SRC=203.0.113.9 DST=192.168.1.1 LEN=40 PROTO=TCP SPT=1 DPT=23`, "net", "203.0.113.9", "", "fail", "192.168.1.1", "fw_block"},
-		{"keycloak", "container", `2026-12-27 07:17:00,1 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="x", clientId="outline", userId="null", ipAddress="203.0.113.9", error="invalid_user_credentials", username="borys"`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
-		{"nextcloud", "file", `{"reqId":"a","remoteAddr":"203.0.113.9","user":"--","message":"Login failed: 'borys' (Remote IP: 203.0.113.9)"}`, "login", "203.0.113.9", "borys", "fail", "", "auto"},
-		{"guacamole", "container", `07:17:00.1 [http-nio] INFO  o.a.g.r.auth.AuthenticationService - User "borys" successfully authenticated from 192.168.1.4.`, "login", "192.168.1.4", "borys", "ok", "", "auto"},
+		{"keycloak", "container", `2026-12-27 07:17:00,1 WARN  [org.keycloak.events] (executor-thread-1) type="LOGIN_ERROR", realmId="x", clientId="outline", userId="null", ipAddress="203.0.113.9", error="invalid_user_credentials", username="adam"`, "login", "203.0.113.9", "adam", "fail", "", "auto"},
+		{"nextcloud", "file", `{"reqId":"a","remoteAddr":"203.0.113.9","user":"--","message":"Login failed: 'adam' (Remote IP: 203.0.113.9)"}`, "login", "203.0.113.9", "adam", "fail", "", "auto"},
+		{"guacamole", "container", `07:17:00.1 [http-nio] INFO  o.a.g.r.auth.AuthenticationService - User "adam" successfully authenticated from 192.168.1.4.`, "login", "192.168.1.4", "adam", "ok", "", "auto"},
 		{"vaultwarden", "container", `[ERROR] Username or password is incorrect. Try again. IP: 203.0.113.9. Username: a@b.pl.`, "login", "203.0.113.9", "a@b.pl", "fail", "", "auto"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -389,7 +389,7 @@ func TestOIDC(t *testing.T) {
 			return
 		}
 		js(w, map[string]any{"token_type": "Bearer", "access_token": sign(map[string]any{"aud": "account", "realm_access": map[string]any{"roles": []string{role}}}),
-			"id_token": sign(map[string]any{"aud": "portier", "nonce": nonce, "preferred_username": "borys"})})
+			"id_token": sign(map[string]any{"aud": "portier", "nonce": nonce, "preferred_username": "adam"})})
 	})
 	iss = httptest.NewServer(mux)
 	defer iss.Close()
@@ -401,7 +401,7 @@ func TestOIDC(t *testing.T) {
 
 	b := newBrowser(t, h.URL)
 	b.do("GET", "/auth/start", "")
-	if _, x := b.do("GET", "/api/me", ""); !strings.Contains(x, `"role":"podglad"`) || !strings.Contains(x, `"borys"`) {
+	if _, x := b.do("GET", "/api/me", ""); !strings.Contains(x, `"role":"podglad"`) || !strings.Contains(x, `"adam"`) {
 		t.Fatal(x)
 	}
 	role = "portier-admin"
@@ -998,30 +998,30 @@ func TestMachineTokens(t *testing.T) {
 			t.Fatalf("%s jako %s: %d, miało być %d", token, agent, c, code)
 		}
 	}
-	want(401, "", "SRV01")
-	want(401, "zly", "SRV01")
-	want(204, "tajny", "SRV01")
-	own, err := srv.st.NewToken("SRV01")
+	want(401, "", "serwer-www")
+	want(401, "zly", "serwer-www")
+	want(204, "tajny", "serwer-www")
+	own, err := srv.st.NewToken("serwer-www")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want(204, "tajny", "srv01") // stary agent działa, póki nowy token nie wejdzie do użycia
+	want(204, "tajny", "SERWER-WWW") // stary agent działa, póki nowy token nie wejdzie do użycia
 	want(204, own, "PODSZYWAM-SIE")
-	if _, a := srv.st.Sources(); len(a) != 2 { // SRV01 i srv01, bez podszywającego się
+	if _, a := srv.st.Sources(); len(a) != 2 { // serwer-www w dwóch zapisach, bez podszywającego się
 		t.Fatalf("%+v", a)
 	}
-	want(401, "tajny", "SRV01")
-	want(204, "tajny", "SRV02")
+	want(401, "tajny", "serwer-www")
+	want(204, "tajny", "serwer-2")
 	if err := srv.st.setKV("shared_off", "1"); err != nil {
 		t.Fatal(err)
 	}
-	want(401, "tajny", "SRV02")
-	want(204, own, "SRV01")
-	again, _ := srv.st.NewToken("SRV01")
-	want(401, own, "SRV01")
-	want(204, again, "SRV01")
+	want(401, "tajny", "serwer-2")
+	want(204, own, "serwer-www")
+	again, _ := srv.st.NewToken("serwer-www")
+	want(401, own, "serwer-www")
+	want(204, again, "serwer-www")
 	srv.st.db.Exec(`DELETE FROM agent_tokens`)
-	want(401, again, "SRV01")
+	want(401, again, "serwer-www")
 	for _, n := range []string{"", "a b", "$(id)", "-x", "x;y"} {
 		if _, err := srv.st.NewToken(n); err == nil {
 			t.Errorf("przyjęto nazwę %q", n)
@@ -1060,7 +1060,7 @@ func TestBackupRestore(t *testing.T) {
 	if _, err := NewAuth(s.db, false); err != nil {
 		t.Fatal(err)
 	}
-	tok, _ := s.NewToken("SRV01")
+	tok, _ := s.NewToken("serwer-www")
 	if err := s.book.Put(Address{IP: "203.0.113.9", Name: "Biuro", Rating: "watch"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1099,7 +1099,7 @@ func TestBackupRestore(t *testing.T) {
 		rq := httptest.NewRequest("POST", "/", nil)
 		rq.Header.Set("Authorization", "Bearer "+tok)
 		name, ok := (&Server{st: r}).agentAuth(rq)
-		if len(dv) != 1 || users != 1 || !ok || name != "SRV01" || (len(ev) == 1) != full {
+		if len(dv) != 1 || users != 1 || !ok || name != "serwer-www" || (len(ev) == 1) != full {
 			t.Fatalf("pełna=%v urządzenia=%d konta=%d token=%v zdarzenia=%d", full, len(dv), users, ok, len(ev))
 		}
 		r.db.Close()

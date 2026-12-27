@@ -37,7 +37,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Repozytorium jest prywatne, więc obraz też. Serwer loguje się raz tokenem GitHuba z uprawnieniem `read:packages`: `docker login ghcr.io -u TWOJ_LOGIN`. Bez tego możesz zbudować obraz na miejscu: `docker compose up -d --build`.
+Gotowy obraz pobiera się z GitHuba (`ghcr.io`) i nie wymaga logowania. Możesz też zbudować go na miejscu: `docker compose up -d --build`.
 
 **Aktualizacja:** `git pull && docker compose pull && docker compose up -d`
 
