@@ -270,7 +270,11 @@ func (t *translator) parts(s string, depth int) trResult {
 		best = t.run(s[4:], depth+1)
 		best.text = s[:4] + best.text
 	}
-	for _, sep := range trSeps {
+	seps := trSeps
+	if utf8.RuneCountInString(s) > 600 {
+		seps = seps[:2] // długi tekst dzielimy najpierw na zdania
+	}
+	for _, sep := range seps {
 		l := strings.Split(s, sep)
 		if len(l) == 1 || len(l) > 40 {
 			continue

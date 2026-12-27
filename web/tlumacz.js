@@ -3,6 +3,8 @@
 // test pilnuje, żeby oba dawały to samo.
 const EDGE = /^([ \u00a0\n,.;:•·(]*)([^]*?)([ \u00a0\n,.;:•·)]*)$/, LETTER = /\p{L}/gu
 const SEPS = ['\n', '. ', '; ', ' · ', ': ', ', ', ' (']
+// Nazwy z logów piszą obcy ludzie: spreparowany tekst nie może zatrzymać przeglądarki.
+const LIMIT = 3000
 const letters = s => s.match(LETTER)?.length || 0
 const words = s => s.toLowerCase().match(/\p{L}+/gu) || []
 const count = (s, c) => s.split(c).length - 1
@@ -29,7 +31,7 @@ const date = s => {
 // countries: funkcja zwracająca słownik krajów, liczony dopiero przy pierwszym użyciu.
 export function translator(dict, countries = () => new Map()) {
   const exact = new Map(), byWord = new Map(), loose = [], cache = new Map()
-  let land
+  let land, work = 0
   for (let [k, v] of Object.entries(dict)) {
     k = core(k)[1]; v = core(v)[1]
     const lits = k.split(/\{\d\}/)
@@ -52,6 +54,7 @@ export function translator(dict, countries = () => new Map()) {
     got.push(s); return got
   }
   function whole(s, depth) { // cały tekst: najpierw dosłownie, potem jako szablon
+    if (++work > LIMIT) return null
     const alt = flip(s)
     if (exact.has(s)) return { text: exact.get(s), left: 0 }
     if (exact.has(alt)) return { text: flip(exact.get(alt)), left: 0 }
@@ -85,7 +88,7 @@ export function translator(dict, countries = () => new Map()) {
   function parts(s, depth) { // tekst sklejony z kilku znanych: zdań, elementów listy
     let best = { text: s, left: 2 * letters(s) }
     if (/^\d{3} ./.test(s)) { const r = run(s.slice(4), depth + 1); best = { text: s.slice(0, 4) + r.text, left: r.left } } // kod HTTP z opisem
-    for (const sep of SEPS) {
+    for (const sep of s.length > 600 ? SEPS.slice(0, 2) : SEPS) {
       const l = s.split(sep), sum = [{ text: '', left: 0 }]
       if (l.length === 1 || l.length > 40) continue
       // Najtańszy podział: sąsiednie kawałki wolno złączyć, gdy razem są znanym tekstem.
@@ -114,11 +117,11 @@ export function translator(dict, countries = () => new Map()) {
         r = r ? x.left < r.left ? x : r : x.left < n ? x : { text: number(mid), left: n }
       }
       if (cache.size > 5000) cache.clear()
-      cache.set(mid, r)
+      if (work <= LIMIT || !depth) cache.set(mid, r)
     }
     return { text: pre + r.text + post, left: r.left }
   }
-  return s => run(s, 0).text
+  return s => { work = 0; return run(s, 0).text }
 }
 
 /* ---------- wybrany język ---------- */
