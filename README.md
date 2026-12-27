@@ -109,13 +109,16 @@ Wpisz `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env` (kilka serwer�
 - logowanie z nowego, nieoznaczonego adresu publicznego
 - logowanie o porze, o której dane konto nigdy się nie logowało (po dwóch tygodniach i 20 logowaniach)
 - urządzenie wysyła dużo więcej danych niż zwykle: ponad 200 MB w godzinę, 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord (po dwóch dobach obserwacji)
+- w sieci pojawiło się nowe urządzenie
 - maszyna z agentem milczy od 5 minut
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
 - Twój program łączy się z adresem, który wcześniej atakował
 - urządzenie w sieci lokalnej zachowuje się jak napastnik
 - UniFi zgłosiło zagrożenie
 
-Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Zaufane adresy nie alarmują, z wyjątkiem dwóch spraw dotyczących Twoich maszyn: nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
+Alarmy trafiają do panelu, a po ustawieniu `NTFY_URL` także na telefon. Zaufane adresy nie alarmują, z wyjątkiem spraw dotyczących Twojej sieci: nowego urządzenia, nietypowego wysyłania i ciszy agenta. Ocena opiera się na stałych regułach, nie na modelu AI.
+
+**Nowe urządzenia** rozpoznaje po adresie sprzętowym (MAC), nie po IP. Dane bierze z UniFi (`UNIFI_URL`, `UNIFI_KEY`), a bez niego z agenta na Linuksie, który widzi tylko urządzenia rozmawiające z jego serwerem. Przez pierwszą dobę zapamiętuje domowników po cichu. Listę, potwierdzanie i nazwy znajdziesz w zakładce „Adresy”. Telefony z ukrytym adresem Wi-Fi mogą po zmianie ustawień pojawić się jako nowe.
 
 **Raport dzienny** przychodzi na ntfy o 8:00 (`PORTIER_REPORT`). Podgląd i wysłanie od razu: przycisk „Raport z doby” na ekranie głównym.
 
@@ -143,4 +146,4 @@ Bez Dockera: `go build -o portier . && PORTIER_PASSWORD=… ./portier server`. B
 
 Testy: `go test ./...`
 
-Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL).
+Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause).

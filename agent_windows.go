@@ -190,3 +190,6 @@ func processNames() map[uint32]string {
 	}
 	return out
 }
+
+// Na Windows urządzeń szuka UniFi albo agent na Linuksie.
+func neighbours() []Neigh { return nil }

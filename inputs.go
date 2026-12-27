@@ -143,6 +143,11 @@ func pollUnifi(ctx context.Context, st *Store, book *Book) {
 	type client struct {
 		Name string `json:"name"`
 		IP   string `json:"ipAddress"`
+		MAC  string `json:"macAddress"`
+		Type string `json:"type"`
+		Acc  struct {
+			Type string `json:"type"`
+		} `json:"access"`
 	}
 	round := func() (int, error) {
 		var sites struct {
@@ -154,6 +159,7 @@ func pollUnifi(ctx context.Context, st *Store, book *Book) {
 			return 0, err
 		}
 		n := 0
+		var seen []Neigh
 		for _, s := range sites.Data {
 			for _, kind := range []string{"clients", "devices"} {
 				for off := 0; ; {
@@ -169,6 +175,9 @@ func pollUnifi(ctx context.Context, st *Store, book *Book) {
 							book.SetAuto(c.IP, c.Name)
 							n++
 						}
+						if c.MAC != "" {
+							seen = append(seen, Neigh{MAC: c.MAC, IP: c.IP, Name: c.Name, Guest: c.Acc.Type == "GUEST", How: map[string]string{"WIRELESS": "Wi-Fi", "WIRED": "kabel"}[c.Type]})
+						}
 					}
 					off += len(pg.Data)
 					if len(pg.Data) == 0 || off >= pg.Total {
@@ -177,6 +186,7 @@ func pollUnifi(ctx context.Context, st *Store, book *Book) {
 				}
 			}
 		}
+		st.seeOrLog(seen, "UniFi", time.Now())
 		return n, nil
 	}
 	last := ""

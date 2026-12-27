@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -794,5 +795,99 @@ func TestReport(t *testing.T) {
 	defer n.Close()
 	if err := (&Ntfy{url: n.URL + "/portier", http: n.Client()}).Push("Zażółć", "x", 3); err != nil || got.Get("title") != "Zażółć" {
 		t.Fatal(err, got)
+	}
+}
+
+func TestNewDevice(t *testing.T) {
+	s := testStore(t)
+	t0 := time.Now().Add(-48 * time.Hour)
+	see := func(at time.Time, l ...Neigh) {
+		t.Helper()
+		if err := s.SeeDevices(l, "UniFi", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int) []Alert {
+		t.Helper()
+		a, err := s.Alerts()
+		if err != nil || len(a) != want {
+			t.Fatalf("alarmów %d, miało być %d: %v %+v", len(a), want, err, a)
+		}
+		return a
+	}
+	if err := s.book.Put(Address{IP: "192.168.1.0/24", Name: "Dom", Trusted: true}); err != nil {
+		t.Fatal(err)
+	}
+	tv := Neigh{MAC: "00:16:6C:00:00:01", IP: "192.168.1.5", Name: "00:16:6c:00:00:01"}
+	see(t0, tv)
+	see(t0.Add(23*time.Hour), Neigh{MAC: "00-16-6c-00-00-02", IP: "192.168.1.6"}) // jeszcze się uczymy
+	count(0)
+	now := time.Now()
+	tv.IP = "192.168.1.99" // nowy adres IP to wciąż to samo urządzenie
+	see(now, tv, Neigh{MAC: "ff:ff:ff:ff:ff:ff", IP: "192.168.1.255"}, Neigh{MAC: "00:00:00:00:00:00"}, Neigh{MAC: "bzdura"})
+	count(0)
+	fresh := Neigh{MAC: "00:16:6c:00:00:03", IP: "192.168.1.7", How: "Wi-Fi"}
+	see(now, fresh)
+	see(now, fresh)
+	a := count(1) // raz, mimo zaufania do całej sieci
+	if a[0].Sev < 2 || !strings.Contains(a[0].Text, "Samsung") || !strings.Contains(a[0].Text, "192.168.1.7, Wi-Fi") {
+		t.Fatalf("%+v", a[0])
+	}
+	if err := s.SaveDevice(fresh.MAC, "Telewizor"); err != nil {
+		t.Fatal(err)
+	}
+	count(0)
+	fresh.IP = "192.168.1.8"
+	see(now, fresh)
+	if n, _, _ := s.book.Find("192.168.1.8"); n != "Telewizor" { // nazwa idzie za urządzeniem
+		t.Fatal(n)
+	}
+	if err := s.ForgetDevice(fresh.MAC); err != nil {
+		t.Fatal(err)
+	}
+	see(now, fresh)
+	count(1)
+	if s.SaveDevice("00:16:6c:00:00:77", "x") == nil {
+		t.Fatal("zapisano nieistniejące urządzenie")
+	}
+	var many []Neigh
+	for i := 0; i < 9; i++ {
+		many = append(many, Neigh{MAC: fmt.Sprintf("da:a1:19:00:00:%02x", i)})
+	}
+	see(now, many...)
+	count(2) // zbiorczy zamiast dziewięciu
+	if !randomMAC(many[0].MAC) || vendor(many[0].MAC) != "" {
+		t.Fatal("losowy adres nie ma producenta")
+	}
+	arp := "IP address HW type Flags HW address Mask Device\n192.168.1.5 0x1 0x2 00:16:6c:00:00:01 * eth0\n172.17.0.2 0x1 0x2 02:42:ac:11:00:02 * docker0\n192.168.1.9 0x1 0x0 00:00:00:00:00:00 * eth0\n"
+	if l := parseARP(arp); len(l) != 1 || l[0].IP != "192.168.1.5" {
+		t.Fatalf("%+v", l)
+	}
+}
+
+func TestUnifiDevices(t *testing.T) {
+	s := testStore(t)
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/proxy/network/integration/v1")
+		switch {
+		case r.Header.Get("X-API-KEY") != "klucz":
+			w.WriteHeader(401)
+		case p == "/sites":
+			io.WriteString(w, `{"data":[{"id":"a"}]}`)
+		case p == "/sites/a/clients":
+			io.WriteString(w, `{"totalCount":2,"data":[{"type":"WIRELESS","name":"iPhone Ani","ipAddress":"192.168.1.40","macAddress":"00:16:6c:00:00:09","access":{"type":"GUEST"}},{"type":"VPN","name":"vpn","ipAddress":"192.168.9.2"}]}`)
+		default:
+			io.WriteString(w, `{"totalCount":0,"data":[]}`)
+		}
+	}))
+	defer h.Close()
+	t.Setenv("UNIFI_URL", h.URL)
+	t.Setenv("UNIFI_KEY", "klucz")
+	ctx, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer stop()
+	pollUnifi(ctx, s, s.book)
+	d, err := s.Devices()
+	if err != nil || len(d) != 1 || d[0].Name != "iPhone Ani" || d[0].How != "Wi-Fi" || !d[0].Guest {
+		t.Fatalf("%v %+v", err, d)
 	}
 }

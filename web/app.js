@@ -252,7 +252,7 @@ const who = r => h('span', { class: 'cellname' }, h('button', { class: 'linkish'
 let q = '', flt = 'all'
 const FL = { all: ['Wszystkie', () => true], bad: ['Groźne', i => i.verdict === 'attack' || i.verdict === 'watch'], unk: ['Nieznane', i => !i.name && !i.private], in: ['Zalogowani', i => i.login_ok > 0], lan: ['Lokalne', i => i.private], mine: ['Oznaczone', i => i.labelled] }
 async function viewIPs(ok) {
-  const [all, book] = await Promise.all([api('ips?h=' + hrs), api('addresses')])
+  const [all, book, dev] = await Promise.all([api('ips?h=' + hrs), api('addresses'), api('devices')])
   if (!ok()) return
   const body = h('section', { class: 'panel' })
   const paint = () => {
@@ -268,12 +268,27 @@ async function viewIPs(ok) {
     h('div', { class: 'filters' }, h('input', { type: 'search', placeholder: 'Adres, nazwa, kraj lub operator', 'aria-label': 'Szukaj', value: q, oninput: e => { q = e.target.value; paint() } }),
       h('div', { class: 'seg' }, Object.entries(FL).map(([k, [n]]) => h('button', { 'aria-pressed': String(flt === k), onclick: e => { flt = k; for (const b of e.target.parentNode.children) b.setAttribute('aria-pressed', String(b === e.target)); paint() } }, n)))),
     body,
+    devicePanel(dev),
     h('section', { style: 'margin-top:28px' }, h('h2', {}, 'Moja książka adresowa'), h('p', { class: 'soft', style: 'margin:6px 0 14px' }, 'Pojedynczy adres albo cała sieć, np. 192.168.1.0/24.'),
       h('div', { class: 'two', style: 'margin:0;align-items:start' }, h('div', { class: 'panel' }, book.length ? table([
         { t: 'Nazwa', f: a => h('span', { class: 'cellname' }, h('b', {}, a.name || a.ip), h('small', {}, a.name ? a.ip : '')) }, { t: 'Grupa', f: a => a.group }, { t: 'Ocena', f: a => ratingOf(a) ? vlabel(ratingOf(a)) : 'Automatyczna' },
         { t: '', f: a => admin() && h('button', { class: 'btn plain', 'aria-label': 'Usuń ' + (a.name || a.ip), onclick: guard(async () => { await api('addresses?ip=' + encodeURIComponent(a.ip), { method: 'DELETE' }); toast('Usunięto: ' + (a.name || a.ip)); go(false) }) }, 'Usuń') }
       ], book) : empty('Pusto. Dodaj swoją sieć domową, telefon i pracę, a Portier przestanie o nie pytać.')), admin() ? h('div', { class: 'panel pad' }, addrForm({ trusted: true }, true)) : '')))
   onLive = null
+}
+const devName = d => d.custom || d.name || (d.vendor ? 'Urządzenie ' + d.vendor : 'Nieznane urządzenie')
+function devicePanel({ devices: l, learning }) {
+  const fresh = l.filter(d => !d.known).length
+  const save = (d, name) => guard(async () => { await api('devices', { method: 'PUT', body: JSON.stringify({ mac: d.mac, name }) }); toast('Zapisano: ' + (name || devName(d))); go(false) })()
+  const rename = d => { const n = prompt('Jak nazwać to urządzenie?', d.custom || d.name); if (n !== null) save(d, n) }
+  return h('section', { style: 'margin-top:28px', id: 'urzadzenia' }, h('h2', {}, 'Urządzenia w sieci'),
+    h('p', { class: 'soft', style: 'margin:6px 0 14px' }, learning ? `Zapamiętuję Twoje urządzenia do ${new Date(learning).toLocaleString('pl-PL', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}. Potem każde nowe wywoła powiadomienie.` : fresh ? 'Potwierdź urządzenia, które znasz.' : 'Wszystkie są znane. O nowym dostaniesz powiadomienie.'),
+    h('div', { class: 'panel' }, l.length ? table([
+      { t: 'Urządzenie', f: d => h('span', { class: 'cellname' }, h('b', {}, devName(d)), h('small', { class: 'num' }, [d.ip, d.mac].filter(Boolean).join(' · '))) },
+      { t: 'Stan', f: d => d.known ? 'Znane' : h('b', { class: 'v' }, mark('watch'), 'Nowe') }, { t: 'Producent', f: d => d.vendor || (d.random ? 'Ukryty adres' : 'Nieznany') }, { t: 'Połączenie', f: d => [d.how, d.guest ? 'gość' : ''].filter(Boolean).join(', ') },
+      { t: 'Pierwszy raz', l: 'od', f: d => when(d.first) }, { t: 'Ostatnio', f: d => when(d.last) },
+      { t: '', f: d => admin() && h('span', { class: 'rowacts' }, d.known ? '' : h('button', { class: 'btn', onclick: () => save(d, d.custom) }, 'Znam je'), h('button', { class: 'btn plain', onclick: () => rename(d) }, 'Nazwij'), h('button', { class: 'btn plain', 'aria-label': 'Zapomnij ' + devName(d), onclick: guard(async () => { await api('devices?mac=' + encodeURIComponent(d.mac), { method: 'DELETE' }); go(false) }) }, 'Zapomnij')) }
+    ], l) : empty('Lista wypełni się, gdy podłączysz UniFi (UNIFI_URL i UNIFI_KEY) albo agenta na Linuksie.')))
 }
 const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
 const ratingOf = a => a.trusted ? 'known' : a.rating || ''

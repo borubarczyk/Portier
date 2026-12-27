@@ -68,7 +68,7 @@ func runAgent() error {
 	sys := newSystem(a)
 	meter := NewMeter()
 	go meter.run()
-	var lastScan, lastConn time.Time
+	var lastScan, lastConn, lastNeigh time.Time
 	bad := 0
 	for {
 		if time.Since(lastScan) > time.Minute {
@@ -88,6 +88,9 @@ func runAgent() error {
 			}
 			meter.setOwn(p.IPs)
 			p.Net = meter.sample(time.Now())
+			if time.Since(lastNeigh) > 30*time.Second {
+				p.Neigh, lastNeigh = neighbours(), time.Now()
+			}
 			lastConn = time.Now()
 		}
 		if len(p.Batches) > 0 || p.HasConn || p.Net != nil {
