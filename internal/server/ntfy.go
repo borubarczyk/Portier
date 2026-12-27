@@ -145,7 +145,7 @@ func (n *Ntfy) send(c ntfyConfig, add url.Values, body []byte) error {
 	}
 	rs, err := n.http.Do(rq)
 	if err != nil {
-		return errors.New("ntfy nie odpowiada pod tym adresem")
+		return netReason("ntfy", err)
 	}
 	defer rs.Body.Close()
 	switch {

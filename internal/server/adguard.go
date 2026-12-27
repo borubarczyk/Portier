@@ -70,11 +70,11 @@ func (a *AdGuard) get(ctx context.Context, path string, out any) error {
 	rq.SetBasicAuth(a.user, a.pass)
 	rs, err := a.http.Do(rq)
 	if err != nil {
-		return errors.New("AdGuard nie odpowiada")
+		return netReason("AdGuard", err)
 	}
 	defer rs.Body.Close()
 	if rs.StatusCode == 401 || rs.StatusCode == 403 {
-		return errors.New("AdGuard odrzucił login lub hasło")
+		return a.authReason(ctx, rs)
 	}
 	if rs.StatusCode == 404 {
 		return errors.New("pod tym adresem nie ma AdGuard Home")
@@ -83,7 +83,7 @@ func (a *AdGuard) get(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("AdGuard odpowiedział %s", rs.Status)
 	}
 	if json.NewDecoder(io.LimitReader(rs.Body, 32<<20)).Decode(out) != nil {
-		return errors.New("AdGuard zwrócił coś, czego nie rozumiem")
+		return errors.New("pod tym adresem odpowiada zwykła strona, a nie AdGuard Home.\nPewnie proxy pokazuje własne logowanie albo to inna usługa. Wpisz bezpośredni adres AdGuarda, np. http://192.168.1.5:3000")
 	}
 	return nil
 }
@@ -239,10 +239,11 @@ func (a *AdGuard) run(ctx context.Context, st *Store) {
 		if ctx.Err() != nil {
 			return
 		}
+		pause := adGuardPause(err)
 		msg := "działa"
 		stat.Lines, stat.Known, stat.Events = stat.Lines+len(list), stat.Known+len(list), stat.Events+len(list)
 		if err != nil {
-			msg = err.Error()
+			msg, _, _ = strings.Cut(err.Error(), "\n")
 			stat.Sample = titleCase(msg)
 		} else {
 			stat.Sample = ""
@@ -262,7 +263,7 @@ func (a *AdGuard) run(ctx context.Context, st *Store) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(pause):
 		}
 	}
 }

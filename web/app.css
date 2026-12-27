@@ -340,6 +340,7 @@ details>summary{cursor:pointer}
 .sizes b,.sizes small{text-align:right;font-weight:600}.sizes small{font-weight:400}
 .pad .acts+p,.pad p+.acts,.pad .tbl{margin-top:12px}
 .pad .tbl{margin-inline:-18px}
+.err{white-space:pre-line}
 .note,.err{border-radius:8px;padding:10px 12px}
 .note{background:color-mix(in srgb,var(--watch) 16%,var(--surface));margin-bottom:12px}
 .err{background:color-mix(in srgb,var(--attack) 24%,var(--surface))}

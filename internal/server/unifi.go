@@ -49,12 +49,12 @@ func (u *unifiClient) get(ctx context.Context, path string, out any) error {
 		return errors.New("konsola ma własny certyfikat, zaznacz zgodę na niego")
 	}
 	if err != nil {
-		return errors.New("UniFi nie odpowiada pod tym adresem")
+		return netReason("UniFi", err)
 	}
 	defer rs.Body.Close()
 	switch {
 	case rs.StatusCode == 401 || rs.StatusCode == 403:
-		return errors.New("UniFi odrzuciło klucz API")
+		return errors.New("UniFi odrzuciło klucz API.\nUtwórz nowy według instrukcji wyżej i wklej go w całości. Klucz z unifi.ui.com (Site Manager) tu nie zadziała")
 	case rs.StatusCode == 404:
 		return errors.New("nie ma tu API UniFi Network (sprawdź adres konsoli i wersję UniFi)")
 	case rs.StatusCode >= 300 && rs.StatusCode < 400:
