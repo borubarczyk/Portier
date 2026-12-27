@@ -286,3 +286,4 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--raised);padding
 }
 @media (max-width:420px){.form{grid-template-columns:1fr}.brand{font-size:16px}}
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;scroll-behavior:auto!important}.arc,.ring,.beat{display:none}}
+.note{background:color-mix(in srgb,var(--watch) 16%,var(--surface));border-radius:8px;padding:10px 12px;margin-bottom:12px}

@@ -49,15 +49,16 @@ func same(a, b string) bool {
 }
 
 type Server struct {
-	st      *Store
-	book    *Book
-	auth    *Auth
-	token   string
-	demo    bool
-	home    []float64
-	ntfy    *Ntfy
-	mu      sync.Mutex
-	clients map[chan []byte]bool
+	adguards *AdGuards // nil w trybie demo
+	st       *Store
+	book     *Book
+	auth     *Auth
+	token    string
+	demo     bool
+	home     []float64
+	ntfy     *Ntfy
+	mu       sync.Mutex
+	clients  map[chan []byte]bool
 }
 
 func runServer(demo bool) error {
@@ -132,12 +133,9 @@ func runServer(demo bool) error {
 			}
 		}
 		go pollUnifi(ctx, st, book)
-		ag, err := adguards()
-		if err != nil {
+		s.adguards = NewAdGuards(ctx, st)
+		if err := s.adguards.Load(); err != nil {
 			return err
-		}
-		for _, a := range ag {
-			go a.run(ctx, st)
 		}
 		go st.watch(ctx)
 		keep, err := backupKeep()
@@ -344,6 +342,29 @@ func (s *Server) routes() http.Handler {
 	})
 	admin("DELETE /api/devices", func(r *http.Request, _ *Session) (any, error) {
 		return "ok", s.st.ForgetDevice(r.URL.Query().Get("mac"))
+	})
+	admin("GET /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		if s.adguards == nil {
+			return []agConfig{}, nil
+		}
+		return s.adguards.List(), nil
+	})
+	admin("POST /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		var c agConfig
+		if err := decode(r, &c); err != nil {
+			return nil, err
+		}
+		if s.adguards == nil {
+			return nil, errors.New("w trybie demo nie można podłączyć AdGuarda")
+		}
+		w, err := s.adguards.Save(r.Context(), c)
+		return map[string]string{"warning": w}, err
+	})
+	admin("DELETE /api/adguard", func(r *http.Request, _ *Session) (any, error) {
+		if s.adguards == nil {
+			return "ok", nil
+		}
+		return "ok", s.adguards.Delete(r.URL.Query().Get("url"))
 	})
 	admin("POST /api/tokens", func(r *http.Request, _ *Session) (any, error) {
 		var in struct{ Name string }

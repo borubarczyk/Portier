@@ -1040,3 +1040,74 @@ func TestBackupRestore(t *testing.T) {
 		t.Fatal(l)
 	}
 }
+
+func TestAdGuardPanel(t *testing.T) {
+	s := testStore(t)
+	fake := func(pass string) *httptest.Server {
+		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, p, _ := r.BasicAuth(); p != pass {
+				w.WriteHeader(403)
+				return
+			}
+			switch r.URL.Path {
+			case "/control/querylog":
+				io.WriteString(w, `{"data":[{"time":"`+time.Now().Format(time.RFC3339Nano)+`","client":"192.168.1.5","question":{"name":"a.example.com"},"answer":[],"reason":"NotFilteredNotFound"}],"oldest":""}`)
+			case "/control/querylog/config":
+				io.WriteString(w, `{"enabled":false}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}))
+		t.Cleanup(h.Close)
+		return h
+	}
+	a, b := fake("dobre"), fake("envowe")
+	t.Setenv("ADGUARD_URL", b.URL)
+	t.Setenv("ADGUARD_PASSWORD", "envowe")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	m := NewAdGuards(ctx, s)
+	if err := m.Load(); err != nil {
+		t.Fatal(err)
+	}
+	save := func(c agConfig) error { _, err := m.Save(ctx, c); return err }
+	if save(agConfig{URL: a.URL, Password: "zle"}) == nil || save(agConfig{URL: "ftp://x"}) == nil || save(agConfig{URL: b.URL, Password: "envowe"}) == nil {
+		t.Fatal("zapisano błędne ustawienia")
+	}
+	if l := m.List(); len(l) != 1 || !l[0].Env {
+		t.Fatalf("%+v", l)
+	}
+	w, err := m.Save(ctx, agConfig{URL: a.URL + "/login.html", Name: "Dom", Password: "dobre"})
+	if err != nil || !strings.Contains(w, "dziennik") {
+		t.Fatal(w, err)
+	}
+	if err := save(agConfig{URL: a.URL, Name: "Dom 2"}); err != nil { // puste hasło = bez zmian
+		t.Fatal(err)
+	}
+	for i := 0; i < 50; i++ {
+		if l := m.List(); len(l) == 2 && l[0].OK && l[1].OK {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	l := m.List()
+	raw, _ := json.Marshal(l)
+	if len(l) != 2 || !l[0].OK || !l[1].OK || strings.Contains(string(raw), "dobre") {
+		t.Fatal(string(raw))
+	}
+	m2 := NewAdGuards(ctx, s) // po restarcie wraca z bazy
+	if err := m2.Load(); err != nil || len(m2.List()) != 2 {
+		t.Fatal(err)
+	}
+	if m.Delete(b.URL) == nil {
+		t.Fatal("usunięto wpis z .env")
+	}
+	if err := m.Delete(a.URL); err != nil || len(m.List()) != 1 {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{"192.168.1.5:3000": "http://192.168.1.5:3000", " https://AG.dom.pl/ ": "https://ag.dom.pl", "http://x/#dns": "http://x", "https://x/adguard/login.html": "https://x/adguard"} {
+		if got, _, err := cleanAdGuardURL(in); got != want || err != nil {
+			t.Errorf("%q → %q %v", in, got, err)
+		}
+	}
+}

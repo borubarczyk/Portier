@@ -124,7 +124,9 @@ Zakładka „Strony” pokazuje, co serwer odpowiedział na każde żądanie (20
 
 ## AdGuard
 
-Wpisz `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env` (kilka serwerów po przecinku). Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
+W panelu otwórz „Źródła” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
+
+Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
 
 ## Ocena adresów
 

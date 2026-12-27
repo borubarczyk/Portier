@@ -42,23 +42,22 @@ CREATE INDEX IF NOT EXISTS dns_c ON dns(client,hour);`
 
 const dnsKeep = 7 * 24 * time.Hour // historia zapytań jest wrażliwa, więc krótko
 
-func adguards() (out []*AdGuard, err error) {
+// adguardEnv czyta serwery z pliku .env.
+func adguardEnv() (out []agConfig, err error) {
 	for _, raw := range strings.Split(env("ADGUARD_URL", ""), ",") {
-		if raw = strings.TrimRight(strings.TrimSpace(raw), "/"); raw == "" {
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" {
-			return nil, errors.New("ADGUARD_URL: podaj pełny adres, np. http://192.168.1.5:3000")
+		base, ui, err := cleanAdGuardURL(raw)
+		if err != nil {
+			return nil, fmt.Errorf("ADGUARD_URL: %w", err)
 		}
-		a := &AdGuard{user: env("ADGUARD_USER", ""), pass: env("ADGUARD_PASSWORD", ""), http: &http.Client{Timeout: 15 * time.Second}}
-		if u.User != nil { // osobne konto dla tego serwera: http://login:haslo@adres
-			a.user = u.User.Username()
-			a.pass, _ = u.User.Password()
-			u.User = nil
+		c := agConfig{URL: base, User: env("ADGUARD_USER", ""), Password: env("ADGUARD_PASSWORD", ""), Env: true}
+		if ui != nil { // osobne konto dla tego serwera: http://login:haslo@adres
+			c.User = ui.Username()
+			c.Password, _ = ui.Password()
 		}
-		a.base, a.name = u.String(), "AdGuard "+u.Host
-		out = append(out, a)
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -76,6 +75,9 @@ func (a *AdGuard) get(ctx context.Context, path string, out any) error {
 	defer rs.Body.Close()
 	if rs.StatusCode == 401 || rs.StatusCode == 403 {
 		return errors.New("AdGuard odrzucił login lub hasło")
+	}
+	if rs.StatusCode == 404 {
+		return errors.New("pod tym adresem nie ma AdGuard Home")
 	}
 	if rs.StatusCode != 200 {
 		return fmt.Errorf("AdGuard odpowiedział %s", rs.Status)
@@ -241,9 +243,9 @@ func (a *AdGuard) run(ctx context.Context, st *Store) {
 		stat.Lines, stat.Known, stat.Events = stat.Lines+len(list), stat.Known+len(list), stat.Events+len(list)
 		if err != nil {
 			msg = err.Error()
-			stat.Lines++
-			stat.Sample = msg
+			stat.Sample = titleCase(msg)
 		} else {
+			stat.Sample = ""
 			stat.Format, stat.Last = "AdGuard Home", time.Now().UnixMilli()
 			st.mu.Lock()
 			st.agents[a.name] = &AgentStat{Name: a.name, OS: "adguard", Last: stat.Last}

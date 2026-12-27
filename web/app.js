@@ -507,6 +507,34 @@ function addMachine(d, cmd) {
   })
   return [h('h2', { style: 'margin-bottom:12px' }, 'Dodaj maszynę'), f, out]
 }
+function adguardPanel(list) {
+  const box = h('div', {}), warn = h('p', { class: 'note', role: 'status', hidden: true })
+  const edit = c => {
+    const f = h('form', { class: 'form' },
+      h('label', { style: 'grid-column:1/-1' }, 'Adres', h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' })),
+      h('label', {}, 'Login', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
+      h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
+      h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'SRV04' })),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: !!c?.insecure }), 'Zaakceptuj własny certyfikat (HTTPS)'))
+    const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz')
+    f.append(h('div', { class: 'acts' }, go1, (c || list.length) && h('button', { class: 'btn plain', type: 'button', onclick: () => box.replaceChildren(addBtn()) }, 'Anuluj')))
+    f.onsubmit = guard(async e => {
+      e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = 'Sprawdzam połączenie'
+      try {
+        const { warning } = await post('adguard', { url: v.get('url'), user: v.get('user'), password: v.get('password'), name: v.get('name'), insecure: v.has('insecure') })
+        agNote = warning; toast('AdGuard podłączony'); setTimeout(() => view === 'zrodla' && go(false), 1500)
+      } finally { go1.disabled = false; go1.textContent = 'Sprawdź i zapisz' }
+    })
+    box.replaceChildren(f); f.querySelector(c ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
+  }
+  const addBtn = () => h('button', { class: 'btn', onclick: () => edit() }, 'Dodaj AdGuard')
+  if (agNote) { warn.textContent = agNote; warn.hidden = false; agNote = '' }
+  box.append(addBtn())
+  return [h('h2', {}, 'AdGuard'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy stron zamiast adresów i kto o co pytał. Użyj tego samego loginu i hasła, co do panelu AdGuarda.'), warn,
+    list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, c.name || c.url.replace(/^https?:\/\//, ''), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, [c.name && c.url, c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
+      c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); go(false) }) }, 'Odłącz'))))) : '', box]
+}
+let agNote = ''
 function tokenPanel(d) {
   const old = d.agents.filter(a => a.shared).map(a => a.name)
   return [h('h2', {}, 'Tokeny maszyn'), d.tokens.length ? h('ul', { class: 'kv', style: 'margin:12px 0' }, d.tokens.map(t => h('li', { style: 'align-items:center' }, h('span', {}, t.name, h('small', { class: 'soft', style: 'display:block;font-weight:400' }, t.last ? 'używany ' + when(t.last) : 'jeszcze nieużyty')),
@@ -545,7 +573,7 @@ function tilePanel(cmd) {
   return [h('h2', {}, 'Kafelek na stronę domową'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Stan Portiera obok reszty usług, dla strony zbudowanej na Homepage.'), h('button', { class: 'btn', onclick: show }, 'Pokaż konfigurację'), out]
 }
 async function viewSources(ok) {
-  const d = await api('sources')
+  const [d, ags] = await Promise.all([api('sources'), admin() ? api('adguard') : []])
   if (!ok()) return
   const url = location.origin, now = Date.now()
   const cmd = (t, c, note) => h('div', { class: 'copy' }, h('h2', {}, t), h('p', { class: 'soft' }, note), h('pre', {}, c),
@@ -563,7 +591,7 @@ async function viewSources(ok) {
       h('section', { class: 'panel pad' }, addMachine(d, cmd)),
       h('section', { class: 'panel pad' }, tokenPanel(d)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'), h('li', {}, `Chcesz widzieć ruch całej sieci? Włącz NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging: adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`))),
-      h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz AdGuard'), h('p', { class: 'soft', style: 'margin-top:10px' }, 'Wpisz ADGUARD_URL, ADGUARD_USER i ADGUARD_PASSWORD w pliku .env. Kilka serwerów rozdziel przecinkiem. Zobaczysz nazwy stron zamiast adresów i kto o co pytał.')),
+      h('section', { class: 'panel pad' }, adguardPanel(ags)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Kopia zapasowa'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj plik w bezpiecznym miejscu, bo zawiera dane do logowania.'), h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią'))),
       h('section', { class: 'panel pad' }, tilePanel(cmd))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
