@@ -5,7 +5,7 @@ Dane i grafika:
 - Geolokalizacja: DB-IP Lite (https://db-ip.com), CC BY 4.0
 - Mapa świata: Natural Earth, domena publiczna
 - Krój pisma: Archivo, SIL Open Font License 1.1
-- Producenci urządzeń: rejestr IEEE przez oui-data, BSD (assets/LICENSE-oui-data.txt)
+- Producenci urządzeń: rejestr IEEE przez oui-data, BSD (internal/server/data/LICENSE-oui-data.txt)
 
 ==============================================================================
 Go (biblioteka standardowa) (LICENSE)

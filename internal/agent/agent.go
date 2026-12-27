@@ -1,0 +1,400 @@
+package agent
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"portier/internal/proto"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Agent czyta logi na swojej maszynie i wysyła je do serwera. Niczego nie zmienia.
+type Agent struct {
+	name, url, token string
+	root             string // np. /host, gdy agent działa w kontenerze
+	stateFile        string
+	backfill         int64
+	tails            map[string]*tail
+	state            map[string]int64
+	cursors          map[string]string
+	skip             *regexp.Regexp
+	http             *http.Client
+	containers       map[string]string // id → nazwa
+	off              map[string]bool   // źródła wyłączone w panelu
+}
+
+type source struct{ kind, name, image, path string }
+
+type tail struct {
+	src  source
+	f    *os.File
+	off  int64
+	next int64
+}
+
+// Run czyta logi i połączenia tej maszyny i wysyła je do serwera.
+func Run() error {
+	host, _ := os.Hostname()
+	a := &Agent{name: proto.Env("PORTIER_NAME", host), url: strings.TrimRight(proto.Env("PORTIER_URL", ""), "/"), token: proto.Env("PORTIER_TOKEN", ""),
+		root: strings.TrimRight(proto.Env("PORTIER_ROOT", ""), "/"), stateFile: proto.Env("PORTIER_STATE", defaultState()),
+		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, off: map[string]bool{},
+		http: &http.Client{Timeout: 30 * time.Second}}
+	if a.url == "" || a.token == "" {
+		return errors.New("ustaw PORTIER_URL i PORTIER_TOKEN")
+	}
+	mb, err := strconv.Atoi(proto.Env("PORTIER_BACKFILL_MB", "20"))
+	if err != nil {
+		return fmt.Errorf("PORTIER_BACKFILL_MB: %w", err)
+	}
+	a.backfill = int64(mb) << 20
+	if x := proto.Env("PORTIER_SKIP", ""); x != "" {
+		if a.skip, err = regexp.Compile("(?i)" + x); err != nil {
+			return fmt.Errorf("PORTIER_SKIP: %w", err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(a.stateFile), 0o700); err != nil {
+		return err
+	}
+	a.load()
+	log.Printf("Agent %s wysyła do %s", a.name, a.url)
+	sys := newSystem(a)
+	meter := NewMeter()
+	go meter.run()
+	var lastScan, lastConn, lastNeigh time.Time
+	bad := 0
+	for {
+		if time.Since(lastScan) > time.Minute {
+			a.discover()
+			lastScan = time.Now()
+		}
+		_, tz := time.Now().Zone()
+		p := &proto.Payload{Agent: a.name, OS: osName, TZ: tz, IPs: localIPs(), Version: proto.Version}
+		more := a.collect(p)
+		sysBatches, commitSys, sysMore := sys.logs()
+		p.Batches = append(p.Batches, sysBatches...)
+		if time.Since(lastConn) >= 3*time.Second {
+			if c, err := sys.conns(); err == nil {
+				p.Conns, p.HasConn = c, true
+			} else if bad == 0 {
+				log.Println("połączenia:", err)
+			}
+			meter.setOwn(p.IPs)
+			p.Net = meter.sample(time.Now())
+			if time.Since(lastNeigh) > 30*time.Second {
+				p.Neigh, lastNeigh = neighbours(), time.Now()
+			}
+			lastConn = time.Now()
+		}
+		if len(p.Batches) > 0 || p.HasConn || p.Net != nil {
+			if err := a.send(p); err != nil {
+				if bad++; bad == 1 || bad%60 == 0 {
+					log.Println("Nie mogę wysłać, ponawiam:", err)
+				}
+				time.Sleep(time.Duration(min(bad, 30)) * time.Second)
+				continue // pozycje w plikach bez zmian, nic nie zginie
+			}
+			if bad > 0 {
+				log.Println("Połączenie z serwerem wróciło")
+			}
+			bad = 0
+			if len(p.Batches) > 0 {
+				commitSys()
+				for _, t := range a.tails {
+					t.off = t.next
+				}
+				a.save()
+			}
+			a.dropSkipped()
+		}
+		if !more && !sysMore {
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func (a *Agent) send(p *proto.Payload) error {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	rq, err := http.NewRequest("POST", a.url+"/api/ingest", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	rq.Header.Set("Authorization", "Bearer "+a.token)
+	rq.Header.Set("Content-Type", "application/json")
+	rs, err := a.http.Do(rq)
+	if err != nil {
+		return err
+	}
+	defer rs.Body.Close()
+	io.Copy(io.Discard, rs.Body)
+	if rs.StatusCode == 401 {
+		return errors.New("zły token")
+	}
+	if rs.StatusCode != 204 {
+		return errors.New(rs.Status)
+	}
+	if h := rs.Header.Get("X-Portier-Skip"); h != "" {
+		a.applySkip(proto.ParseSkipHeader(h))
+	}
+	return nil
+}
+
+// applySkip przestaje czytać źródła wyłączone w panelu. Pozycja w pliku
+// zostaje, więc po włączeniu czytanie ruszy od tego miejsca.
+func (a *Agent) applySkip(names []string) {
+	off := map[string]bool{}
+	for _, n := range names {
+		off[n] = true
+	}
+	a.off = off
+}
+
+func (a *Agent) dropSkipped() {
+	for k, t := range a.tails {
+		if a.off[t.src.name] {
+			log.Printf("Pomijam: %s", t.src.name)
+			t.f.Close()
+			delete(a.tails, k)
+		}
+	}
+}
+
+type savedState struct {
+	Files   map[string]int64  `json:"files"`
+	Cursors map[string]string `json:"cursors"`
+}
+
+func (a *Agent) load() {
+	b, err := os.ReadFile(a.stateFile)
+	if err != nil {
+		return
+	}
+	var s savedState
+	if json.Unmarshal(b, &s) == nil {
+		for k, v := range s.Files {
+			a.state[k] = v
+		}
+		for k, v := range s.Cursors {
+			a.cursors[k] = v
+		}
+	}
+}
+
+func (a *Agent) save() {
+	for k, t := range a.tails {
+		a.state[k] = t.off
+	}
+	b, _ := json.Marshal(savedState{a.state, a.cursors})
+	tmp := a.stateFile + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err == nil {
+		err = os.Rename(tmp, a.stateFile)
+		if err != nil {
+			log.Println("stan:", err)
+		}
+	} else {
+		log.Println("stan:", err)
+	}
+}
+
+func (a *Agent) add(s source) {
+	if _, ok := a.tails[s.path]; ok {
+		return
+	}
+	if a.skip != nil && (a.skip.MatchString(s.name) || a.skip.MatchString(s.path)) {
+		return
+	}
+	if a.off[s.name] {
+		return
+	}
+	f, err := os.Open(s.path)
+	if err != nil {
+		return
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return
+	}
+	for _, t := range a.tails { // ten sam plik widoczny dwiema ścieżkami
+		if o, err := t.f.Stat(); err == nil && os.SameFile(o, st) {
+			f.Close()
+			return
+		}
+	}
+	off, known := a.state[s.path]
+	if !known {
+		off = max(0, st.Size()-a.backfill)
+	}
+	a.tails[s.path] = &tail{src: s, f: f, off: off, next: off}
+	log.Printf("Źródło: %s (%s)", s.name, s.path)
+}
+
+// discover sam znajduje logi: systemowe, kontenerów i serwerów WWW.
+func (a *Agent) discover() {
+	for k, t := range a.tails {
+		if _, err := os.Stat(k); err != nil { // plik zniknął, np. usunięty kontener
+			t.f.Close()
+			delete(a.tails, k)
+			delete(a.state, k)
+		}
+	}
+	for _, p := range strings.Split(proto.Env("PORTIER_FILES", ""), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			a.glob("file", "", a.root+p)
+		}
+	}
+	a.discoverSystem()
+	a.discoverDocker()
+}
+
+func (a *Agent) glob(kind, name, pat string) {
+	m, _ := filepath.Glob(pat)
+	sort.Strings(m)
+	for _, p := range m {
+		n := name
+		if n == "" {
+			n = strings.TrimPrefix(p, a.root)
+		}
+		a.add(source{kind: kind, name: n, path: p})
+	}
+}
+
+func (a *Agent) discoverDocker() {
+	dir := a.root + proto.Env("PORTIER_DOCKER", "/var/lib/docker")
+	cfgs, _ := filepath.Glob(dir + "/containers/*/config.v2.json")
+	for _, c := range cfgs {
+		b, err := os.ReadFile(c)
+		if err != nil {
+			continue
+		}
+		var d struct {
+			ID     string
+			Name   string
+			State  struct{ Running bool }
+			Config struct{ Image string }
+			Mounts map[string]struct{ Source string } `json:"MountPoints"`
+		}
+		if json.Unmarshal(b, &d) != nil {
+			continue
+		}
+		name := strings.TrimPrefix(d.Name, "/")
+		a.containers[d.ID] = name
+		if !d.State.Running || strings.Contains(name, "portier") {
+			continue
+		}
+		a.add(source{kind: "container", name: "Kontener " + name, image: d.Config.Image, path: filepath.Dir(c) + "/" + d.ID + "-json.log"})
+		for _, m := range d.Mounts {
+			if m.Source == "" || m.Source == "/" || strings.HasPrefix(m.Source, "/var/run") || strings.HasPrefix(m.Source, "/proc") {
+				continue
+			}
+			for _, sub := range []string{"/*access*.log", "/logs/*access*.log", "/log/*access*.log", "/nginx/*access*.log", "/log/nginx/*access*.log", "/nextcloud.log", "/data/nextcloud.log"} {
+				ms, _ := filepath.Glob(a.root + m.Source + sub)
+				for _, p := range ms {
+					a.add(source{kind: "file", name: "Logi " + name, path: p})
+				}
+			}
+		}
+	}
+}
+
+var ReWorth = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){3,7}`) // co najmniej 3 dwukropki, bo godzina ma dwa
+
+// collect czyta nowe linie. Pozycję przesuwamy dopiero po potwierdzeniu serwera.
+func (a *Agent) collect(p *proto.Payload) (more bool) {
+	total := 0
+	for k, t := range a.tails {
+		t.next = t.off
+		if total > 4<<20 {
+			more = true
+			continue
+		}
+		st, err := t.f.Stat()
+		if err != nil {
+			continue
+		}
+		if st.Size() < t.off { // plik skrócony w miejscu
+			t.off, t.next = 0, 0
+		}
+		if st.Size() == t.off {
+			if now, err := os.Stat(k); err == nil && !os.SameFile(now, st) { // rotacja
+				if f, err := os.Open(k); err == nil {
+					t.f.Close()
+					t.f, t.off, t.next = f, 0, 0
+				}
+			}
+			continue
+		}
+		buf := make([]byte, min(1<<20, st.Size()-t.off))
+		n, err := t.f.ReadAt(buf, t.off)
+		if n == 0 && err != nil {
+			continue
+		}
+		buf = buf[:n]
+		end := bytes.LastIndexByte(buf, '\n') + 1
+		if end == 0 {
+			if n == 1<<20 { // absurdalnie długa linia
+				t.next = t.off + int64(n)
+				more = true
+			}
+			continue
+		}
+		t.next = t.off + int64(end)
+		if t.next < st.Size() && n == 1<<20 {
+			more = true
+		}
+		total += end
+		b := proto.Batch{Source: t.src.kind, Name: t.src.name, Image: t.src.image}
+		for _, s := range strings.Split(string(buf[:end-1]), "\n") {
+			ln := proto.Line{S: s}
+			if t.src.kind == "container" {
+				var d struct {
+					Log  string    `json:"log"`
+					Time time.Time `json:"time"`
+				}
+				if json.Unmarshal([]byte(s), &d) == nil && d.Log != "" {
+					ln = proto.Line{T: d.Time.UnixMilli(), S: d.Log}
+				}
+				if !ReWorth.MatchString(ln.S) { // bez adresu nie ma o czym mówić
+					continue
+				}
+			}
+			b.Lines = append(b.Lines, ln)
+		}
+		if len(b.Lines) > 0 {
+			p.Batches = append(p.Batches, b)
+		} else {
+			t.off = t.next
+		}
+	}
+	return more
+}
+
+func localIPs() []string {
+	var out []string
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || strings.HasPrefix(i.Name, "docker") || strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "veth") {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLinkLocalUnicast() {
+				out = append(out, n.IP.String())
+			}
+		}
+	}
+	return out
+}

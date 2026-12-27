@@ -192,6 +192,18 @@ Testy: `go test ./...`
 
 Dane geolokalizacyjne: [DB-IP](https://db-ip.com) (CC BY 4.0). Mapa: Natural Earth. Krój pisma: Archivo (OFL). Producenci urządzeń: IEEE przez oui-data (BSD-2-Clause).
 
+## Układ katalogów
+
+| Katalog | Co zawiera |
+|---|---|
+| `cmd/portier` | start programu |
+| `internal/server` | serwer: rozpoznawanie logów, ocena, baza, API |
+| `internal/agent` | agent na Linuksa i Windows |
+| `internal/proto` | to, co agent i serwer mają wspólne |
+| `web` | panel |
+| `install` | instalatory agenta i aktualizator |
+| `docs` | zrzuty ekranu |
+
 ## Licencja
 
 © 2026 borubarczyk. Wszelkie prawa zastrzeżone. Z programu można korzystać tylko za wyraźną zgodą autora, szczegóły w pliku [LICENSE](LICENSE). Cudze biblioteki i dane mają własne licencje: [web/licencje.txt](web/licencje.txt).
