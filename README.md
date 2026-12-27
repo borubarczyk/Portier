@@ -166,6 +166,18 @@ W panelu otwórz „Ustawienia” → „Integracje” → „Dodaj AdGuard” i
 
 Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
 
+## Blokowanie adresów (CrowdSec)
+
+Jeśli masz CrowdSec, zablokujesz adres przyciskiem w jego szczegółach: na 1, 7 lub 30 dni. Portier dopisuje tylko decyzję, a ruch zatrzymuje **bouncer** CrowdSec; bez niego blokada nic nie zmienia. Portier sam nikogo nie blokuje.
+
+1. Otwórz „Ustawienia” → „Integracje” → „CrowdSec” i skopiuj gotowe polecenie `docker exec crowdsec cscli machines add …`. Uruchom je na serwerze z CrowdSec.
+2. Kliknij „Sprawdź i zapisz”. Hasło jest już wpisane, a adresu Portier poszuka sam. Gdy CrowdSec działa w innej sieci Dockera, instrukcja obok formularza pokaże, jak je połączyć.
+
+- **Lista blokad:** „Adresy” → „Blokady”. Są tam też decyzje samego CrowdSec. Wspólnej listy społeczności nie pokazuje, bo jest ogromna, ale w szczegółach adresu widać, czy na niej jest.
+- **Czego nie zablokujesz:** adresów lokalnych, swoich maszyn, adresów oznaczonych jako znane oraz tych, z których ktoś właśnie korzysta z panelu. W IPv6 blokada obejmuje sieć /64, czyli zwykle jednego abonenta.
+- **Proxy przed Portierem** musi przekazywać `X-Forwarded-For` lub `X-Real-IP`, inaczej Portier nie rozpozna Twojego adresu. Nginx Proxy Manager robi to sam.
+- **Ślad:** kto, kiedy i co zablokował lub odblokował, zostaje na stałe w szczegółach adresu.
+
 ## Ocena adresów
 
 - **Automatyczna:** wynika z zachowania i z czasem słabnie. Po każdych 3 dniach spokoju (`PORTIER_FADE`) podejrzenia tracą połowę wagi.

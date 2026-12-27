@@ -6,6 +6,7 @@ import { certPanel } from './certs.js'
 import { makeMap } from './map.js'
 import { makeGraph } from './graph.js'
 import { lanes, sankey, speed } from './charts.js'
+import { blockMark, blocksLink, blocksView, loadMarks } from './blocks.js'
 
 const nothing = () => active() ? empty('Nic nie pasuje do ustawionych filtrów w tym okresie.', btn('Wyczyść filtry', () => { F.q = ''; F.terms = []; commit() })) : empty('W tym okresie nic się nie wydarzyło. Wybierz dłuższy okres u góry.')
 const evName = e => e.name || e.ip || e.user || e.agent
@@ -98,15 +99,18 @@ export async function timeline(ok) {
 }
 
 /* ---------- Adresy ---------- */
-export async function addresses(ok) {
+export async function addresses(ok, sub) {
+  if (sub === 'blokady' && admin()) return blocksView(ok)
   const l = await api('ips?' + params())
   if (!ok()) return
   l.sort((a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.last - a.last)
-  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
+  const blk = blocksLink()
+  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
     l.length ? table('ips', [
-      { t: 'Adres', s: i => i.name || i.ip, f: addrCell }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => i.geo.org },
+      { t: 'Adres', s: i => i.name || i.ip, f: i => [addrCell(i), blockMark(i.ip)] }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => i.geo.org },
       { t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
     ], l, i => openIP(i.ip)) : nothing()))
+  if (admin()) loadMarks(blk)
   return null
 }
 

@@ -18,9 +18,9 @@ import (
 
 // Kopia to plik ZIP z bazą i książką adresową. „Ustawienia” są małe i mają
 // wszystko, czego nie da się odtworzyć: konta, tokeny, urządzenia, oceny.
-var settingsTables = []string{"kv", "users", "agent_tokens", "devices", "adguards", "certs", "ports", "port_agents"}
+var settingsTables = []string{"kv", "users", "agent_tokens", "devices", "adguards", "certs", "ports", "port_agents", "block_log"}
 
-const allSchemas = schema + netSchema + dnsSchema + devSchema + tokenSchema + adguardSchema + connSchema + certSchema + portSchema
+const allSchemas = schema + netSchema + dnsSchema + devSchema + tokenSchema + adguardSchema + connSchema + certSchema + portSchema + csSchema
 
 var reBackup = regexp.MustCompile(`^portier-\d{4}-\d{2}-\d{2}\.zip$`)
 

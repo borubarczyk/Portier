@@ -190,6 +190,9 @@ func (a *Auth) session(r *http.Request) *Session {
 	if a.db.QueryRow(`SELECT name,role,sso,setup FROM sessions WHERE id=? AND exp>?`, s.key, time.Now().UnixMilli()).Scan(&s.Name, &s.Role, &s.SSO, &s.Setup) != nil {
 		return nil
 	}
+	if !s.Setup { // samo hasło bez MFA to jeszcze nie „swój”
+		noteOwn(a.db, "s|"+s.key, requestAddrs(r))
+	}
 	return s
 }
 
