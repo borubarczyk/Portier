@@ -63,9 +63,10 @@ type SourceStat struct {
 }
 
 type AgentStat struct {
-	Name string `json:"name"`
-	OS   string `json:"os"`
-	Last int64  `json:"last"`
+	Name   string `json:"name"`
+	OS     string `json:"os"`
+	Last   int64  `json:"last"`
+	Shared bool   `json:"shared,omitempty"` // używa wspólnego tokenu
 }
 
 type OpenConn struct {
@@ -114,7 +115,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + netSchema + dnsSchema + devSchema); err != nil {
+	if _, err := db.Exec(allSchemas); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
@@ -258,7 +259,7 @@ func (s *Store) Ingest(p *Payload) error {
 	for _, ip := range p.IPs {
 		s.book.SetAuto(ip, p.Agent)
 	}
-	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli()}
+	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.shared}
 
 	type res struct {
 		stat   *SourceStat

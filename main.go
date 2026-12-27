@@ -21,13 +21,18 @@ func main() {
 		err = runServer(true)
 	case "agent":
 		err = runAgent()
+	case "restore":
+		if len(os.Args) != 3 {
+			log.Fatal("Użycie: portier restore KOPIA.zip (przy zatrzymanym serwerze)")
+		}
+		err = restore(os.Args[2])
 	case "reset":
 		if len(os.Args) != 3 {
 			log.Fatal("Użycie: portier reset LOGIN")
 		}
 		err = resetAccount(os.Args[2])
 	default:
-		fmt.Println("Użycie: portier server | agent | demo | reset LOGIN")
+		fmt.Println("Użycie: portier server | agent | demo | reset LOGIN | restore KOPIA.zip")
 		os.Exit(2)
 	}
 	if err != nil {

@@ -492,6 +492,58 @@ async function viewConns(ok) {
   onLive = null
 }
 
+function addMachine(d, cmd) {
+  const url = location.origin, out = h('div', {})
+  const f = h('form', { class: 'form' }, h('label', {}, 'Nazwa maszyny', h('input', { type: 'text', name: 'name', required: true, maxlength: 60, pattern: '[A-Za-z0-9][A-Za-z0-9._\\-]*', title: 'Litery bez polskich znaków, cyfry oraz . _ -', placeholder: 'SRV02', autocapitalize: 'off', autocomplete: 'off' })),
+    h('label', {}, 'System', h('select', { name: 'os' }, h('option', { value: 'l' }, 'Linux'), h('option', { value: 'w' }, 'Windows Server'), h('option', { value: 'd' }, 'Docker (plik .env)'))), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Utwórz polecenie')))
+  f.onsubmit = guard(async e => {
+    e.preventDefault()
+    const v = new FormData(f), n = v.get('name').trim()
+    if (d.tokens.some(t => t.name.toLowerCase() === n.toLowerCase()) && !confirm(`${n} ma już token. Nowy unieważni poprzedni. Utworzyć?`)) return
+    const { token, name } = await post('tokens', { name: n })
+    out.replaceChildren(v.get('os') === 'l' ? cmd('Uruchom na ' + name, `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${token} ${name}`, 'Polecenie widać tylko teraz. Agent sam znajdzie SSH, nginx, kontenery i połączenia.')
+      : v.get('os') === 'w' ? cmd('Uruchom na ' + name, `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${token} -Name ${name}`, 'Polecenie widać tylko teraz. Uruchom w PowerShellu jako administrator.')
+        : cmd('Wpisz do .env na ' + name, `PORTIER_AGENT_TOKEN=${token}\nPORTIER_NAME=${name}`, 'Token widać tylko teraz. Potem uruchom: docker compose up -d'))
+  })
+  return [h('h2', { style: 'margin-bottom:12px' }, 'Dodaj maszynę'), f, out]
+}
+function tokenPanel(d) {
+  const old = d.agents.filter(a => a.shared).map(a => a.name)
+  return [h('h2', {}, 'Tokeny maszyn'), d.tokens.length ? h('ul', { class: 'kv', style: 'margin:12px 0' }, d.tokens.map(t => h('li', { style: 'align-items:center' }, h('span', {}, t.name, h('small', { class: 'soft', style: 'display:block;font-weight:400' }, t.last ? 'używany ' + when(t.last) : 'jeszcze nieużyty')),
+    h('button', { class: 'btn plain', onclick: guard(async () => { if (!confirm(`Odebrać token maszynie ${t.name}? Przestanie wysyłać dane.`)) return; await api('tokens?name=' + encodeURIComponent(t.name), { method: 'DELETE' }); go(false) }) }, 'Odbierz')))) : h('p', { class: 'soft', style: 'margin:10px 0' }, 'Żadna maszyna nie ma jeszcze własnego tokenu.'),
+  h('p', { class: 'soft', style: 'margin:10px 0' }, !d.shared ? 'Wspólny token jest wyłączony.' : old.length ? `Wspólnego tokenu używają jeszcze: ${old.join(', ')}. Daj im własne, potem go wyłącz.` : 'Wspólny token działa, ale nikt go nie używa. Możesz go wyłączyć.'),
+  h('button', { class: 'btn', onclick: guard(async () => { if (d.shared && old.length && !confirm(`Te maszyny przestaną wysyłać dane: ${old.join(', ')}. Wyłączyć?`)) return; await post('shared', { on: !d.shared }); go(false) }) }, d.shared ? 'Wyłącz wspólny token' : 'Włącz wspólny token')]
+}
+function tilePanel(cmd) {
+  const out = h('div', {}), url = location.origin
+  const show = guard(async () => {
+    const { key } = await api('tile')
+    out.replaceChildren(cmd('Wklej do services.yaml', `- Portier:
+    icon: ${url}/icon.svg
+    href: ${url}
+    description: Kto i po co się łączy
+    widget:
+      type: customapi
+      url: ${url}/api/status
+      refreshInterval: 30000
+      headers:
+        Authorization: Bearer ${key}
+      mappings:
+        - field: stan
+          label: Stan
+        - field: sprawy
+          label: Do sprawdzenia
+          format: number
+        - field: atakuje
+          label: Atakuje
+          format: number
+        - field: zalogowani
+          label: Logowania
+          format: number`, 'Klucz pokazuje tylko te liczby. Nie da się nim wejść do panelu.'),
+      h('button', { class: 'btn plain', style: 'margin-top:8px', onclick: guard(async () => { await post('tile'); toast('Nowy klucz, stary już nie działa'); show() }) }, 'Zmień klucz'))
+  })
+  return [h('h2', {}, 'Kafelek na stronę domową'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Stan Portiera obok reszty usług, dla strony zbudowanej na Homepage.'), h('button', { class: 'btn', onclick: show }, 'Pokaż konfigurację'), out]
+}
 async function viewSources(ok) {
   const d = await api('sources')
   if (!ok()) return
@@ -508,11 +560,13 @@ async function viewSources(ok) {
       { t: 'Nierozpoznane', f: x => x.lines > x.known ? h('details', {}, h('summary', {}, nf.format(x.lines - x.known) + ', pokaż przykład'), h('pre', {}, x.sample)) : '' }, { t: 'Ostatnio', f: x => when(x.last) }
     ], d.sources)) : '',
     admin() ? h('div', { class: 'two' },
-      h('section', { class: 'panel pad' }, cmd('Dodaj Linuksa', `curl -fsSL ${url}/dl/install.sh | sudo sh -s -- ${url} ${d.token}`, 'SSH, sudo, nginx, kontenery Dockera i otwarte połączenia. Agent znajdzie je sam.')),
-      h('section', { class: 'panel pad' }, cmd('Dodaj Windows Server', `& ([scriptblock]::Create((irm ${url}/dl/install.ps1))) -Url ${url} -Token ${d.token}`, 'RDP, SSH, nieudane logowania i połączenia. Uruchom w PowerShellu jako administrator.')),
+      h('section', { class: 'panel pad' }, addMachine(d, cmd)),
+      h('section', { class: 'panel pad' }, tokenPanel(d)),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz UniFi'), h('ol', { class: 'steps' }, h('li', {}, `W UniFi Network włącz wysyłanie logów do serwera SIEM: adres ${location.hostname}, port 5514.`), h('li', {}, 'Utwórz klucz API w ustawieniach integracji i wpisz go jako UNIFI_KEY. Dzięki temu urządzenia dostaną swoje nazwy.'), h('li', {}, `Chcesz widzieć ruch całej sieci? Włącz NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging: adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`))),
       h('section', { class: 'panel pad' }, h('h2', {}, 'Podłącz AdGuard'), h('p', { class: 'soft', style: 'margin-top:10px' }, 'Wpisz ADGUARD_URL, ADGUARD_USER i ADGUARD_PASSWORD w pliku .env. Kilka serwerów rozdziel przecinkiem. Zobaczysz nazwy stron zamiast adresów i kto o co pytał.')),
-      h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Cokolwiek innego'), h('p', { class: 'soft', style: 'margin-top:10px' }, `Router, NAS, drukarka: skieruj syslog na ${location.hostname}, port 5514 (UDP lub TCP). Portier poszuka w nim adresów, kont i wyników logowania.`)),
+      h('section', { class: 'panel pad' }, h('h2', {}, 'Kopia zapasowa'), h('p', { class: 'soft', style: 'margin:10px 0 14px' }, 'Ustawienia to konta, tokeny, urządzenia i oceny adresów. Trzymaj plik w bezpiecznym miejscu, bo zawiera dane do logowania.'), h('div', { class: 'acts' }, h('a', { class: 'btn main', href: 'api/backup' }, 'Pobierz ustawienia'), h('a', { class: 'btn', href: 'api/backup?full=1' }, 'Pobierz wszystko z historią'))),
+      h('section', { class: 'panel pad' }, tilePanel(cmd))) : h('p', { class: 'empty' }, 'Nowe maszyny może dodać admin.'))
   onLive = null
 }
 
@@ -568,7 +622,9 @@ $('#drawer').addEventListener('keydown', e => {
 })
 
 /* ---------- Start ---------- */
-let es, me = {}
+let es, me = {}, installer = null
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e })
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
 const admin = () => me.role === 'admin'
 const ROLE = { admin: 'Admin', podglad: 'Podgląd' }
 const WHY = { rola: 'To konto nie ma dostępu do Portiera. Poproś admina o rolę w Keycloak.', niedostepny: 'Keycloak teraz nie odpowiada. Zaloguj się kontem lokalnym.', sso: 'Logowanie przez Keycloak się nie udało. Spróbuj jeszcze raz.' }
@@ -629,7 +685,7 @@ const openMe = guard(async () => {
   cur = ''
   dr.replaceChildren(
     h('div', { class: 'd-head' }, h('div', {}, h('h1', {}, me.name), h('p', { class: 'ip' }, `${ROLE[me.role]}${me.sso ? ', logowanie przez Keycloak' : ''}`)), h('button', { class: 'icon-btn', 'aria-label': 'Zamknij', onclick: () => history.back() }, icon('close'))),
-    h('p', { style: 'margin-top:14px' }, h('button', { class: 'btn', onclick: logout }, 'Wyloguj')),
+    h('p', { style: 'margin-top:14px;display:flex;gap:8px;flex-wrap:wrap' }, installer && h('button', { class: 'btn main', onclick: guard(async () => { await installer.prompt(); installer = null; openMe() }) }, 'Zainstaluj aplikację'), h('button', { class: 'btn', onclick: logout }, 'Wyloguj')),
     me.sso ? '' : h('section', {}, h('h2', {}, 'MFA'), me.mfa ? h('p', { class: 'soft' }, 'Włączone. Nowy telefon? Poproś admina o wyzerowanie MFA.') : mfaBox),
     me.sso ? '' : h('section', {}, h('h2', {}, 'Hasło'), h('div', { class: 'panel pad' }, pw)),
     admin() ? h('section', {}, h('h2', {}, 'Konta lokalne'), h('div', { class: 'panel' }, h('ul', { class: 'list users' }, users.map(u => h('li', {}, h('div', {}, h('b', {}, u.name), h('small', {}, u.mfa ? 'MFA włączone' : 'Bez MFA')),
@@ -648,7 +704,7 @@ function connect() {
   es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; onLive?.(m) }
 }
 async function start() {
-  try { me = await api('me') } catch (e) { if (e.message !== 'auth') toast('Brak połączenia z serwerem'); return }
+  try { me = await api('me') } catch (e) { if (e.message !== 'auth') gate(h('p', { class: 'soft' }, 'Nie mogę połączyć się z serwerem. Sprawdź, czy masz sieć lub VPN do domu.'), h('button', { class: 'btn main', onclick: start }, 'Spróbuj ponownie')); return }
   if (me.setup) return guard(async () => gate(h('p', { class: 'soft' }, 'Jeszcze jedno zabezpieczenie: kod z telefonu przy logowaniu.'), await mfaForm(start)))()
   main.replaceChildren(); $('#me').textContent = me.name
   $('#top').hidden = false; view = ''
