@@ -67,12 +67,16 @@ type SourceStat struct {
 }
 
 type AgentStat struct {
-	Name    string `json:"name"`
-	OS      string `json:"os"`
-	Last    int64  `json:"last"`
-	Shared  bool   `json:"shared,omitempty"` // używa wspólnego tokenu
-	Version string `json:"version,omitempty"`
-	Plain   bool   `json:"plain,omitempty"` // wysyła dane bez szyfrowania
+	Name       string `json:"name"`
+	OS         string `json:"os"`
+	Last       int64  `json:"last"`
+	Shared     bool   `json:"shared,omitempty"` // używa wspólnego tokenu
+	Version    string `json:"version,omitempty"`
+	Plain      bool   `json:"plain,omitempty"` // wysyła dane bez szyfrowania
+	Update     string `json:"update,omitempty"`
+	UpdateFor  string `json:"update_for,omitempty"`
+	UpdateNote string `json:"update_note,omitempty"`
+	UpdateBack bool   `json:"update_back,omitempty"`
 }
 
 type Store struct {
@@ -285,7 +289,8 @@ func (s *Store) Ingest(p *Payload) error {
 		}
 		s.agentIPs[p.Agent] = own
 	}
-	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.Shared, Version: p.Version, Plain: p.Plain}
+	s.agents[p.Agent] = &AgentStat{Name: p.Agent, OS: p.OS, Last: now.UnixMilli(), Shared: p.Shared, Version: clip(p.Version, 60), Plain: p.Plain,
+		Update: clip(p.Update, 10), UpdateFor: clip(p.UpdateFor, 60), UpdateNote: clip(p.UpdateNote, 300), UpdateBack: p.UpdateBack}
 
 	type res struct {
 		stat   *SourceStat

@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"portier/install"
 	"portier/internal/agent"
 	"portier/internal/proto"
 	"strings"
@@ -1448,5 +1449,17 @@ func TestUpdates(t *testing.T) {
 	os.WriteFile(filepath.Join(u.dir, "stan"), []byte("trwa|Pobieram\n"), 0o600)
 	if s, tx, _ := u.progress(); s != "trwa" || tx != "Pobieram" || u.start() == nil {
 		t.Fatal(s, tx)
+	}
+}
+
+func TestInstallerIsASCII(t *testing.T) {
+	b, err := install.Files.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range b {
+		if c > 127 {
+			t.Fatalf("install.ps1, znak %d: Windows PowerShell 5.1 źle odczyta polskie litery", i)
+		}
 	}
 }

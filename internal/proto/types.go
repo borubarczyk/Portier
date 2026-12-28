@@ -35,21 +35,25 @@ type Listen struct {
 
 // Payload wysyła agent do serwera.
 type Payload struct {
-	Agent    string     `json:"agent"`
-	OS       string     `json:"os"`
-	TZ       int        `json:"tz"` // przesunięcie strefy w sekundach
-	IPs      []string   `json:"ips,omitempty"`
-	Batches  []Batch    `json:"batches,omitempty"`
-	Conns    []Conn     `json:"conns,omitempty"`
-	HasConn  bool       `json:"has_conn,omitempty"`
-	Net      *NetSample `json:"net,omitempty"`
-	Neigh    []Neigh    `json:"neigh,omitempty"`
-	Version  string     `json:"version,omitempty"`
-	Ports    []Listen   `json:"ports,omitempty"`
-	HasPorts bool       `json:"has_ports,omitempty"`
-	PortsErr string     `json:"ports_err,omitempty"`
-	Shared   bool       `json:"-"` // przysłane ze wspólnym tokenem
-	Plain    bool       `json:"-"` // przysłane przez sieć bez szyfrowania
+	Agent      string     `json:"agent"`
+	OS         string     `json:"os"`
+	TZ         int        `json:"tz"` // przesunięcie strefy w sekundach
+	IPs        []string   `json:"ips,omitempty"`
+	Batches    []Batch    `json:"batches,omitempty"`
+	Conns      []Conn     `json:"conns,omitempty"`
+	HasConn    bool       `json:"has_conn,omitempty"`
+	Net        *NetSample `json:"net,omitempty"`
+	Neigh      []Neigh    `json:"neigh,omitempty"`
+	Version    string     `json:"version,omitempty"`
+	Update     string     `json:"update,omitempty"`      // kto aktualizuje agenta: self | image | off
+	UpdateFor  string     `json:"update_for,omitempty"`  // której wersji dotyczy uwaga
+	UpdateNote string     `json:"update_note,omitempty"` // dlaczego się nie udało
+	UpdateBack bool       `json:"update_back,omitempty"` // nowa wersja nie działała i wróciła poprzednia
+	Ports      []Listen   `json:"ports,omitempty"`
+	HasPorts   bool       `json:"has_ports,omitempty"`
+	PortsErr   string     `json:"ports_err,omitempty"`
+	Shared     bool       `json:"-"` // przysłane ze wspólnym tokenem
+	Plain      bool       `json:"-"` // przysłane przez sieć bez szyfrowania
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.

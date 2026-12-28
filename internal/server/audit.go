@@ -66,6 +66,7 @@ var audited = map[string]func(g func(string) string) string{
 	"POST /api/general":       say("Zmieniono ustawienia ogólne"),
 	"POST /api/system/vacuum": say("Uporządkowano bazę"),
 	"POST /api/update/check":  nil,
+	"POST /api/update/agents": say("Wznowiono aktualizację agentów"),
 	"POST /api/update/start":  say("Zlecono aktualizację Portiera"),
 	"POST /api/source": func(g func(string) string) string {
 		return map[bool]string{true: "Pominięto", false: "Przywrócono"}[g("skip") == "true"] + " źródło " + g("name") + " na maszynie " + g("agent")

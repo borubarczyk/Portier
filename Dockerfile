@@ -5,9 +5,10 @@ RUN go mod download
 COPY . .
 ENV CGO_ENABLED=0
 ARG VERSION=dev
+ARG BUILT=0
 RUN mkdir -p /out/dl && for t in linux/amd64 linux/arm64 windows/amd64; do \
       os=${t%/*}; arch=${t#*/}; ext=; [ $os = windows ] && ext=.exe; \
-      GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X portier/internal/proto.Version=$VERSION" -o /out/dl/portier-$os-$arch$ext ./cmd/portier || exit 1; \
+      GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X portier/internal/proto.Version=$VERSION -X portier/internal/proto.Built=$BUILT" -o /out/dl/portier-$os-$arch$ext ./cmd/portier || exit 1; \
     done && cp /out/dl/portier-linux-$(go env GOARCH) /out/portier
 
 # Bazy geolokalizacji (DB-IP Lite, CC BY 4.0). Zapytania idą do pliku, nie do internetu.

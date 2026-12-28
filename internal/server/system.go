@@ -18,13 +18,14 @@ import (
 
 // General to ustawienia zmieniane w panelu; wartości początkowe daje .env.
 type General struct {
-	Days     int     `json:"days"`      // ile dni trzymać historię
-	Fade     float64 `json:"fade"`      // po ilu dniach podejrzenia tracą połowę wagi
-	UploadMB int     `json:"upload_mb"` // od ilu MB na godzinę dziwi wysyłanie
-	Silent   int     `json:"silent"`    // po ilu minutach ciszy agent alarmuje
-	Home     string  `json:"home"`      // położenie na mapie: szerokość,długość
-	Updates  bool    `json:"updates"`   // sprawdzaj nowe wersje na GitHubie
-	Lang     string  `json:"lang"`      // język powiadomień i raportów: pl albo en
+	Days         int     `json:"days"`          // ile dni trzymać historię
+	Fade         float64 `json:"fade"`          // po ilu dniach podejrzenia tracą połowę wagi
+	UploadMB     int     `json:"upload_mb"`     // od ilu MB na godzinę dziwi wysyłanie
+	Silent       int     `json:"silent"`        // po ilu minutach ciszy agent alarmuje
+	Home         string  `json:"home"`          // położenie na mapie: szerokość,długość
+	AgentUpdates bool    `json:"agent_updates"` // agenci aktualizują się sami, po jednej maszynie
+	Updates      bool    `json:"updates"`       // sprawdzaj nowe wersje na GitHubie
+	Lang         string  `json:"lang"`          // język powiadomień i raportów: pl albo en
 }
 
 var general atomic.Pointer[General]
@@ -32,7 +33,7 @@ var general atomic.Pointer[General]
 const generalKey = "cfg|general"
 
 func defaults() General {
-	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, Lang: "pl"}
+	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, AgentUpdates: true, Lang: "pl"}
 	if n, err := strconv.Atoi(env("PORTIER_DAYS", "30")); err == nil {
 		g.Days = n
 	}

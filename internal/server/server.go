@@ -52,6 +52,7 @@ type Server struct {
 	ntfy     *Ntfy
 	cs       *CrowdSec
 	updates  *Updates
+	rollout  *Rollout
 	certs    *Certs
 	weekMu   sync.Mutex // jeden raport tygodniowy naraz
 	mu       sync.Mutex
@@ -87,7 +88,7 @@ func Run(demo bool) error {
 		return err
 	}
 	st.lists = OpenThreats(filepath.Join(dir, "listy"), st)
-	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), clients: map[chan []byte]bool{}}
+	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), rollout: NewRollout(st), clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
 	}
@@ -302,10 +303,11 @@ func (s *Server) routes() http.Handler {
 	admin("GET /api/general", func(*http.Request, *Session) (any, error) { return cfg(), nil })
 	admin("GET /api/update", func(*http.Request, *Session) (any, error) {
 		v := s.updates.view()
-		_, v["agents"] = s.st.Sources()
+		v["roll"] = s.rollout.view()
 		return v, nil
 	})
 	admin("POST /api/update/check", func(r *http.Request, _ *Session) (any, error) { return "ok", s.updates.check(r.Context()) })
+	admin("POST /api/update/agents", func(*http.Request, *Session) (any, error) { return "ok", s.rollout.resume() })
 	admin("POST /api/update/start", func(r *http.Request, x *Session) (any, error) {
 		log.Println("Aktualizację zlecił:", x.Name)
 		return "ok", s.updates.start()
@@ -650,6 +652,11 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
 	s.st.portsOrLog(&p, time.Now())
 	s.noteAgent(p.Agent, p.IPs, r)
+	if s.rollout != nil {
+		if v := s.rollout.offer(&p, time.Now()); v != "" {
+			w.Header().Set("X-Portier-Update", v)
+		}
+	}
 	w.Header().Set("X-Portier-Skip", skipHeader(s.st.skipFor(p.Agent)))
 	w.WriteHeader(204)
 }
