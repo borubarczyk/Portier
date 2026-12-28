@@ -152,7 +152,7 @@ func (r *Rollout) view() map[string]any {
 		case r.cur == a.Name:
 			x.State, x.Text = "now", "Aktualizuje się"
 		case note != "":
-			x.State, x.Text = "bad", titleCase(note)
+			x.State, x.Text = "bad", "Nie udało się: "+note
 		case !cfg().AgentUpdates:
 			x.State, x.Text = "off", "Automatyczna aktualizacja jest wyłączona"
 		case halted:

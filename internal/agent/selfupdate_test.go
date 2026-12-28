@@ -220,3 +220,15 @@ func TestSystemReads(t *testing.T) {
 	}
 	t.Logf("portów: %d, np. %+v", len(ports), ports[0])
 }
+
+// Z katalogu, w którym pisać może każdy, nie wolno uruchamiać niczego jako root.
+func TestUnsafeDir(t *testing.T) {
+	d := updateDir
+	defer func() { updateDir = d }()
+	updateDir = ""
+	t.Setenv("PORTIER_STATE", filepath.Join(t.TempDir(), "stan.json"))
+	t.Setenv("ProgramFiles", filepath.Join(t.TempDir(), "Program Files"))
+	if safeDir() {
+		t.Fatal(updDir(), "nie jest bezpieczny")
+	}
+}
