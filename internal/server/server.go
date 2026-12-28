@@ -282,7 +282,17 @@ func (s *Server) routes() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return f.list()
+		return f.listPeriod()
+	})
+	api("GET /api/open", func(*http.Request) (any, error) {
+		l, err := s.st.Alerts()
+		urgent := 0
+		for _, a := range l {
+			if a.Urg == urgNow {
+				urgent++
+			}
+		}
+		return map[string]int{"open": len(l), "urgent": urgent}, err
 	})
 	api("GET /api/events", s.eventList)
 	api("GET /api/event", s.event)

@@ -247,6 +247,35 @@ func (f *Filter) list() ([]IPInfo, error) {
 	return out, nil
 }
 
+// listPeriod: jak list, ale liczniki obejmują tylko wybrany okres i filtr,
+// a nie całą historię adresu. Dzięki temu zgadzają się z Przeglądem.
+func (f *Filter) listPeriod() ([]IPInfo, error) {
+	l, err := f.list()
+	if err != nil {
+		return nil, err
+	}
+	w, args := f.where()
+	rows, err := f.st.db.Query(`SELECT ip,SUM(status>0 AND kind IN('web','login')),SUM(kind='login' AND outcome='ok'),SUM(kind='login' AND outcome='fail') FROM events WHERE ip!='' AND `+w+` GROUP BY ip`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	n := map[string][3]int{}
+	for rows.Next() {
+		var ip string
+		var c [3]int
+		if err := rows.Scan(&ip, &c[0], &c[1], &c[2]); err != nil {
+			return nil, err
+		}
+		n[ip] = c
+	}
+	for i := range l {
+		c := n[l[i].IP]
+		l[i].Web, l[i].LoginOK, l[i].LoginFail = c[0], c[1], c[2]
+	}
+	return l, rows.Err()
+}
+
 // row sprawdza wiersz spoza tabeli zdarzeń (połączenie, przepływ): adres,
 // maszynę, usługę i tekst. Pozostałe warunki tu nie mają zastosowania.
 func (f *Filter) row(i *IPInfo, agent, service string, text ...string) bool {

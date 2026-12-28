@@ -1,6 +1,6 @@
 // Panel szczegółów. Każdą pozycję w każdym widoku da się tu otworzyć, a z niej
 // przejść dalej; „Wstecz” cofa o jeden krok, a nie zamyka całości.
-import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, rate, codeChip, cap, tip, span, raw, named, LOC, T } from './ui.js'
+import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, urg, color, VERDICT, country, place, nf, when, exact, stamp, size, rate, codeChip, cap, tip, span, raw, named, LOC, T } from './ui.js'
 import { F, FIELDS, addTerm, hash, params, valueLabel, shown } from './filter.js'
 import { addrForm, ratingOf } from './forms.js'
 import { threatPart } from './threats.js'
@@ -55,7 +55,7 @@ export const part = (t, ...k) => { const b = kids(k); return b.length ? h('secti
 export const chain = steps => h('ol', { class: 'chain' }, kids(steps).map(x => h('li', { class: x.cls || null }, x.t ? h('b', {}, x.t) : null, h('span', {}, x.d || x))))
 const evTable = (id, l) => table(id, [
   { t: 'Kiedy', f: e => h('span', { class: 'num' }, stamp(e.ts)) }, { t: 'Co się stało', f: e => h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text) }
-], l, e => openEvent(e.id), 30, { csv: false })
+], l, e => openEvent(e.id), 30, { file: false })
 const rows = (l, f, act) => h('ul', { class: 'kv' }, l.map(x => { const [a, b, m] = f(x); return h('li', {}, act ? h('button', { type: 'button', class: 'linkish', onclick: () => act(x) }, m || null, a) : h('span', {}, m || null, a), h('span', { class: 'num' }, b)) }))
 const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || `${nf.format(x.n)}×`
 
@@ -94,7 +94,7 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
     d.lists.length ? part('Na listach zagrożeń', threatPart(d.lists)) : null,
     admin() ? part(saved ? 'Twoje oznaczenie' : 'Oznacz ten adres', addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)) : saved ? part('Oznaczenie', h('p', {}, raw([saved.name, saved.group].filter(Boolean).join(' · ')), saved.name || saved.group ? ' · ' : '', VERDICT[ratingOf(saved)])) : null,
     t.n ? part('Kiedy', bars({ data: t.chart, from: t.from, step: t.step, series: SEVS, height: 70, label: 'Zdarzenia w czasie' })) : null,
-    part('Dane', facts(fact('Położenie', place(i.geo), { f: 'country', v: i.geo.cc, l: country(i.geo.cc) }), fact('Operator', i.geo.org, { f: 'org' }), fact('Sieć', i.private ? 'Lokalna' : 'Internet', { f: 'scope', v: i.private ? 'lan' : 'wan' }), fact('Pierwszy raz', exact(i.first)), fact('Ostatnio', exact(i.last)), fact('Żądania WWW', i.web ? `${nf.format(i.web)}, odrzucone ${nf.format(i.web_err)}` : ''), fact('Logowania', i.login_ok + i.login_fail ? `udane ${nf.format(i.login_ok)}, nieudane ${nf.format(i.login_fail)}` : ''))),
+    part('Dane', facts(fact('Położenie', place(i.geo), { f: 'country', v: i.geo.cc, l: country(i.geo.cc) }), fact('Operator', i.geo.org, { f: 'org' }), fact('Sieć', i.private ? 'Lokalna' : 'Internet', { f: 'scope', v: i.private ? 'lan' : 'wan' }), fact('Pierwszy raz', exact(i.first)), fact('Ostatnio', exact(i.last)), fact('Żądania WWW od początku', i.web ? `${nf.format(i.web)}, odrzucone ${nf.format(i.web_err)}` : ''), fact('Logowania od początku', i.login_ok + i.login_fail ? `udane ${nf.format(i.login_ok)}, nieudane ${nf.format(i.login_fail)}` : ''))),
     admin() ? askDNS(ip, i.private) : null,
     d.users.length ? part('Konta', rows(d.users, u => [raw(u.name), res(u)], u => openEntity('user', u.name))) : null,
     d.codes.length ? part('Co odpowiedział serwer', rows(d.codes, c => [c.text, `${nf.format(c.n)}×`, codeChip(c.code)])) : null,
@@ -118,13 +118,14 @@ export const openEntity = (f, v, label) => open(FIELDS[f][0], f + v, async () =>
 })
 
 /* alarm */
-export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); redraw(); app.reload() })()
+export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); app.count(); redraw(); app.reload() })()
 export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
   return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.cert ? btn('Pokaż certyfikat', () => app.openCert(d.cert)) : null, d.flow ? btn('Pokaż, co to za ruch', () => openFlow(d.flow.a, d.flow.b, d.flow.agent)) : null, d.port ? btn('Pokaż port', () => app.openPort(d.port)) : null)),
     h('div', { class: 'story' }, h('p', {}, a.text)),
+    a.todo ? part('Co zrobić', h('p', {}, a.todo)) : null,
     part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: raw([a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ')) || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
-    part('Dane', facts(fact('Ważność', sev(a.sev)), fact('Rodzaj', a.kind), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
+    part('Dane', facts(fact('Pilność', urg(a.urg)), fact('Rodzaj', a.kind), fact('Gdzie', raw(a.where)), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
     d.events.length ? part('Co działo się w ciągu godziny przed alarmem', evTable('al', d.events)) : null]
 })
 

@@ -376,6 +376,10 @@ func (s *Store) alertRows(where string, args ...any) ([]alertRow, error) {
 		}
 		out = append(out, a)
 	}
+	rows.Close()
+	for i := range out {
+		s.dress(&out[i].Alert)
+	}
 	return out, rows.Err()
 }
 

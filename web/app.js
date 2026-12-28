@@ -11,20 +11,23 @@ import { backdrop } from './net.js'
 const EV = ['kind', 'outcome', 'user', 'service', 'site', 'code', 'tag', 'source', 'method'], ALL = ['ip', 'verdict', 'country', 'org', 'scope', 'agent', ...EV]
 // widok: nazwa, funkcja, grupa, filtry bez zastosowania
 const VIEWS = {
-  przeglad: ['Przegląd', V.overview, 'Monitoring', []], zdarzenia: ['Zdarzenia', V.events, 'Monitoring', []], alarmy: ['Alarmy', V.alerts, 'Monitoring', ['agent', ...EV]], os: ['Oś czasu', V.timeline, 'Monitoring', []],
-  adresy: ['Adresy', V.addresses, 'Analiza', []], strony: ['Strony', V.web, 'Analiza', []], logowania: ['Logowania', V.logins, 'Analiza', []], polaczenia: ['Połączenia', V.connections, 'Analiza', EV.filter(x => x !== 'service')], porty: ['Otwarte porty', ports, 'Analiza', ALL.filter(x => x !== 'agent' && x !== 'service')], ruch: ['Ruch sieciowy', V.traffic, 'Analiza', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Analiza', ALL],
+  przeglad: ['Przegląd', V.overview, 'Co się dzieje', []], alarmy: ['Alarmy', V.alerts, 'Co się dzieje', ['agent', ...EV]], zdarzenia: ['Zdarzenia', V.events, 'Co się dzieje', []], os: ['Oś czasu', V.timeline, '', []],
+  adresy: ['Adresy', V.addresses, 'Kto wchodzi', []], logowania: ['Logowania', V.logins, 'Kto wchodzi', []], polaczenia: ['Połączenia', V.connections, 'Kto wchodzi', EV.filter(x => x !== 'service')],
+  strony: ['Strony', V.web, 'Co jest otwarte', []], porty: ['Otwarte porty', ports, 'Co jest otwarte', ALL.filter(x => x !== 'agent' && x !== 'service')], 
+  ruch: ['Ruch sieciowy', V.traffic, 'Moja sieć', EV.filter(x => x !== 'service')], urzadzenia: ['Urządzenia', V.devices, 'Moja sieć', ALL],
   zrodla: ['Źródła', V.sources, 'System', ALL.filter(x => x !== 'agent')], ustawienia: ['Ustawienia', settings, 'System', null]
 }
 app.openPort = openPort
 const OLD = { teraz: 'przeglad' } // adresy z poprzedniej wersji
+const IN = { os: 'zdarzenia' } // widok bez własnej pozycji w menu
 const TAB = ['przeglad', 'zdarzenia', 'alarmy', 'ruch']
 let seq = 0, live = null, timer = 0
 
 app.route = guard(async () => {
   const [path] = [readHash()], [a, sub] = path.split('/'), id = VIEWS[OLD[a] || a] ? OLD[a] || a : 'przeglad', v = VIEWS[id], my = ++seq, changed = st.view !== id || app.sub !== sub
   st.view = id; app.sub = sub; tip.hidden = true; closePop()
-  for (const x of document.querySelectorAll('#nav a,#tabs a')) { x.dataset.v === id ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); x.href = x.dataset.v === 'ustawienia' ? '#ustawienia' : hash(x.dataset.v) }
-  $('#menu').setAttribute('aria-current', String(!TAB.includes(id)))
+  for (const x of document.querySelectorAll('#nav a,#tabs a')) { x.dataset.v === (IN[id] || id) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); x.href = x.dataset.v === 'ustawienia' ? '#ustawienia' : hash(x.dataset.v) }
+  $('#menu').setAttribute('aria-current', String(!TAB.includes(IN[id] || id)))
   $('#top').hidden = v[3] === null
   if (v[3]) paintBar(v[3])
   document.title = `${T(v[0])} · Portier`; sheet(false)
@@ -66,22 +69,30 @@ function connect() {
   const l = $('#live')
   es.onopen = () => { l.className = 'live on'; l.textContent = T('Na żywo') }
   es.onerror = () => { l.className = 'live off'; l.textContent = T('Brak łączności'); if (es?.readyState === 2) setTimeout(() => api('about').then(connect).catch(() => { if (es) setTimeout(connect, 5000) }), 3000) }
-  es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; live?.(m); if (m.alerts?.length) toast(m.alerts[0].title) }
+  es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; live?.(m); if (m.alerts?.length) { toast(m.alerts[0].title); app.count() } }
 }
 async function start() {
   try { st.me = await api('me') } catch (e) { if (e.message !== 'auth') gate(h('p', { class: 'soft' }, 'Nie mogę połączyć się z serwerem. Sprawdź sieć lub VPN.'), h('button', { class: 'btn main', onclick: start }, 'Spróbuj ponownie')); return }
   if (st.me.setup) return guard(async () => gate(h('p', { class: 'soft' }, 'Jeszcze jedno zabezpieczenie: kod z telefonu przy logowaniu.'), await mfaForm(start)))()
   main.replaceChildren(); $('#me').textContent = st.me.name; st.view = ''; document.body.classList.add('in')
-  app.version()
+  app.version(); app.count()
   await app.route(); if (document.body.classList.contains('in')) connect()
 }
 
+// liczba alarmów do sprawdzenia przy pozycji w menu
+app.count = async () => {
+  try {
+    const { open, urgent } = await api('open'), n = open > 49 ? '50+' : String(open)
+    for (const a of document.querySelectorAll('[data-v=alarmy]')) { a.querySelector('.cnt')?.remove(); if (open) a.append(h('span', { class: 'cnt' + (urgent ? ' hot' : ''), title: T(urgent ? `Do sprawdzenia: ${n}, w tym pilne: ${urgent}` : `Do sprawdzenia: ${n}`) }, n)) }
+  } catch { /* odświeży się przy następnym alarmie */ }
+}
 app.version = async () => { if (admin()) try { $('#upd').hidden = !(await api('update')).newer } catch { /* sprawdzi się następnym razem */ } else $('#upd').hidden = true }
 setInterval(() => { if (document.body.classList.contains('in') && !document.hidden) app.version() }, 3600000)
+setInterval(() => { if (document.body.classList.contains('in') && !document.hidden) app.count() }, 60000)
 
 /* ---------- Nawigacja ---------- */
 const link = id => h('a', { 'data-v': id, href: '#' + id }, h('i', { 'aria-hidden': 'true' }), VIEWS[id][0])
-const groups = [...new Set(Object.values(VIEWS).map(v => v[2]))]
+const groups = [...new Set(Object.values(VIEWS).map(v => v[2]).filter(Boolean))]
 $('#nav').append(...groups.map(g => h('div', { class: 'grp' }, h('span', {}, g), Object.keys(VIEWS).filter(k => VIEWS[k][2] === g).map(link))))
 $('#tabs').prepend(...TAB.map(id => h('a', { 'data-v': id, href: '#' + id }, icon(id), T(VIEWS[id][0].split(' ')[0]))))
 const sheet = on => { document.body.classList.toggle('menu', on); $('#menu').setAttribute('aria-expanded', String(on)) }

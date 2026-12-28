@@ -23,7 +23,7 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Mapa i sieć połączeń** z przybliżaniem.
 - **Co to za ruch**: kliknięcie wstęgi na wykresie mówi, który program przesyła dane, w którą stronę i czy jest się czym przejmować. Program widać na maszynach z agentem.
 - **Alarm o wysyłaniu**: gdy urządzenie wyśle w ciągu doby ponad 500 MB (próg zmienisz w panelu) do jednego adresu, którego nie znasz. Wymaga agenta na Linuksie albo NetFlow z routera.
-- **Eksport do CSV** przy każdej większej liście, do otwarcia w Excelu. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.
+- **Eksport do XLSX** przy każdej większej liście. Liczby i daty są w Excelu liczbami i datami. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.
 - **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
 
 ## Jak to działa
