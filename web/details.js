@@ -79,14 +79,26 @@ export const openEvent = id => open('Zdarzenie', 'e' + id, async () => {
     d.near.length ? part('Ten sam adres, 10 minut przed i po', evTable('near', d.near)) : null]
 })
 
+/* co robi urządzenie: zużycie, rozmówcy, programy i alarmy */
+const USE = [{ i: 0, name: 'Pobrane', color: 'var(--c2)' }, { i: 1, name: 'Wysłane', color: 'var(--c3)' }]
+async function usageParts(ip, mac = '') {
+  const d = await api('usage?' + new URLSearchParams({ ip, mac, h: F.h })), all = d.down + d.up, warn = d.alerts.filter(a => !a.ack && !a.muted)
+  const pace = d.usual < 0 ? 'Za mało historii, żeby powiedzieć, co jest typowe. Potrzeba trzech dni.' : d.today > d.usual * 3 && d.today > 1e8 ? `W ostatniej dobie ${size(d.today)}, dużo więcej niż zwykle (${size(d.usual)}).` : `W ostatniej dobie ${size(d.today)}, zwykle ${size(d.usual)}.`
+  return [d.alerts.length ? part('Alarmy', h('ul', { class: 'kv' }, d.alerts.map(a => h('li', {}, h('button', { type: 'button', class: 'linkish', onclick: () => openAlert(a.id) }, h('i', { class: 'sev s' + (a.ack || a.muted ? 0 : a.urg) }), ' ', a.title), h('span', { class: 'num' }, when(a.ts)))))) : null,
+    part('Zużycie danych', all ? [h('p', {}, `Pobrane ${size(d.down)}, wysłane ${size(d.up)}. `, h('span', { class: 'soft' }, pace)), bars({ data: d.data, from: d.from, step: d.step, series: USE, height: 90, label: 'Zużycie danych w czasie', fmt: size })] : h('p', { class: 'soft' }, 'Brak pomiaru w tym okresie. Ruch mierzy agent na Linuksie albo router przez NetFlow.')),
+    d.peers.length ? part('Z kim rozmawia najwięcej', h('ul', { class: 'kv' }, d.peers.map(p => h('li', {}, h('button', { type: 'button', class: 'linkish', onclick: () => openFlow(ip, p.ip, d.agent) }, mark(p.verdict), named(p.name || p.ip), p.geo.cc ? h('span', { class: 'soft' }, ' ', country(p.geo.cc)) : null), h('span', { class: 'num' }, `↓ ${size(p.down)}  ↑ ${size(p.up)}`))))) : null,
+    d.owner ? part('Programy z otwartym połączeniem', d.progs.length ? h('ul', { class: 'kv' }, d.progs.map(p => h('li', {}, h('span', {}, raw(p.who), p.label ? [' (', p.label, ')'] : ''), h('span', { class: 'num' }, nf.format(p.n))))) : h('p', { class: 'soft' }, 'Teraz żaden.')) : null, warn]
+}
+const usagePart = async (ip, mac) => (await usageParts(ip, mac)).slice(0, -1)
+
 /* adres */
 export const openIP = ip => open('Adres', 'i' + ip, async () => {
   const [d, t, book, dns] = await Promise.all([api('ip?h=' + F.h + '&ip=' + encodeURIComponent(ip)), api(`entity?h=${F.h}&f=${encodeURIComponent('ip:' + ip)}`), api('addresses'), admin() ? api(`dns?h=${F.h}&ip=${encodeURIComponent(ip)}`) : []])
-  const i = d.info, saved = book.find(b => b.ip === ip), sum = d.why.reduce((a, x) => a + x.points, 0)
+  const i = d.info, saved = book.find(b => b.ip === ip), sum = d.why.reduce((a, x) => a + x.points, 0), use = i.private ? await usagePart(ip) : null
   const again = () => { redraw(); app.reload() }
   return [h('div', { class: 'd-head' }, h('h1', {}, named(i.name || i.ip)), h('p', { class: 'soft num' }, i.name ? i.ip : ''), h('div', { class: 'acts' }, btn('Pokaż tylko ten adres', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip)), btn('Wszystkie zdarzenia', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip, 'zdarzenia'), 'plain'))),
     h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.dns ? h('p', {}, 'Nazwa z serwera DNS ', raw(d.dns.server), ': ', raw(d.dns.name), '.') : null, d.domain ? h('p', {}, 'Nazwa widziana w sieci: ', raw(d.domain + '.')) : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
-    admin() && !i.private ? blockPart(ip) : null,
+    admin() && !i.private ? blockPart(ip) : null, use,
     d.conns.length ? part('Połączenia', h('p', {}, d.conns.some(c => c.state === 'live') ? h('b', {}, 'Połączony teraz.') : `Teraz niepołączony. Ostatnio ${when(Math.max(...d.conns.map(c => c.last)))}.`, d.conns.some(c => c.login.state === 'ok') ? ' Ktoś zalogował się z tego adresu.' : ''), table('ipconn', connCols(true).filter((_, i) => [0, 2, 3, 5, 7].includes(i)), d.conns, c => openConn(c.id), 8)) : null,
     part('Z czego wynika ocena', h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` }), h('b', { style: 'left:20%' }), h('b', { style: 'left:60%' })), h('span', { class: 'num' }, `${i.score}/100`)),
       d.why.length ? h('table', { class: 'plain' }, h('thead', {}, h('tr', {}, h('th', {}, 'Powód'), h('th', { class: 'r' }, 'Ile razy'), h('th', { class: 'r' }, 'Punkty'))), h('tbody', {}, d.why.map(x => h('tr', {}, h('td', {}, x.text), h('td', { class: 'r' }, nf.format(x.count)), h('td', { class: 'r' }, x.points.toLocaleString(LOC)))), h('tr', {}, h('td', {}, h('b', {}, 'Razem')), h('td', {}), h('td', { class: 'r' }, h('b', {}, `${Math.min(100, Math.round(sum))}`))))) : h('p', { class: 'soft' }, 'Nic podejrzanego, więc zero punktów.'),
@@ -118,6 +130,11 @@ export const openEntity = (f, v, label) => open(FIELDS[f][0], f + v, async () =>
 })
 
 /* alarm */
+const mutePart = (a, short) => {
+  const pick = h('select', { 'aria-label': T('Na jak długo') }, [[1, 'na dobę'], [7, 'na 7 dni'], ...short ? [] : [[30, 'na 30 dni'], [0, 'na stałe']]].map(([v, n]) => h('option', { value: v, selected: v === 7 }, n)))
+  return part('Nie alarmuj o tym więcej', h('p', { class: 'soft' }, 'Dotyczy tylko tej sprawy w tym miejscu. Kolejne takie alarmy zapiszą się w historii, ale nie zadzwonią. Cofniesz to w Ustawieniach, w „Ocena i alarmy”.', short ? ' To może być oznaka włamania, więc najdłużej na 7 dni.' : ''),
+    h('div', { class: 'acts' }, pick, btn('Wycisz', guard(async () => { await post('mutes', { id: a.id, days: +pick.value }); toast('Wyciszono'); app.count(); redraw(); app.reload() }))))
+}
 export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); app.count(); redraw(); app.reload() })()
 export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
@@ -126,6 +143,7 @@ export const openAlert = id => open('Alarm', 'a' + id, async () => {
     a.todo ? part('Co zrobić', h('p', {}, a.todo)) : null,
     part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: raw([a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ')) || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
     part('Dane', facts(fact('Pilność', urg(a.urg)), fact('Rodzaj', a.kind), fact('Gdzie', raw(a.where)), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
+    d.mute && admin() && !a.muted ? mutePart(a, d.mute.short) : null,
     d.events.length ? part('Co działo się w ciągu godziny przed alarmem', evTable('al', d.events)) : null]
 })
 
@@ -202,7 +220,8 @@ export const openDevice = mac => open('Urządzenie', 'd' + mac, async () => {
   const save = name => guard(async () => { await post('devices', { mac, name }, 'PUT'); toast('Zapisano'); redraw(); app.reload() })()
   const f = h('form', { class: 'form' }, h('label', { class: 'wide' }, 'Nazwa', h('input', { type: 'text', name: 'n', value: d.custom, placeholder: d.name || 'Drukarka, piętro 2', maxlength: 80 })), h('div', { class: 'acts' }, h('button', { class: 'btn main' }, d.known ? 'Zapisz nazwę' : 'Zapisz i oznacz jako znane'), btn('Usuń z listy', guard(async () => { if (!confirm('Usunąć? Gdy urządzenie wróci, będzie znów nowe.')) return; await api('devices?mac=' + encodeURIComponent(mac), { method: 'DELETE' }); close(); app.reload() }), 'plain')))
   f.onsubmit = e => { e.preventDefault(); save(new FormData(f).get('n')) }
-  return [h('div', { class: 'd-head' }, h('h1', {}, devT(d)), h('p', {}, d.known ? 'Znane urządzenie' : h('b', { class: 'v' }, mark('watch'), 'Nowe, niepotwierdzone'))), admin() ? part('Oznacz', f) : null,
+  const use = await usagePart(d.ip, mac), mine = admin() ? part(d.known ? 'Nazwa' : 'Oznacz', f) : null
+  return [h('div', { class: 'd-head' }, h('h1', {}, devT(d)), h('p', {}, d.known ? 'Znane urządzenie' : h('b', { class: 'v' }, mark('watch'), 'Nowe, niepotwierdzone'), h('span', { class: 'soft num' }, ' · ', d.ip))), d.known ? null : mine, use, d.known ? mine : null,
     part('Dane', facts(fact('Adres IP', d.ip, { open: () => openIP(d.ip) }), fact('Adres sprzętowy (MAC)', d.mac), fact('Producent', raw(d.vendor) || (d.random ? 'Ukryty: urządzenie używa losowego adresu' : 'Nieznany')), fact('Nazwa z UniFi', raw(d.name)), fact('Połączenie', d.how), fact('Sieć', d.guest ? 'Dla gości' : ''), fact('Pierwszy raz', exact(d.first)), fact('Ostatnio', exact(d.last)))),
     part('Skąd to wiemy', chain([{ d: 'Urządzenie rozpoznajemy po adresie sprzętowym, bo adres IP może się zmienić.' }, { d: d.how || d.name ? 'Zobaczyło je UniFi.' : 'Zobaczył je agent w tablicy sąsiadów sieciowych serwera.' }, d.vendor ? { d: 'Producenta podaje początek adresu sprzętowego według rejestru IEEE.' } : null]))]
 })

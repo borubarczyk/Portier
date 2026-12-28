@@ -245,6 +245,9 @@ func (s *Server) weeklyMake(now time.Time, c weeklyConfig) error {
 		s.st.raise(&Alert{Ts: now.UnixMilli(), Key: ownAlert + "weekly|" + day, Sev: 2, Title: "Raport tygodniowy się nie udał", Text: err.Error()})
 		return err
 	}
+	if s.chans != nil {
+		s.channelWeekly(name, fmt.Sprintf("Raport %s jest gotowy. %s", spanPL(from, end), w.Head))
+	}
 	if s.ntfy != nil {
 		if _, on := s.ntfy.config(); on != "" {
 			v, _ := json.Marshal(weeklyNote{name, fmt.Sprintf("Raport %s jest gotowy. %s", spanPL(from, end), w.Head), now.UnixMilli()})

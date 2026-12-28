@@ -198,6 +198,7 @@ func (s *Store) watch(ctx context.Context) {
 		}
 		now := time.Now()
 		s.silent(now)
+		s.scans(now)
 		if err := s.saveAgents(); err != nil {
 			log.Println("agenci:", err)
 		}

@@ -88,6 +88,8 @@ type Store struct {
 	busy     atomic.Bool // trwa porządkowanie bazy
 	devMu    sync.Mutex
 	portMu   sync.Mutex
+	muteMu   sync.RWMutex
+	mutes    map[string]int64 // sprawa → do kiedy (0 = na stałe)
 	mu       sync.Mutex
 	db       *sql.DB
 	book     *Book
@@ -144,6 +146,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err := s.loadGeneral(); err != nil {
 		return nil, err
 	}
+	s.loadMutesOrLog()
 	if _, err := db.Exec(`PRAGMA optimize=0x10002`); err != nil { // statystyki dla planisty zapytań
 		return nil, err
 	}
@@ -513,6 +516,12 @@ func (s *Store) saveAlerts(in []*Alert) []*Alert {
 		}
 		if n, _ := r.RowsAffected(); n > 0 {
 			a.ID, _ = r.LastInsertId()
+			if now := time.Now().UnixMilli(); s.muted(a.Key, now) {
+				if _, err := s.db.Exec(`UPDATE alerts SET ack=1,ack_by=?,ack_ts=? WHERE id=?`, muteBy, now, a.ID); err != nil {
+					log.Println("alert:", err)
+				}
+				continue
+			}
 			out = append(out, a)
 		}
 	}

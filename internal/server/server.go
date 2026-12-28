@@ -50,6 +50,7 @@ type Server struct {
 	token    string
 	demo     bool
 	ntfy     *Ntfy
+	chans    *Channels
 	cs       *CrowdSec
 	updates  *Updates
 	rollout  *Rollout
@@ -104,6 +105,9 @@ func Run(demo bool) error {
 	if s.ntfy, err = NewNtfy(st); err != nil {
 		return err
 	}
+	if s.chans, err = NewChannels(st); err != nil {
+		return err
+	}
 	if s.cs, err = NewCrowdSec(st); err != nil {
 		return err
 	}
@@ -113,8 +117,12 @@ func Run(demo bool) error {
 		}
 	}
 	st.onLive = func(ev []*Event, al []*Alert) {
+		for _, a := range al {
+			st.dress(a) // powiadomienie w panelu mówi, gdzie i co zrobić
+		}
 		s.broadcast(map[string]any{"events": ev, "alerts": al})
 		s.ntfy.Send(al)
+		s.chans.Send(al)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -447,6 +455,8 @@ func (s *Server) routes() http.Handler {
 		}
 		return "ok", s.auth.changePassword(x, in.Old, in.New)
 	})
+	s.muteRoutes(func(p string, f func(*http.Request, *Session) (any, error)) { admin(p, f) })
+	api("GET /api/usage", s.deviceUsage)
 	api("GET /api/devices", func(r *http.Request) (any, error) {
 		d, err := s.st.Devices()
 		return map[string]any{"devices": d, "learning": s.st.learningUntil(time.Now())}, err
@@ -508,6 +518,9 @@ func (s *Server) routes() http.Handler {
 		return "ok", s.ntfy.Delete()
 	})
 	s.blockRoutes(admin)
+	if s.chans != nil {
+		s.channelRoutes(func(p string, f func(*http.Request, *Session) (any, error)) { admin(p, f) }, noDemo)
+	}
 	admin("GET /api/resolvers", func(*http.Request, *Session) (any, error) { return s.rdns.view(), nil })
 	admin("POST /api/resolvers", func(r *http.Request, _ *Session) (any, error) {
 		var in struct {

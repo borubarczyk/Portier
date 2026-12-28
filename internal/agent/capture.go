@@ -14,6 +14,7 @@ import (
 const (
 	maxPairs  = 50000 // skan portów nie może zapchać pamięci
 	maxReport = 300
+	maxProbes = 100 // tyle dodatkowych drobnych rozmów w sieci lokalnej, po nich widać skanowanie
 	maxNames  = 500
 )
 
@@ -161,7 +162,14 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 	}
 	sort.Slice(s.Flows, func(a, b int) bool { return s.Flows[a].Down+s.Flows[a].Up > s.Flows[b].Down+s.Flows[b].Up })
 	if len(s.Flows) > maxReport {
-		s.Flows = s.Flows[:maxReport]
+		out, n := s.Flows[:maxReport:maxReport], 0
+		for _, f := range s.Flows[maxReport:] {
+			if n < maxProbes && f.Proto == "TCP" && proto.IsPrivate(f.In) && proto.IsPrivate(f.Out) {
+				out = append(out, f)
+				n++
+			}
+		}
+		s.Flows = out
 	}
 	m.pairs, m.names, m.down, m.up, m.since = map[pair]*pairBytes{}, map[string]string{}, 0, 0, now
 	return s

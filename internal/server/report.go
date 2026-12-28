@@ -164,6 +164,7 @@ func (s *Server) dailyReport(ctx context.Context) {
 				log.Println("raport dzienny:", err)
 			}
 		}
+		s.channelReports(now)
 		select {
 		case <-ctx.Done():
 			return

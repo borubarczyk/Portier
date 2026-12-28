@@ -184,15 +184,15 @@ export function table(id, cols, rows, open, step = 100, opt = {}) {
 }
 
 /* wykres słupkowy w czasie: kolejne serie jedna na drugiej */
-export function bars({ data, from, step, series, height = 120, label, pick }) {
+export function bars({ data, from, step, series, height = 120, label, pick, fmt = nf.format }) {
   const n = data.length, sum = b => series.reduce((a, x) => a + (b[x.i] || 0), 0), top = Math.max(1, ...data.map(sum)), span = step * n
   const f = x => { const a = new Date(x); return span > 2 * 864e5 ? day(a) : `${p2(a.getHours())}:${p2(a.getMinutes())}` }
   const ticks = narrow() ? 3 : 7
   return h('div', { class: 'bars' }, h('div', { class: 'cols', style: `height:${height}px`, role: 'img', 'aria-label': label }, data.map((b, i) => tipOn(h('div', { class: 'col' + (pick ? ' go' : ''), onclick: pick ? () => pick(from + i * step, from + (i + 1) * step) : null },
     h('div', { style: `height:${sum(b) / top * 100}%` }, [...series].reverse().filter(x => b[x.i]).map(x => h('i', { style: `flex-grow:${b[x.i]};background:${x.color}` })))),
-  () => [h('b', {}, nf.format(sum(b))), ...series.filter(x => b[x.i]).map(x => h('span', { class: 'ln' }, `${x.name}: ${nf.format(b[x.i])}`)), h('span', { class: 'ln' }, when(from + i * step))]))),
+  () => [h('b', {}, fmt(sum(b))), ...series.filter(x => b[x.i]).map(x => h('span', { class: 'ln' }, `${x.name}: ${fmt(b[x.i])}`)), h('span', { class: 'ln' }, when(from + i * step))]))),
   h('div', { class: 'axis' }, Array.from({ length: ticks }, (_, i) => h('span', { style: `left:${i / (ticks - 1) * 100}%` }, i === ticks - 1 ? 'teraz' : f(from + span * i / (ticks - 1))))),
-  h('div', { class: 'legend' }, series.length > 1 ? series.map(x => h('span', {}, h('i', { class: 'sw', style: `background:${x.color}` }), x.name)) : null, h('span', { class: 'end' }, `Najwyższy słupek: ${nf.format(top)}`)))
+  h('div', { class: 'legend' }, series.length > 1 ? series.map(x => h('span', {}, h('i', { class: 'sw', style: `background:${x.color}` }), x.name)) : null, h('span', { class: 'end' }, `Najwyższy słupek: ${fmt(top)}`)))
 }
 export const SEVS = SEV.map((name, i) => ({ i, name, color: `var(--s${i})` }))
 // Pole nie dla zapamiętanych danych: przeglądarka i menedżery haseł wpisywałyby

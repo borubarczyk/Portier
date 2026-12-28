@@ -31,6 +31,7 @@ type NetLive struct {
 	names   map[string]string
 	use     map[useKey]*useVal
 	trimmer flowTrim
+	scan    scanWatch
 	local   map[[2]string]int // para adresów → ostatni port po naszej stronie
 }
 
@@ -59,6 +60,7 @@ func NewNetLive() *NetLive {
 }
 
 func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
+	n.scan.see(s.Flows, now)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	a := n.agents[agent]

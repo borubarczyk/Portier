@@ -7,6 +7,7 @@ import { ports, openPort } from './ports.js'
 import { settings } from './settings.js'
 import { mfaForm, field } from './forms.js'
 import { backdrop } from './net.js'
+import { popAlerts, popAttacks, clearPops } from './pop.js'
 
 const EV = ['kind', 'outcome', 'user', 'service', 'site', 'code', 'tag', 'source', 'method'], ALL = ['ip', 'verdict', 'country', 'org', 'scope', 'agent', ...EV]
 // widok: nazwa, funkcja, grupa, filtry bez zastosowania
@@ -43,7 +44,7 @@ app.logout = guard(async () => { await post('logout'); app.showLogin() })
 let es
 const WHY = { rola: 'To konto nie ma dostępu do Portiera. Poproś admina o rolę w Keycloak.', niedostepny: 'Keycloak teraz nie odpowiada. Zaloguj się kontem lokalnym.', sso: 'Logowanie przez Keycloak się nie udało. Spróbuj jeszcze raz.' }
 function gate(...k) {
-  es?.close(); es = null; seq++; clearTimeout(timer); timer = 0; D.hide(); closePop(); document.body.classList.remove('in', 'busy')
+  es?.close(); es = null; seq++; clearTimeout(timer); timer = 0; D.hide(); closePop(); clearPops(); document.body.classList.remove('in', 'busy')
   main.replaceChildren(backdrop(), h('div', { class: 'login' }, h('img', { src: 'icon.svg', alt: '', width: 56, height: 56 }), h('h1', {}, 'Portier'), k, langPick()))
   main.querySelector('input')?.focus()
 }
@@ -69,7 +70,7 @@ function connect() {
   const l = $('#live')
   es.onopen = () => { l.className = 'live on'; l.textContent = T('Na żywo') }
   es.onerror = () => { l.className = 'live off'; l.textContent = T('Brak łączności'); if (es?.readyState === 2) setTimeout(() => api('about').then(connect).catch(() => { if (es) setTimeout(connect, 5000) }), 3000) }
-  es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; live?.(m); if (m.alerts?.length) { toast(m.alerts[0].title); app.count() } }
+  es.onmessage = e => { const m = JSON.parse(e.data); m.events ||= []; live?.(m); if (m.alerts?.length) { popAlerts(m.alerts); app.count() } popAttacks(m.events) }
 }
 async function start() {
   try { st.me = await api('me') } catch (e) { if (e.message !== 'auth') gate(h('p', { class: 'soft' }, 'Nie mogę połączyć się z serwerem. Sprawdź sieć lub VPN.'), h('button', { class: 'btn main', onclick: start }, 'Spróbuj ponownie')); return }

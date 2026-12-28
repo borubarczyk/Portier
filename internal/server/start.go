@@ -62,7 +62,10 @@ var startSteps = []startStep{
 		}
 		return false, state
 	}},
-	{"ntfy", "Alarmy na telefon", "Powiadomienie ntfy, gdy trzeba zareagować.", "Podłącz ntfy", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{"ntfy", "Alarmy na telefon", "Powiadomienie, gdy trzeba zareagować: ntfy, e-mail, Teams, Slack i inne.", "Podłącz powiadomienia", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+		if s.chans != nil && len(s.chans.list()) > 0 {
+			return true, ""
+		}
 		if s.ntfy == nil {
 			return false, ""
 		}
