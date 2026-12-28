@@ -356,6 +356,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/web", s.web)
 	api("GET /api/net", s.netState)
 	api("GET /api/paths", s.paths)
+	api("GET /api/flow", s.flow)
 	api("GET /api/conns", s.connList)
 	api("GET /api/conn", s.connOne)
 	api("GET /api/ports", s.portList)

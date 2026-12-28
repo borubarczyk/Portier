@@ -1,6 +1,6 @@
 // Panel szczegółów. Każdą pozycję w każdym widoku da się tu otworzyć, a z niej
 // przejść dalej; „Wstecz” cofa o jeden krok, a nie zamyka całości.
-import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, codeChip, cap, tip, span, raw, named, LOC, T } from './ui.js'
+import { $, h, s, st, app, api, post, admin, kids, icon, guard, toast, btn, empty, sec, two, table, bars, SEVS, mark, vlabel, sev, color, VERDICT, country, place, nf, when, exact, stamp, size, rate, codeChip, cap, tip, span, raw, named, LOC, T } from './ui.js'
 import { F, FIELDS, addTerm, hash, params, valueLabel, shown } from './filter.js'
 import { addrForm, ratingOf } from './forms.js'
 import { threatPart } from './threats.js'
@@ -173,10 +173,26 @@ export const openP2P = g => open('Program torrent', 'p' + g.agent + '|' + g.who,
     h('div', { class: 'nums' }, [['Trwa', nf.format(n.live)], ['Zakończone', nf.format(n.ended)], ['Adresy', nf.format(n.ips)], ['Dane', n.down < 0 ? 'Nie zmierzono' : `↓ ${size(n.down)} ↑ ${size(n.up)}`]].map(([a, b]) => h('div', {}, h('strong', {}, b), h('span', {}, a)))),
     part('Połączenia', table('p2p', [connCols()[0], ...connCols().slice(3, 5), ...connCols().slice(6, 8)], d.rows, c => openConn(c.id), 40, { all: async () => (await api('conns?all=1&' + params({ group: g.agent + '|' + g.who }))).rows }), d.total > d.rows.length ? h('p', { class: 'soft' }, `Widać ${d.rows.length} z ${nf.format(d.total)}.`) : null, h('p', { class: 'soft note-s' }, 'Połączenia torrentów trzymamy 2 dni.'))]
 })
-export const openFlow = (r, amount, agent) => open('Przepływ danych', ['p', r.src, r.dst, r.port].join('|'), async () => [
-  h('div', { class: 'd-head' }, h('h1', {}, named(r.src_name || r.src), ' → ', named(r.dst_name || r.dst))),
-  part('Skąd to wiemy', chain([{ d: agent.endsWith('(NetFlow)') ? `Router przysłał podsumowanie tej rozmowy (${agent}).` : `Agent na ${agent} policzył pakiety na karcie sieciowej.` }, { d: 'Stronę, która zaczęła rozmowę, rozpoznajemy po numerach portów: serwer ma zwykle niższy.' }, r.dst_name && r.dst_name.includes('.') ? { d: 'Nazwa pochodzi z zapytania DNS albo z początku połączenia TLS.' } : null])),
-  part('Dane', facts(fact('Skąd', nameIP(r.src_name, r.src), { open: () => openIP(r.src) }), fact('Dokąd', nameIP(r.dst_name, r.dst), { open: () => openIP(r.dst) }), fact('Ocena drugiej strony', vlabel(r.verdict)), fact('Usługa', r.app), fact('Port', r.port ? String(r.port) : ''), fact('Kraj', country(r.geo.cc)), fact('Operator', raw(r.geo.org)), fact('Ilość', amount(r.v))))])
+// Co to za ruch: program, kierunek danych, druga strona i co z tym zrobić.
+const LVL = { ok: 'known', ask: 'watch', bad: 'attack', unknown: 'normal' }
+const HOW = { conn: 'Agent widział to połączenie na liście systemu.', port: 'Ten program czeka na porcie, którym idzie ten ruch.', guess: 'To domysł po porcie i programach działających na tej maszynie.' }
+export const openFlow = (a, b, agent) => open('Przepływ danych', ['p', a, b].join('|'), async () => {
+  const d = await api('flow?' + new URLSearchParams({ a, b, agent, h: F.h })), i = d.info, s = d.sum, all = s.down + s.up
+  const us = () => named(d.in_name || d.in), them = () => named(d.peer_name || d.peer), net = agent.endsWith('(NetFlow)')
+  const way = !all ? 'Jeszcze nie zmierzono' : s.down > s.up * 1.5 ? ['Głównie przychodzą do ', us()] : s.up > s.down * 1.5 ? ['Głównie wychodzą z ', us()] : 'Po równo w obie strony'
+  return [h('div', { class: 'd-head' }, h('h1', {}, us(), ' ↔ ', them()), h('p', { class: 'soft num' }, raw([d.in, d.peer].join(' ↔ '))), h('div', { class: 'acts' }, btn(admin() && !i.private ? 'Adres: oznacz lub zablokuj' : 'Pokaż adres', () => openIP(d.peer), 'main'), btn('Połączenia tego adresu', () => goTo('polaczenia', [['ip', d.peer, d.peer_name ? `${d.peer_name} (${d.peer})` : d.peer]]), 'plain'))),
+    part('Najważniejsze', h('dl', { class: 'answers' },
+      ans('Czy to pożądane?', h('span', { class: 'v' }, mark(LVL[d.level]), d.title), d.why.map((x, n) => [n ? ' ' : '', x])),
+      ans('Który program?', d.progs.length ? d.progs.map((p, n) => [n ? ', ' : '', p.conn ? h('button', { type: 'button', class: 'linkish', onclick: () => openConn(p.conn) }, raw(p.who)) : raw(p.who), p.label ? [' (', p.label, ')'] : '']) : 'Nie wiadomo', d.progs.length ? HOW[d.progs[0].how] : ''),
+      ans('W którą stronę idą dane?', way, all ? [`Odebrane ${size(s.down)}, wysłane ${size(s.up)}.`, d.now[0] + d.now[1] ? ` Teraz ↓ ${rate(d.now[0])} ↑ ${rate(d.now[1])}.` : ''] : ''),
+      ans('Kto jest po drugiej stronie?', i.private ? 'Urządzenie w Twojej sieci' : [raw(i.geo.org) || 'Nieznany operator', i.geo.cc ? [', ', country(i.geo.cc)] : ''], d.hosting ? 'To firma, która wynajmuje serwery. Jej nazwa nie mówi, kto z tego serwera korzysta.' : ''))),
+    i.private || d.level === 'ok' ? null : part('Co możesz zrobić', chain([
+      { d: d.progs.length ? 'Sprawdź, czy znasz ten program i czy powinien teraz przesyłać dane.' : d.owner ? 'Na tej maszynie otwórz Monitor zasobów (Windows, zakładka Sieć) albo uruchom „ss -tunp” (Linux) i znajdź ten adres.' : 'Sprawdź, co to za urządzenie i co na nim teraz działa.' },
+      { d: 'Znasz ten ruch? Oznacz adres jako zaufany, a następnym razem będzie to od razu widać.' },
+      { d: 'Nie znasz? Zamknij program i zobacz, czy ruch ustał. Jeśli nie ustał, zablokuj adres.' }])),
+    part('Skąd to wiemy', chain([{ d: net ? `Router przysłał podsumowanie tej rozmowy (${agent}).` : `Agent na ${agent} policzył pakiety na karcie sieciowej.` }, { d: 'Dane liczymy za okres wybrany u góry, z dokładnością do godziny.' }, { d: 'Stronę, która zaczęła rozmowę, rozpoznajemy po numerach portów: serwer ma zwykle niższy. Przy torrentach bywa to mylące.' }, { d: 'Portier widzi adresy, ilość danych i program, ale nie treść.' }])),
+    part('Dane', facts(fact('Twoja strona', nameIP(d.in_name, d.in), { open: () => openIP(d.in) }), fact('Druga strona', nameIP(d.peer_name, d.peer), { open: () => openIP(d.peer) }), fact('Ocena drugiej strony', vlabel(i.verdict)), fact('Położenie', place(i.geo)), fact('Maszyna', d.owner, { open: () => openEntity('agent', d.owner) }), fact('Port', d.port ? String(d.port) : '')))]
+})
 export const devName = d => d.custom || d.name || (d.vendor ? 'Urządzenie ' + d.vendor : 'Nieznane urządzenie')
 export const devT = d => d.custom || d.name ? raw(devName(d)) : devName(d)
 export const openDevice = mac => open('Urządzenie', 'd' + mac, async () => {

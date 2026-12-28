@@ -36,7 +36,7 @@ export function lanes(t, max, openIP) {
   }), h('div', { class: 'axis lane-axis' }, h('i', {}), h('div', {}, Array.from({ length: ticks }, (_, i) => h('span', { style: `left:${i / (ticks - 1) * 100}%` }, i === ticks - 1 ? 'teraz' : fmt(t.from + span * i / (ticks - 1)))))))
 }
 export const flowColor = v => v === 'attack' ? 'var(--attack)' : v === 'watch' ? 'var(--watch)' : 'var(--c2)'
-export function sankey(d, amount, pick, openIP, only) {
+export function sankey(d, amount, pick, openIP, only, openLink) {
   for (const n of [...d.sources, ...d.dests]) if (n.id === '*' || !n.ip) n.label = T(n.label) // reszta, kraj; nazwy adresów zostają
   const W = Math.max(300, main.clientWidth || innerWidth - (narrow() ? 44 : 60)), small = W < 700
   const lw = small ? W * .3 : 210, x0 = lw, rw = small ? W * .36 : 270, x1 = W - rw, bar = small ? 6 : 10, gap = 8, slot = small ? 34 : 24
@@ -68,7 +68,9 @@ export function sankey(d, amount, pick, openIP, only) {
     const p = pos.get(l)
     const el = s('path', { class: 'rib', fill: flowColor(l.verdict), d: `M${a0} ${p.y0}C${xm} ${p.y0} ${xm} ${p.y1} ${x1} ${p.y1}V${p.y1 + Math.max(1, p.t1)}C${xm} ${p.y1 + Math.max(1, p.t1)} ${xm} ${p.y0 + Math.max(1, p.t0)} ${a0} ${p.y0 + Math.max(1, p.t0)}Z` })
     el.link = l
-    return tipOn(el, () => [h('b', {}, amount(l.v)), h('span', {}, raw(`${label(l.src, L.m)} → ${label(l.dst, R.m)}`))])
+    const a = L.m.get(l.src).n, b = R.m.get(l.dst).n
+    if (openLink && a.ip && b.ip) { el.classList.add('act'); el.addEventListener('click', () => openLink(a.ip, b.ip)) }
+    return tipOn(el, () => [h('b', {}, amount(l.v)), h('span', {}, raw(a.label), ' → ', raw(b.label), ': ', amount(l.out)), h('span', {}, raw(b.label), ' → ', raw(a.label), ': ', amount(Math.max(0, l.v - l.out))), a.ip && b.ip ? h('span', {}, 'Kliknij, żeby zobaczyć, co to jest') : null])
   })
   const focus = f => paths.forEach(p => p.classList.toggle('dim', !!f && !f(p.link)))
   const node = (p, left) => {
@@ -83,7 +85,7 @@ export function sankey(d, amount, pick, openIP, only) {
     return tipOn(g, () => [h('b', {}, raw(n.label)), h('span', {}, [amount(n.v), n.ip && n.ip !== n.label ? n.ip : '', left ? (other ? '' : only ? 'Kliknij, żeby pokazać wszystkich' : 'Kliknij, żeby zostawić tylko to źródło') : n.ip ? 'Kliknij po szczegóły' : ''].filter(Boolean).join(' · '))])
   }
   svg.append(...paths, ...[...L.m.values()].map(p => node(p, true)), ...[...R.m.values()].map(p => node(p, false)))
-  return h('div', { class: 'sankeybox' }, h('div', { class: 'ends' }, h('span', {}, 'Skąd'), h('span', {}, 'Dokąd')), svg)
+  return h('div', { class: 'sankeybox' }, h('div', { class: 'ends' }, h('span', {}, 'Kto zaczął'), h('span', {}, 'Z kim')), svg)
 }
 export function speed(p) {
   const last = p[p.length - 1]

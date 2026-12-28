@@ -229,7 +229,7 @@ li.new .ev{animation:arrive .9s ease-out}
 .ends{display:flex;justify-content:space-between;color:var(--soft);font-size:12.5px;margin-bottom:6px}
 .sankey{display:block;max-width:100%;height:auto;font-size:13.5px}
 .sankey text{fill:var(--ink);font-weight:600}.sankey .sub{fill:var(--soft);font-weight:450;font-size:12.5px}
-.rib{opacity:.36;transition:opacity .15s}.rib:hover{opacity:.75}.rib.dim{opacity:.06}
+.rib.act{cursor:pointer}.rib{opacity:.36;transition:opacity .15s}.rib:hover{opacity:.75}.rib.dim{opacity:.06}
 .node.act{cursor:pointer}.node:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .pickm{display:grid;gap:3px;font-size:12.5px;color:var(--soft)}.pickm select{color:var(--ink);font-size:14.5px}
 
@@ -356,7 +356,7 @@ details>summary{cursor:pointer}
 .err{background:color-mix(in srgb,var(--attack) 24%,var(--surface))}
 
 #tip{position:fixed;z-index:50;pointer-events:none;background:var(--raised);border:1px solid var(--border);border-radius:7px;padding:7px 11px;max-width:300px;box-shadow:var(--shadow);font-size:13.5px}
-#tip b{display:block}#tip span{color:var(--soft)}#tip .ln{display:block}
+#tip b{display:block}#tip span{display:block;color:var(--soft)}#tip .ln{display:block}
 #toast{position:fixed;z-index:60;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-weight:600;max-width:90vw}
 .backdrop{position:fixed;inset:0;width:100%;height:100%}
 .login{position:relative;min-height:92vh;display:grid;place-content:center;gap:14px;width:min(330px,calc(100% - 32px));margin:0 auto}

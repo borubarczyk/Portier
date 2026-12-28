@@ -18,7 +18,8 @@ type pathRow struct {
 	DstName string  `json:"dst_name"`
 	Port    int     `json:"port"`
 	App     string  `json:"app"`
-	V       float64 `json:"v"` // bajty, a na żywo bity na sekundę
+	V       float64 `json:"v"`   // bajty, a na żywo bity na sekundę
+	Out     float64 `json:"out"` // z tego od Src do Dst, reszta wraca
 	IP      string  `json:"ip"`
 	Verdict string  `json:"verdict"`
 	Geo     Geo     `json:"geo"`
@@ -38,6 +39,7 @@ type pathLink struct {
 	Src     string  `json:"src"`
 	Dst     string  `json:"dst"`
 	V       float64 `json:"v"`
+	Out     float64 `json:"out"`
 	Verdict string  `json:"verdict"`
 }
 
@@ -59,8 +61,8 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 	q := r.URL.Query()
 	agent := q.Get("agent")
 	var out []pathRow
-	add := func(in, peer, name string, port int, served bool, v float64) {
-		p := pathRow{Src: in, Dst: peer, Port: port, V: v, IP: peer, served: served}
+	add := func(in, peer, name string, port int, served bool, v, down float64) {
+		p := pathRow{Src: in, Dst: peer, Port: port, V: v, Out: v - down, IP: peer, served: served}
 		if name == "" {
 			name = s.st.net.domain(peer)
 		}
@@ -70,6 +72,7 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 		}
 		if served {
 			p.Src, p.Dst, p.SrcName, p.DstName = p.Dst, p.Src, p.DstName, p.SrcName
+			p.Out = down
 		}
 		out = append(out, p)
 	}
@@ -85,11 +88,11 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 		n.mu.Unlock()
 		for _, f := range live {
 			if f.bps > 0 {
-				add(f.In, f.Out, "", f.Port, f.Served, f.bps)
+				add(f.In, f.Out, "", f.Port, f.Served, f.bps, f.bps*float64(f.Down)/float64(f.Down+f.Up))
 			}
 		}
 	} else {
-		rows, err := s.st.db.Query(`SELECT inip,peer,port,served,MAX(name),SUM(down+up) FROM netflow WHERE agent=? AND hour>=? GROUP BY inip,peer,port,served`, agent, since(r)-3600000)
+		rows, err := s.st.db.Query(`SELECT inip,peer,port,served,MAX(name),SUM(down+up),SUM(down) FROM netflow WHERE agent=? AND hour>=? GROUP BY inip,peer,port,served`, agent, since(r)-3600000)
 		if err != nil {
 			return nil, err
 		}
@@ -98,11 +101,11 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 			var in, peer, name string
 			var port int
 			var served bool
-			var v float64
-			if err := rows.Scan(&in, &peer, &port, &served, &name, &v); err != nil {
+			var v, down float64
+			if err := rows.Scan(&in, &peer, &port, &served, &name, &v, &down); err != nil {
 				return nil, err
 			}
-			add(in, peer, name, port, served, v)
+			add(in, peer, name, port, served, v, down)
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -199,6 +202,7 @@ func (s *Server) paths(r *http.Request) (any, error) {
 			links[k] = &pathLink{Src: p.Src, Dst: id}
 		}
 		links[k].V += p.V
+		links[k].Out += p.Out
 		links[k].Verdict = worse(links[k].Verdict, peer)
 		total += p.V
 	}
@@ -261,6 +265,7 @@ func (s *Server) paths(r *http.Request) (any, error) {
 			merged[k] = &pathLink{Src: k.s, Dst: k.d}
 		}
 		merged[k].V += l.V
+		merged[k].Out += l.Out
 		merged[k].Verdict = worse(merged[k].Verdict, l.Verdict)
 	}
 	ll := []*pathLink{}
