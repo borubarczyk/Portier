@@ -36,7 +36,7 @@ func (s *Server) flow(r *http.Request) (any, error) {
 	if in == "" || peer == "" {
 		return nil, fmt.Errorf("to nie jest adres IP")
 	}
-	sum, in, peer, err := s.flowSum(agent, in, peer, since(r)-3600000)
+	sum, in, peer, err := s.st.flowSum(agent, in, peer, since(r)-3600000)
 	if err != nil {
 		return nil, err
 	}
@@ -51,10 +51,10 @@ func (s *Server) flow(r *http.Request) (any, error) {
 			}
 		}
 	}
-	local := n.local[[2]string{in, peer}]
 	n.mu.Unlock()
+	local := n.localPort(in, peer)
 
-	owner, prog, err := s.flowProgs(in, peer, local, sum, since(r))
+	owner, prog, err := s.st.flowProgs(in, peer, local, sum, since(r))
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (s *Server) flow(r *http.Request) (any, error) {
 }
 
 // flowSum liczy dane między dwoma adresami i ustala, który z nich jest nasz.
-func (s *Server) flowSum(agent, a, b string, from int64) (x flowSum, in, peer string, err error) {
+func (s *Store) flowSum(agent, a, b string, from int64) (x flowSum, in, peer string, err error) {
 	in, peer = a, b
 	if isPrivate(b) && !isPrivate(a) {
 		in, peer = b, a
@@ -85,7 +85,7 @@ func (s *Server) flowSum(agent, a, b string, from int64) (x flowSum, in, peer st
 			x.v, x.port, x.srv = down+up, port, srv
 		}
 	}
-	rows, err := s.st.db.Query(`SELECT inip,port,served,SUM(down),SUM(up) FROM netflow WHERE agent=? AND hour>=? AND ((inip=? AND peer=?) OR (inip=? AND peer=?)) GROUP BY inip,port,served`, agent, from, in, peer, peer, in)
+	rows, err := s.db.Query(`SELECT inip,port,served,SUM(down),SUM(up) FROM netflow WHERE agent=? AND hour>=? AND ((inip=? AND peer=?) OR (inip=? AND peer=?)) GROUP BY inip,port,served`, agent, from, in, peer, peer, in)
 	if err != nil {
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Server) flowSum(agent, a, b string, from int64) (x flowSum, in, peer st
 	if err = rows.Err(); err != nil {
 		return
 	}
-	n := s.st.net // jeszcze niezapisane
+	n := s.net // jeszcze niezapisane
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for k, v := range n.use {
@@ -115,27 +115,27 @@ func (s *Server) flowSum(agent, a, b string, from int64) (x flowSum, in, peer st
 }
 
 // flowProgs szuka programu od najpewniejszego dowodu do domysłu.
-func (s *Server) flowProgs(in, peer string, local int, sum flowSum, from int64) (owner string, out []flowProg, err error) {
-	s.st.mu.Lock()
-	for a, ips := range s.st.agentIPs {
+func (s *Store) flowProgs(in, peer string, local int, sum flowSum, from int64) (owner string, out []flowProg, err error) {
+	s.mu.Lock()
+	for a, ips := range s.agentIPs {
 		if ips[in] && (owner == "" || a < owner) {
 			owner = a
 		}
 	}
 	torrent := ""
-	for _, x := range s.st.conns[owner] {
+	for _, x := range s.conns[owner] {
 		if x.Class == "p2p" || x.Class == "p2ppanel" {
 			torrent = x.Who()
 		}
 	}
-	s.st.mu.Unlock()
+	s.mu.Unlock()
 	if owner == "" {
 		return
 	}
 	has := func(who string) bool {
 		return slices.ContainsFunc(out, func(p flowProg) bool { return p.Who == who })
 	}
-	conns, err := s.st.Conns("ip=? AND agent=? AND (last>=? OR ended=0) ORDER BY ended=0 DESC,last DESC LIMIT 200", peer, owner, from)
+	conns, err := s.Conns("ip=? AND agent=? AND (last>=? OR ended=0) ORDER BY ended=0 DESC,last DESC LIMIT 200", peer, owner, from)
 	if err != nil {
 		return
 	}
@@ -152,7 +152,7 @@ func (s *Server) flowProgs(in, peer string, local int, sum flowSum, from int64) 
 	}
 	if local > 0 {
 		var ports []*PortRow
-		if ports, _, err = s.st.Ports(time.Now()); err != nil {
+		if ports, _, err = s.Ports(time.Now()); err != nil {
 			return
 		}
 		for _, p := range ports {

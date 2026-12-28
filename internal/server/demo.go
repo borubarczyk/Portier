@@ -141,6 +141,9 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 				log.Println(err)
 			}
 			st.demoPortsTick(time.Now())
+			if i == 0 {
+				st.demoOutflow(now)
+			}
 			if i > 10 {
 				vnc = nil
 			}
@@ -186,7 +189,19 @@ func (st *Store) demoConns(now time.Time) {
 		add("serwer-dom", Conn{Dir: "in", Proc: "sshd", Container: "", IP: "198.51.100.4", Port: 22, Open: 0}, time.Duration(50+i*170)*time.Minute, time.Duration(4+i*9)*time.Second, int64(2100+i*300), int64(3900+i*200))
 		add("serwer-www", Conn{Dir: "in", Proc: "nginx", Container: "npm", IP: "203.0.113.24", Port: 443, Open: 0}, time.Duration(70+i*200)*time.Minute, time.Duration(2+i*6)*time.Minute, int64(240e3*(i+1)), int64(18e6*(i+1)))
 	}
+	add("serwer-dom", Conn{Dir: "out", Proc: "rclone", IP: "198.51.100.140", Port: 443}, 50*time.Minute, 35*time.Minute, 9e6, 1.4e9)
 	st.saveConnsOrLog(true)
+}
+
+// demoOutflow: duża wysyłka do obcego adresu, sprawdzona prawdziwym kodem alarmu.
+func (st *Store) demoOutflow(now time.Time) {
+	_, err := st.db.Exec(`INSERT OR IGNORE INTO netflow VALUES(?,'serwer-dom','192.168.1.31','198.51.100.140',443,0,'',9000000,1400000000)`, now.Add(-30*time.Minute).Truncate(time.Hour).UnixMilli())
+	if err == nil {
+		err = st.outflow(now)
+	}
+	if err != nil {
+		log.Println("demo, wysyłanie:", err)
+	}
 }
 
 var demoListen = map[string][]Listen{

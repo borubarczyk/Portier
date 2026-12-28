@@ -21,6 +21,7 @@ type General struct {
 	Days         int     `json:"days"`          // ile dni trzymać historię
 	Fade         float64 `json:"fade"`          // po ilu dniach podejrzenia tracą połowę wagi
 	UploadMB     int     `json:"upload_mb"`     // od ilu MB na godzinę dziwi wysyłanie
+	OutMB        int     `json:"out_mb"`        // od ilu MB na dobę do jednego nieznanego adresu; 0 wyłącza
 	Silent       int     `json:"silent"`        // po ilu minutach ciszy agent alarmuje
 	Home         string  `json:"home"`          // położenie na mapie: szerokość,długość
 	AgentUpdates bool    `json:"agent_updates"` // agenci aktualizują się sami, po jednej maszynie
@@ -33,7 +34,7 @@ var general atomic.Pointer[General]
 const generalKey = "cfg|general"
 
 func defaults() General {
-	g := General{Days: 30, Fade: 3, UploadMB: 200, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, AgentUpdates: true, Lang: "pl"}
+	g := General{Days: 30, Fade: 3, UploadMB: 200, OutMB: 500, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, AgentUpdates: true, Lang: "pl"}
 	if n, err := strconv.Atoi(env("PORTIER_DAYS", "30")); err == nil {
 		g.Days = n
 	}
@@ -73,6 +74,8 @@ func (g *General) check() error {
 		return errors.New("słabnięcie oceny: od 0,1 do 365 dni")
 	case g.UploadMB < 1 || g.UploadMB > 10000000:
 		return errors.New("próg wysyłania: co najmniej 1 MB")
+	case g.OutMB < 0 || g.OutMB > 10000000:
+		return errors.New("próg wysyłania do nieznanego adresu: 0 albo więcej MB")
 	case g.Silent < 1 || g.Silent > 10080:
 		return errors.New("milcząca maszyna: od 1 minuty do 7 dni")
 	case g.Home != "" && g.point() == nil:

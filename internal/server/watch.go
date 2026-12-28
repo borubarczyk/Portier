@@ -154,7 +154,7 @@ func (s *Store) unusualUpload(now time.Time) error {
 func sizePL(b int64) string {
 	f, u := float64(b), 0
 	units := []string{"B", "kB", "MB", "GB", "TB"}
-	for f >= 1000 && u < 4 {
+	for f >= 1000 && u < 4 && (u != 2 || f >= 10000) { // do 10 GB w MB, bo „1 GB” zaokrąglało 1,4 GB
 		f, u = f/1000, u+1
 	}
 	return fmt.Sprintf("%.0f %s", f, units[u])
@@ -204,6 +204,9 @@ func (s *Store) watch(ctx context.Context) {
 		if i%5 == 0 {
 			if err := s.unusualUpload(now); err != nil {
 				log.Println("nietypowy ruch:", err)
+			}
+			if err := s.outflow(now); err != nil {
+				log.Println("ruch wychodzący:", err)
 			}
 		}
 	}
