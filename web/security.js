@@ -1,9 +1,9 @@
 // Ustawienia, sekcja Bezpieczeństwo: ochrona samego panelu.
-import { h, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap, raw, named, T } from './ui.js'
+import { h, hoist, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap, raw, named, T } from './ui.js'
 import { chain, openFacts, openIP } from './details.js'
 import { hinted } from './hint.js'
 
-const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
+const card = (t, desc, ...k) => hoist(h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k))
 const fact = (k, v) => v ? h('div', { class: 'fact' }, h('dt', {}, k), h('dd', {}, h('span', {}, v))) : null
 const IDLE = { 15: '15 minut', 60: '1 godzina', 240: '4 godziny', 720: '12 godzin', 1440: 'Doba', 0: 'Wyłączone (najwyżej 7 dni od zalogowania)' }
 const KIND = { wejscie: 'Wejście', odmowa: 'Odmowa', zmiana: 'Zmiana' }

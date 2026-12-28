@@ -40,6 +40,9 @@ export function markPath(v, r) {
 export const mark = v => s('svg', { class: 'mk', viewBox: '-6 -6 12 12', 'aria-hidden': 'true' }, s('path', { d: markPath(v, 5.2), fill: color(v) }))
 export const vlabel = v => h('span', { class: 'v' }, mark(v), VERDICT[v] || VERDICT.normal)
 export const SEV = ['Zwykłe', 'Warte uwagi', 'Ostrzeżenie', 'Krytyczne']
+// Pilność alarmu: co sprawdzić najpierw.
+export const URG = { 3: ['s3', 'Pilne'], 2: ['s2', 'Ważne'], 1: ['s1', 'Może poczekać'] }
+export const urg = n => h('span', { class: 'v' }, h('i', { class: 'sev ' + URG[n][0], 'aria-hidden': 'true' }), n === 3 ? h('b', {}, URG[n][1]) : URG[n][1])
 export const sev = n => h('span', { class: 'v' }, h('i', { class: 'sev s' + n, 'aria-hidden': 'true' }), SEV[n])
 
 const ICON = {
@@ -118,7 +121,7 @@ export function tipOn(el, make) {
 export const empty = (t, ...k) => h('div', { class: 'empty' }, h('p', {}, t), k)
 // Nagłówek sekcji: węzeł i linia. Prawa strona to przyciski albo liczba.
 export const sec = (title, ...right) => h('div', { class: 'sec' }, h('h2', {}, title), h('i', { class: 'wire', 'aria-hidden': 'true' }), right.length ? h('div', { class: 'sec-r' }, right) : null)
-export const panel = (title, right, ...body) => h('section', { class: 'panel' }, title ? sec(title, ...[right].flat().filter(Boolean)) : null, body)
+export const panel = (title, right, ...body) => hoist(h('section', { class: 'panel' }, title ? sec(title, ...[right].flat().filter(Boolean)) : null, body))
 export const head = (t, sub, ...right) => h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, t), sub ? h('p', {}, sub) : null), right.length ? h('div', { class: 'acts' }, right) : null)
 export const seg = (cur, opts, set, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label || null }, opts.map(([k, n]) => h('button', { type: 'button', 'aria-pressed': String(cur === k), onclick: () => set(k) }, n)))
 // Nazwy języków zawsze we własnym języku.
@@ -129,40 +132,47 @@ export const two = (a, b) => h('span', { class: 'cellname' }, h('b', {}, a), b ?
 // Tabela: sortowanie po kliknięciu nagłówka, cały wiersz otwiera szczegóły.
 // Kolumna: t tytuł, f treść, s wartość do sortowania, r do prawej, l etykieta na telefonie.
 const sorts = new Map()
-// Eksport do CSV dla Excela. Treść logów piszą obcy, więc komórka, którą arkusz
-// wziąłby za formułę, dostaje na początku apostrof.
-const CSV = { ev: 'zdarzenia', al: 'alarmy', ips: 'adresy', req: 'zadania-www', sites: 'strony', acc: 'logowania', conn: 'polaczenia', p2p: 'torrent', p2pg: 'programy-torrent', flow: 'ruch', use: 'zuzycie-danych', dns: 'zapytania-dns', dev: 'urzadzenia', ag: 'maszyny', src: 'zrodla', ports: 'otwarte-porty', pgone: 'zamkniete-porty', certs: 'certyfikaty', good: 'udane-logowania', bad: 'nieudane-logowania', blk: 'blokady', blklog: 'zmiany-blokad', sesje: 'sesje', dziennik: 'dziennik-dzialan', book: 'ksiazka-adresowa' }
+// Nazwy plików eksportu. Tabela spoza tej listy nie ma przycisku.
+const FILES = { ev: 'zdarzenia', al: 'alarmy', ips: 'adresy', req: 'zadania-www', sites: 'strony', acc: 'logowania', conn: 'polaczenia', p2p: 'torrent', p2pg: 'programy-torrent', flow: 'ruch', use: 'zuzycie-danych', dns: 'zapytania-dns', dev: 'urzadzenia', ag: 'maszyny', src: 'zrodla', ports: 'otwarte-porty', pgone: 'zamkniete-porty', certs: 'certyfikaty', good: 'udane-logowania', bad: 'nieudane-logowania', blk: 'blokady', blklog: 'zmiany-blokad', sesje: 'sesje', dziennik: 'dziennik-dzialan', book: 'ksiazka-adresowa' }
 const p4 = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${clock(t)}` }
-function cellText(c, r) {
+// Komórka do pliku: liczba, data albo tekst.
+function cellValue(c, r) {
   const v = c.n ? null : (c.x || c.s)?.(r) // x: wartość do pliku, gdy na ekranie jest skrót; n: sortuje się po czasie, ale to nie data
-  if (typeof v === 'number' && v > 1e12 && v < 1e14) return p4(v)
-  if (c.x) return T(v ?? '')
+  if (typeof v === 'number' && v > 1e12 && v < 1e14) return new Date(v)
+  if (c.x) return typeof v === 'number' ? v : T(v ?? '')
   const n = h('span', {}, c.f(r))
   for (const x of n.querySelectorAll('.cellname,.score')) x.replaceWith([...x.children].map(y => y.textContent.trim()).filter(Boolean).join(' · '))
   const t = n.textContent.replace(/[\s\u00a0\u202f]+/g, ' ').trim()
-  return typeof v === 'number' && t.replace(/[ ,.]/g, '') === String(v) ? String(v) : t
+  return typeof v === 'number' && t.replace(/[ ,.]/g, '') === String(v) ? v : t
 }
-function download(id, cols, rows) {
-  const L = lang === 'en' ? ',' : ';', use = cols.filter(c => c.t)
-  const q = t => { t = String(t ?? ''); if (/^[=+\-@\t\r]/.test(t) && !/^-?\d+([.,]\d+)?$/.test(t)) t = "'" + t; return /[";,\n\r]/.test(t) ? '"' + t.replaceAll('"', '""') + '"' : t }
-  const text = [use.map(c => T(c.t)), ...rows.map(r => use.map(c => cellText(c, r)))].map(r => r.map(q).join(L)).join('\r\n')
-  const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' })), download: `portier-${CSV[id]}-${p4(Date.now()).slice(0, 16).replace(' ', '-').replace(':', '')}.csv` })
+async function download(id, cols, rows) {
+  const { xlsx } = await import('./xlsx.js'), use = cols.filter(c => c.t)
+  const file = await xlsx(`Portier ${FILES[id]}`, use.map(c => T(c.t)), rows.map(r => use.map(c => cellValue(c, r))))
+  const a = h('a', { href: URL.createObjectURL(file), download: `portier-${FILES[id]}-${p4(Date.now()).slice(0, 16).replace(' ', '-').replace(':', '')}.xlsx` })
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   toast(`Zapisano wierszy: ${nf.format(rows.length)}`)
+}
+// Przenosi „Eksport XLSX” do linii tytułu albo filtrów, żeby nie zajmował osobnego wiersza.
+export function hoist(box) {
+  const t = box.querySelector('.tbl'), save = t?.save, sec = box.querySelector('.sec'), row = box.querySelector('.tools-row')
+  if (!save || save.closest('.sec,.tools-row')) return box
+  if (sec) { let r = sec.querySelector('.sec-r'); if (!r) sec.append(r = h('div', { class: 'sec-r' })); r.append(save) } else if (row) { save.classList.toggle('end', !row.querySelector('.end')); row.append(save) } else return box
+  t.querySelector('.tbl-x')?.remove()
+  return box
 }
 // opt: all pobiera komplet z serwera, gdy lista pokazuje tylko część; extra to
 // kolumny, które trafiają tylko do pliku.
 export function table(id, cols, rows, open, step = 100, opt = {}) {
-  let max = step
+  let max = step, list = rows
   const box = h('div', { class: 'tbl' })
+  const save = box.save = FILES[id] && rows.length && opt.file !== false ? btn('Eksport XLSX', guard(async () => {
+    save.disabled = true
+    try { await download(id, [...cols, ...(opt.extra || [])], opt.all ? await opt.all() : list) } finally { save.disabled = false }
+  }), 'plain sm') : null
   const paint = () => {
     const so = sorts.get(id), c = so && cols[so.i]
-    const val = c && (c.s || c.f), list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(T(x) ?? '').localeCompare(String(T(y) ?? ''), LOC, { numeric: true })) * so.d }) : rows
-    const save = CSV[id] && rows.length && opt.csv !== false ? btn('Eksport CSV', guard(async e => {
-      const b = e.currentTarget; b.disabled = true
-      try { download(id, [...cols, ...(opt.extra || [])], opt.all ? await opt.all() : list) } finally { b.disabled = false }
-    }), 'plain sm') : null
-    box.replaceChildren(...(save ? [h('div', { class: 'tbl-x' }, save)] : []), h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
+    const val = c && (c.s || c.f); list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(T(x) ?? '').localeCompare(String(T(y) ?? ''), LOC, { numeric: true })) * so.d }) : rows
+    box.replaceChildren(...(save && !save.closest('.sec,.tools-row') ? [h('div', { class: 'tbl-x' }, save)] : []), h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
       const on = so?.i === i, can = c.s || c.r
       return h('th', { class: c.r ? 'r' : null, scope: 'col', 'aria-sort': on ? (so.d > 0 ? 'ascending' : 'descending') : null }, can ? h('button', { type: 'button', onclick: () => { sorts.set(id, { i, d: on ? -so.d : (c.r ? -1 : 1) }); paint() } }, c.t, h('i', { class: 'arr' + (on ? so.d > 0 ? ' up' : ' dn' : ''), 'aria-hidden': 'true' })) : c.t)
     }))), h('tbody', {}, list.slice(0, max).map(r => h('tr', { class: open ? 'go' : null, tabindex: open ? 0 : null, onclick: open ? e => { if (!e.target.closest('button,a,summary,select') && !String(getSelection())) open(r) } : null, onkeydown: open ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(r) } : null },

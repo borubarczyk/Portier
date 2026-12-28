@@ -1,6 +1,6 @@
 // Widoki do oglądania danych. Konfiguracja jest osobno, w settings.js.
-import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, bars, SEVS, sev, mark, vlabel, VERDICT, ORDER, country, place, nf, when, clock, stamp, size, rate, codeChip, narrow, tip, raw, named, LOC, T } from './ui.js'
-import { F, params, commit, show, hasTerm, toggleTerm, active, HOURS } from './filter.js'
+import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, hoist, bars, SEVS, URG, urg, mark, vlabel, VERDICT, ORDER, country, place, nf, when, clock, stamp, size, rate, codeChip, narrow, tip, raw, named, LOC, T } from './ui.js'
+import { F, params, hash, commit, show, hasTerm, toggleTerm, active, HOURS } from './filter.js'
 import { openEvent, openIP, openEntity, openAlert, ack, openConn, openP2P, connCols, openFlow, openDevice, devName, devT, openSource, stateChip, openGroup, openReport, isOpen, goTo } from './details.js'
 import { certPanel } from './certs.js'
 import { makeMap } from './map.js'
@@ -22,7 +22,8 @@ function merge(list) { // kolejne takie same zdarzenia w jednym wierszu
 const evRow = (e, isNew) => h('li', { class: isNew ? 'new' : null }, h('button', { type: 'button', class: 'ev', onclick: () => openEvent(e.id) },
   mark(e.verdict), h('b', {}, named(evName(e)), !e.name && e.cc ? h('span', { class: 'soft' }, ' ' + country(e.cc)) : null), h('time', {}, stamp(e.ts)),
   h('span', { class: 'tx' }, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text, e.times > 1 ? h('span', { class: 'x' }, ` ×${e.times}`) : null, raw(e.agent ? ` · ${e.agent}` : ''))))
-const alertRow = a => h('div', { class: 'alert s' + a.sev }, h('button', { type: 'button', class: 'alert-b', onclick: () => openAlert(a.id) }, h('i', { class: 'sev s' + a.sev }), h('span', {}, h('b', {}, a.title), h('span', { class: 'soft' }, a.text)), h('time', {}, when(a.ts))), admin() ? btn('Sprawdzone', () => ack(a.id), 'plain') : null)
+const DONE = 'Oznacz jako sprawdzone'
+const alertRow = a => h('div', { class: 'alert' }, h('button', { type: 'button', class: 'alert-b', title: T(a.text), onclick: () => openAlert(a.id) }, h('i', { class: 'sev s' + a.urg, title: T(URG[a.urg][1]) }), h('span', {}, h('b', {}, a.title, a.where && !a.title.includes(a.where) ? h('span', { class: 'soft' }, ' · ', raw(a.where)) : null), h('span', { class: 'soft' }, a.todo || a.text)), h('time', {}, when(a.ts))), admin() ? btn(DONE, () => ack(a.id), 'sm') : null)
 const addrCell = r => two(named(r.name || r.ip), r.name ? r.ip : '')
 
 /* ---------- Przegląd ---------- */
@@ -57,22 +58,24 @@ export async function overview(ok) {
 }
 
 /* ---------- Zdarzenia ---------- */
+const evTabs = cur => seg(cur, [['zdarzenia', 'Lista'], ['os', 'Oś czasu']], k => { location.hash = hash(k) }, 'Widok')
 export async function events(ok) {
   const d = await api('events?' + params())
   if (!ok()) return
   let l = d.events
-  const box = h('div', {}), more = h('div', { class: 'more-row' })
+  const box = h('div', {}), slot = h('span', { class: 'slot' }), more = h('div', { class: 'more-row' })
   const paint = () => {
     box.replaceChildren(l.length ? table('ev', [
       { t: 'Czas', x: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }, { t: 'Waga', x: e => SEVS[e.sev].name, f: e => h('i', { class: 'sev s' + e.sev, title: SEVS[e.sev].name }), c: 'tight' }, { t: 'Adres', f: e => e.ip ? h('span', { class: 'v' }, mark(e.verdict), two(named(e.name || e.ip), e.name ? e.ip : country(e.cc))) : h('span', { class: 'soft' }, 'Bez adresu') },
       { t: 'Co się stało', f: e => h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text), c: 'grow' }, { t: 'Konto', f: e => raw(e.user) }, { t: 'Maszyna', f: e => raw(e.agent) }, { t: 'Źródło', f: e => e.source }
     ], l, e => openEvent(e.id), 100000, { all: async () => (await api('events?all=1&' + params())).events, extra: [{ t: 'Oryginalny wpis z logu', x: e => e.raw }] }) : nothing())
+    const save = box.firstElementChild?.save; if (save) { slot.replaceChildren(save); box.querySelector('.tbl-x')?.remove() }
     const last = l[l.length - 1]
     more.replaceChildren(...l.length && l.length < d.total ? [h('span', { class: 'soft' }, `Widać ${nf.format(l.length)} z ${nf.format(d.total)}`), btn('Wczytaj starsze', guard(async () => { const x = await api('events?' + params({ before: `${last.ts}-${last.id}` })); l = [...l, ...x.events]; paint() }))] : [])
   }
   paint()
-  main.replaceChildren(head('Zdarzenia', 'Pełny rejestr tego, co Portier zobaczył. Kliknij wiersz, żeby sprawdzić, skąd to wie.'),
-    l.length ? panel('W czasie', h('span', { class: 'num soft' }, `Razem ${nf.format(d.total)}`), bars({ data: d.chart, from: d.from, step: d.step, series: SEVS, label: 'Zdarzenia w czasie według wagi' })) : '', h('section', { class: 'panel' }, box, more))
+  main.replaceChildren(head('Zdarzenia', 'Pełny rejestr tego, co Portier zobaczył. Kliknij wiersz, żeby sprawdzić, skąd to wie.', evTabs('zdarzenia')),
+    l.length ? panel('W czasie', h('span', { class: 'num soft' }, `Razem ${nf.format(d.total)}`), bars({ data: d.chart, from: d.from, step: d.step, series: SEVS, label: 'Zdarzenia w czasie według wagi' })) : '', panel('Lista', slot, box, more))
   return () => { if (l.length <= 100 && scrollY < 200) app.later() }
 }
 
@@ -81,11 +84,13 @@ let alSeg = 'open'
 export async function alerts(ok) {
   const all = await api('alerts?' + params())
   if (!ok()) return
+  all.sort((a, b) => b.urg - a.urg || b.ts - a.ts)
   const A = { open: ['Do sprawdzenia', a => !a.ack && !a.muted], done: ['Sprawdzone', a => a.ack || a.muted], all: ['Wszystkie', () => true] }, l = all.filter(A[alSeg][1])
-  main.replaceChildren(head('Alarmy', 'Sprawy, na które warto zareagować. W szczegółach zobaczysz warunek i zdarzenia, które go spełniły.', admin() && all.some(A.open[1]) ? btn('Oznacz wszystkie jako sprawdzone', guard(async () => { if (!confirm('Oznaczyć wszystkie alarmy jako sprawdzone, także te ukryte przez filtr?')) return; await api('ack?id=all', { method: 'POST' }); app.reload() })) : null),
-    h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, seg(alSeg, Object.entries(A).map(([k, [n, f]]) => [k, `${n}: ${nf.format(all.filter(f).length)}`]), k => { alSeg = k; app.reload() })),
-      l.length ? table('al', [{ t: 'Waga', s: a => a.sev, f: a => sev(a.sev) }, { t: 'Alarm', s: a => a.title, f: a => two(a.title, a.text), c: 'grow' }, { t: 'Rodzaj', s: a => a.kind, f: a => a.kind }, { t: 'Adres', s: a => a.ip, f: a => a.ip }, { t: 'Kiedy', s: a => a.ts, f: a => when(a.ts) }, { t: 'Stan', f: a => a.ack ? ['Sprawdzone', raw(a.ack_by ? ', ' + a.ack_by : '')] : a.muted ? 'Wyciszone' : 'Otwarte' },
-        { t: '', f: a => admin() && !a.ack && !a.muted ? btn('Sprawdzone', () => ack(a.id), 'plain') : null }], l, a => openAlert(a.id)) : active() ? nothing() : empty(alSeg === 'open' ? 'Nie ma nic do sprawdzenia.' : 'Brak alarmów w tym okresie.')))
+  main.replaceChildren(head('Alarmy', 'Sprawy, na które warto zareagować, od najpilniejszych. W szczegółach zobaczysz, co się stało i dlaczego to alarm.', admin() && all.some(A.open[1]) ? btn('Oznacz wszystkie jako sprawdzone', guard(async () => { if (!confirm('Oznaczyć wszystkie alarmy jako sprawdzone, także te ukryte przez filtr?')) return; await api('ack?id=all', { method: 'POST' }); app.count(); app.reload() })) : null),
+    hoist(h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, seg(alSeg, Object.entries(A).map(([k, [n, f]]) => [k, `${n}: ${nf.format(all.filter(f).length)}`]), k => { alSeg = k; app.reload() })),
+      l.length ? table('al', [{ t: 'Pilność', s: a => -a.urg, n: 1, f: a => urg(a.urg) }, { t: 'Alarm', s: a => a.title, f: a => h('b', { title: T(a.text) }, a.title) }, { t: 'Gdzie', x: a => a.where, s: a => a.where, f: a => a.title.includes(a.where) ? '' : raw(a.where) }, { t: 'Co zrobić', f: a => h('span', { class: 'soft' }, a.todo || a.text), c: 'grow' }, { t: 'Kiedy', s: a => a.ts, f: a => when(a.ts) },
+        alSeg === 'open' ? null : { t: 'Stan', f: a => a.ack ? ['Sprawdzony', raw(a.ack_by ? ', ' + a.ack_by : '')] : a.muted ? 'Wyciszony' : 'Do sprawdzenia' },
+        admin() && alSeg !== 'done' ? { t: '', f: a => !a.ack && !a.muted ? btn(DONE, () => ack(a.id), 'sm') : null } : null].filter(Boolean), l, a => openAlert(a.id), 100, { extra: [{ t: 'Rodzaj', f: a => a.kind }, { t: 'Adres', f: a => a.ip }, { t: 'Opis', f: a => a.text }] }) : active() ? nothing() : empty(alSeg === 'open' ? 'Nie ma nic do sprawdzenia.' : 'Brak alarmów w tym okresie.'))))
   return m => m.alerts?.length && app.reload()
 }
 
@@ -94,7 +99,7 @@ let laneMax = 60
 export async function timeline(ok) {
   const t = await api('timeline?' + params())
   if (!ok()) return
-  main.replaceChildren(head('Oś czasu', 'Jeden wiersz to jeden adres. Wyższa kreska oznacza więcej zdarzeń w tym momencie.'), h('section', { class: 'panel' }, t.lanes.length ? lanes(t, laneMax, openIP) : nothing(),
+  main.replaceChildren(head('Zdarzenia', 'Jeden wiersz to jeden adres. Wyższa kreska oznacza więcej zdarzeń w tym momencie.', evTabs('os')), h('section', { class: 'panel' }, t.lanes.length ? lanes(t, laneMax, openIP) : nothing(),
     t.lanes.length > laneMax ? h('div', { class: 'more-row' }, btn(`Pokaż więcej (${nf.format(t.lanes.length - laneMax)})`, () => { laneMax += 150; app.reload() })) : t.total > t.lanes.length ? h('p', { class: 'more-row soft' }, `Widać ${t.lanes.length} z ${nf.format(t.total)} adresów. Zawęź filtr, żeby zobaczyć resztę.`) : ''))
   return app.later
 }
@@ -106,11 +111,11 @@ export async function addresses(ok, sub) {
   if (!ok()) return
   l.sort((a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.last - a.last)
   const blk = blocksLink()
-  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
+  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał. Liczby dotyczą okresu wybranego u góry.'), hoist(h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
     l.length ? table('ips', [
       { t: 'Adres', s: i => i.name || i.ip, f: i => h('span', { class: 'v' }, addrCell(i), blockMark(i.ip)) }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => raw(i.geo.org) },
       { t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
-    ], l, i => openIP(i.ip)) : nothing()))
+    ], l, i => openIP(i.ip)) : nothing())))
   if (admin()) loadMarks(blk)
   return null
 }
@@ -122,12 +127,11 @@ export async function web(ok) {
   if (!ok()) return
   const sum = c => d.codes.filter(x => Math.floor(x.code / 100) === c).reduce((a, x) => a + x.n, 0)
   main.replaceChildren(...kids([head('Strony', 'Co serwery WWW odpowiedziały na każde żądanie.'),
-    certs.urgent ? certs.el : null,
     h('div', { class: 'kpis' }, CLS.map(c => h('button', { type: 'button', class: 'kpi', 'aria-pressed': String(hasTerm('code', c.i + 'xx')), onclick: () => toggleTerm('code', c.i + 'xx') }, h('span', {}, h('i', { class: 'sw', style: `background:${c.color}` }), c.name), h('strong', {}, nf.format(sum(c.i)))))),
-    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), certs.urgent ? null : certs.el, h('div', { class: 'two side' },
+    d.requests.length ? [panel('W czasie', null, bars({ data: d.chart, from: d.from, step: d.step, series: CLS, label: 'Kody odpowiedzi w czasie' })), certs, h('div', { class: 'two side' },
       panel('Ostatnie żądania', btn('W rejestrze zdarzeń', () => goTo('zdarzenia', [['kind', 'web']]), 'plain'), table('req', [{ t: 'Kod', s: e => e.status, f: e => codeChip(e.status, e.code) }, { t: 'Żądanie', s: e => e.target + e.path, f: e => two(raw(e.target + e.path), [raw(e.method + ' · '), e.code]), c: 'grow' }, { t: 'Adres', s: evName, f: e => h('span', { class: 'v' }, mark(e.verdict), named(evName(e))) }, { t: 'Czas', s: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }], d.requests, e => openEvent(e.id), 60)),
       h('div', { class: 'stack' }, panel('Kody', null, h('ul', { class: 'pick' }, d.codes.map(c => h('li', {}, h('button', { type: 'button', 'aria-pressed': String(hasTerm('code', c.code)), onclick: () => toggleTerm('code', c.code, `${c.code} ${c.text}`) }, codeChip(c.code), h('span', {}, c.text), h('b', { class: 'num' }, nf.format(c.n))))))),
-        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, raw(x.name)) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : [nothing(), certs.urgent ? null : certs.el]]))
+        panel('Według stron', null, table('sites', [{ t: 'Strona', s: x => x.name, f: x => h('b', {}, raw(x.name)) }, ...CLS.map(c => ({ t: c.i + 'xx', l: c.i + 'xx', r: 1, s: x => x['c' + c.i], f: x => nf.format(x['c' + c.i]) }))], d.sites, x => openEntity('site', x.name), 25))))] : [nothing(), certs]]))
   return m => m.events.some(e => e.code) && app.later()
 }
 
@@ -204,7 +208,7 @@ export async function devices(ok) {
   if (!ok()) return
   const q = F.q.toLowerCase(), l = all.filter(d => !q || [devName(d), d.name, d.ip, d.mac, d.vendor, d.how].join(' ').toLowerCase().includes(q)), fresh = all.filter(d => !d.known).length
   main.replaceChildren(head('Urządzenia', learning ? `Trwa zapamiętywanie urządzeń, do ${new Date(learning).toLocaleString(LOC, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}. Potem każde nowe wywoła alarm.` : fresh ? `Niepotwierdzone: ${fresh}. Otwórz urządzenie, żeby je nazwać i oznaczyć jako znane.` : 'Co jest podłączone do sieci lokalnej. O nowym urządzeniu przyjdzie powiadomienie.'),
-    h('section', { class: 'panel' }, l.length ? table('dev', [{ t: 'Urządzenie', s: devName, f: d => two(devT(d), d.mac) }, { t: 'Stan', s: d => d.known ? 1 : 0, f: d => d.known ? 'Znane' : h('b', { class: 'v' }, mark('watch'), 'Nowe') }, { t: 'Adres IP', s: d => d.ip, f: d => h('span', { class: 'num' }, d.ip) }, { t: 'Producent', s: d => d.vendor, f: d => raw(d.vendor) || (d.random ? 'Ukryty adres' : 'Nieznany') }, { t: 'Połączenie', s: d => d.how, f: d => [d.how, d.guest ? 'gość' : ''].filter(Boolean).join(', ') }, { t: 'Pierwszy raz', l: 'od', s: d => d.first, f: d => when(d.first) }, { t: 'Ostatnio', s: d => d.last, f: d => when(d.last) }], l, d => openDevice(d.mac)) : all.length ? nothing() : empty('Lista wypełni się po podłączeniu UniFi albo agenta na Linuksie.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)))
+    panel('Lista', null, l.length ? table('dev', [{ t: 'Urządzenie', s: devName, f: d => two(devT(d), d.mac) }, { t: 'Stan', s: d => d.known ? 1 : 0, f: d => d.known ? 'Znane' : h('b', { class: 'v' }, mark('watch'), 'Nowe') }, { t: 'Adres IP', s: d => d.ip, f: d => h('span', { class: 'num' }, d.ip) }, { t: 'Producent', s: d => d.vendor, f: d => raw(d.vendor) || (d.random ? 'Ukryty adres' : 'Nieznany') }, { t: 'Połączenie', s: d => d.how, f: d => [d.how, d.guest ? 'gość' : ''].filter(Boolean).join(', ') }, { t: 'Pierwszy raz', l: 'od', s: d => d.first, f: d => when(d.first) }, { t: 'Ostatnio', s: d => d.last, f: d => when(d.last) }], l, d => openDevice(d.mac)) : all.length ? nothing() : empty('Lista wypełni się po podłączeniu UniFi albo agenta na Linuksie.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)))
   return null
 }
 
@@ -221,6 +225,6 @@ export async function sources(ok) {
   main.replaceChildren(head('Źródła danych', 'Skąd Portier czerpie wiedzę i co z każdego źródła rozumie.', admin() ? btn('Dodaj maszynę', () => goTo('ustawienia/maszyny')) : null),
     h('div', { class: 'stack' }, panel('Maszyny', null, ms.length ? table('ag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Rodzaj', s: a => a.os, f: a => OS[a.os] || a.os }, { t: 'Stan', n: 1, s: a => a.last, f: alive }, { t: 'Źródła', r: 1, l: 'źródła', s: a => d.sources.filter(x => x.agent === a.name).length, f: a => nf.format(d.sources.filter(x => x.agent === a.name).length) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], ms, a => openEntity('agent', a.name)) : d.agents.length ? nothing() : empty('Żadna maszyna jeszcze się nie zgłosiła.')),
       panel('Źródła', idle ? h('span', { class: 'soft' }, `Można bezpiecznie pominąć: ${idle}`) : null, h('div', { class: 'tools-row' }, seg(srcSeg, Object.entries(S).map(([k, [n, f]]) => [k, `${n}: ${nf.format(mine.filter(f).length)}`]), k => { srcSeg = k; app.reload() })),
-        l.length ? table('src', [{ t: 'Źródło', s: x => x.name, f: x => two(x.name, raw(x.agent)) }, { t: 'Stan', s: x => x.state, f: x => stateChip(x.state) }, { t: 'Co to znaczy', f: x => h('span', { class: 'soft' }, x.hint || x.why), c: 'grow' }, { t: 'Linie', r: 1, l: 'linie', s: x => x.lines, f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', s: x => x.events, f: x => nf.format(x.events) }, { t: 'Ostatnio', s: x => x.last, f: x => when(x.last) }], l, x => openSource(x.agent, x.name)) : empty('Brak takich źródeł.'))))
+        l.length ? table('src', [{ t: 'Źródło', s: x => x.name, f: x => two(x.name, raw(x.agent)) }, { t: 'Stan', s: x => x.state, f: x => stateChip(x.state) }, l.some(x => x.state !== 'ok') ? { t: 'Co to znaczy', f: x => x.state === 'ok' ? '' : h('span', { class: 'soft' }, x.hint || x.why), c: 'grow' } : null, { t: 'Linie od początku', r: 1, l: 'linie', s: x => x.lines, f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', s: x => x.events, f: x => nf.format(x.events) }, { t: 'Ostatnio', s: x => x.last, f: x => when(x.last) }].filter(Boolean), l, x => openSource(x.agent, x.name)) : empty('Brak takich źródeł.'))))
   return null
 }

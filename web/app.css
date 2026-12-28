@@ -439,3 +439,11 @@ body:not(.in) #foot{position:fixed;inset:auto 0 0;justify-content:center;z-index
 .tools-row .btn,.tools-row select,.tools-row .seg,.tools-row .tog{min-height:38px}.tools-row .seg button{min-height:32px}
 @media (min-width:900px){td select{min-height:28px;padding:2px 8px}}
 @media (min-width:900px) and (max-width:1560px){th,td{padding-left:7px;padding-right:7px}td:not(.grow) .cellname small{max-width:128px}td:not(.grow) .cellname{gap:6px}}
+
+/* Liczba alarmów w menu */
+.cnt{margin-left:auto;min-width:20px;padding:0 6px;border-radius:9px;background:var(--raised);border:1px solid var(--border);color:var(--ink);font-size:12.5px;line-height:18px;text-align:center;font-weight:640;font-variant-numeric:tabular-nums}
+.cnt.hot{background:var(--attack);border-color:var(--attack);color:#fff}
+#tabs a{position:relative}#tabs .cnt{position:absolute;top:3px;left:calc(50% + 5px);margin:0;min-width:16px;padding:0 4px;font-size:11px;line-height:15px}
+.tools-row>.end{margin-left:auto}.slot{display:contents}
+.alert-b>span>b,.alert-b>span>span{overflow:hidden;text-overflow:ellipsis}
+@media (min-width:900px){.alert-b>span>b,.alert-b>span>span{white-space:nowrap}.alert .btn{flex:none}}

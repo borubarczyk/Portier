@@ -17,11 +17,16 @@ const refresh = () => { redraw(); app.reload() }
 const busy = (t, f, cls) => { const b = btn(t, guard(async () => { b.disabled = true; b.textContent = T('Sprawdzam'); try { await f() } finally { b.disabled = false; b.textContent = T(t); b.focus({ preventScroll: true }) } }), cls); return b }
 const checkAll = () => busy('Sprawdź teraz', async () => { const { done } = await post('certs/check'); toast(done ? 'Certyfikaty sprawdzone' : 'Sprawdzanie trwa dalej w tle. Zajrzyj za chwilę'); app.reload() })
 
+// Zdrowe certyfikaty zajmują jedną linię; w tabeli są tylko te, które wymagają uwagi.
+let certsAll = false
 export async function certPanel() {
   const all = await api('certs'), bad = all.filter(urgent), q = F.q.toLowerCase()
   const l = all.filter(c => c.state !== 'off' && (bad.length || !q || [c.name, c.issuer].join(' ').toLowerCase().includes(q)))
   const right = [admin() && !narrow() && btn('Ustawienia', () => goTo('ustawienia/certyfikaty'), 'plain'), admin() && all.length ? checkAll() : null]
-  return { urgent: bad.length > 0, el: panel('Certyfikaty', right, l.length ? table('certs', [...cols, { t: 'Wystawił', s: c => c.issuer, f: c => raw(c.issuer) }, { t: 'Sprawdzono', l: 'sprawdzono', s: c => c.checked, f: c => when(c.checked) }], l, c => openCert(c.addr), Math.max(6, bad.length)) : empty(all.length && q ? 'Żaden certyfikat nie pasuje do wyszukiwania.' : 'Portier sam znajdzie Twoje strony w logach serwera WWW. Pojawią się tu, gdy ktoś będzie z nich korzystał przez co najmniej dobę.')) }
+  const fine = c => STATE[c.state][0] === 'ok', good = l.filter(fine), odd = l.filter(c => !fine(c)), next = good.filter(c => c.got).sort((a, b) => a.to - b.to)[0]
+  const rows = certsAll || q ? l : odd
+  const line = good.length && !q ? h('div', { class: 'tools-row' }, h('span', { class: 'v' }, h('i', { class: 'led ok', 'aria-hidden': 'true' }), `Ważne: ${good.length}`), next ? h('span', { class: 'soft' }, 'najbliższy koniec: ', raw(next.name), ', ', left(next)) : null, btn(certsAll ? 'Pokaż tylko wymagające uwagi' : 'Pokaż wszystkie', () => { certsAll = !certsAll; app.reload() }, 'plain sm')) : null
+  return panel('Certyfikaty', right, line, rows.length || good.length && !q ? !rows.length ? null : table('certs', [...cols, { t: 'Wystawił', s: c => c.issuer, f: c => raw(c.issuer) }, { t: 'Sprawdzono', l: 'sprawdzono', s: c => c.checked, f: c => when(c.checked) }], rows, c => openCert(c.addr), Math.max(6, bad.length)) : empty(all.length && q ? 'Żaden certyfikat nie pasuje do wyszukiwania.' : 'Portier sam znajdzie Twoje strony w logach serwera WWW. Pojawią się tu, gdy ktoś będzie z nich korzystał przez co najmniej dobę.'))
 }
 
 const setOff = (c, off) => guard(async () => { if (off && !confirm(`Nie sprawdzać już ${c.name}? Alarmy o tym certyfikacie znikną.`)) return; await post('certs', { addr: c.addr, off }, 'PATCH'); if (!off) await post('certs/check', { addr: c.addr }).catch(() => {}); toast(off ? 'Wyłączono' : 'Włączono'); refresh() })()

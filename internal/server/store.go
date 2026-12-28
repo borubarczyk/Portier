@@ -51,6 +51,10 @@ type Alert struct {
 	Sev   int    `json:"sev"`
 	Title string `json:"title"`
 	Text  string `json:"text"`
+
+	Urg   int    `json:"urg"` // pilność, uzupełnia dress
+	Where string `json:"where"`
+	Todo  string `json:"todo"`
 }
 
 type SourceStat struct {
@@ -618,6 +622,11 @@ func (s *Store) Alerts() ([]Alert, error) {
 			out = append(out, a)
 		}
 	}
+	rows.Close()
+	for i := range out {
+		s.dress(&out[i])
+	}
+	byUrgency(out)
 	return out, rows.Err()
 }
 

@@ -1,5 +1,5 @@
 // Ustawienia: cała konfiguracja w jednym miejscu, podzielona na sekcje.
-import { h, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT, raw, named, langPick, LOC, T, NOFILL } from './ui.js'
+import { h, hoist, st, app, api, post, admin, main, kids, guard, toast, btn, empty, sec, head, table, two, vlabel, nf, when, exact, size, cap, VERDICT, raw, named, langPick, LOC, T, NOFILL } from './ui.js'
 import { chain, open, part, close } from './details.js'
 import { certSettings } from './certs.js'
 import { threatSettings } from './threats.js'
@@ -11,7 +11,7 @@ import { startPanel, startAgain } from './start.js'
 import { hints } from './hint.js'
 import { dnsPanel } from './dns.js'
 
-const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
+const card = (t, desc, ...k) => hoist(h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k))
 const short = v => v.length > 12 ? v.slice(0, 7) : v
 // W trakcie aktualizacji serwer znika, więc pytamy cierpliwie, aż wróci.
 let following = false
