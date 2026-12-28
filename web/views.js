@@ -159,6 +159,21 @@ export async function connections(ok) {
 }
 
 /* ---------- Ruch ---------- */
+const isNet = a => a.endsWith('(NetFlow)')
+// Agent widzi tylko swoją maszynę. Całą sieć zna router, więc mówimy, na jakim etapie jest jego podłączenie.
+function routerNote(net) {
+  const r = net.router, steps = h('details', { class: 'help', style: 'margin-top:8px' }, h('summary', {}, 'Jak to włączyć albo sprawdzić'), h('ol', { class: 'steps' }, [
+    'W UniFi otwórz Settings, CyberSecure, Traffic Logging i włącz NetFlow (IPFIX). Nazwy zależą od wersji.',
+    'Jako adres wpisz IP serwera, na którym działa Portier, a nie domenę panelu. Port 2055, wersja 10.',
+    'Wyłącz próbkowanie, a „Timeout” skróć do 1 minuty. O tyle spóźnia się obraz.',
+    'Zapisz i odczekaj do 5 minut, aż router przyśle opis danych.',
+    'Dalej nic? Sprawdź, czy zapora serwera przepuszcza port 2055 (UDP) z adresu routera.'].map(t => h('li', {}, t))))
+  const box = (...k) => h('section', { class: 'panel pad' }, h('p', {}, k), admin() ? steps : null)
+  if (r.state === 'live') return isNet(net.agent) ? h('p', { class: 'soft lead' }, 'To ruch całej sieci zmierzony przez router. Nie ma tu rozmów między urządzeniami w tej samej sieci, bo nie przechodzą przez router.') : h('div', { class: 'note', style: 'margin-bottom:16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center' }, h('span', {}, 'Oglądasz tylko maszynę ', h('b', {}, raw(net.agent)), '. Ruch całej sieci też jest dostępny.'), btn('Pokaż całą sieć', () => { agent = r.name; app.reload() }))
+  if (r.state === 'waiting') return box(h('b', {}, 'Router już przysyła dane, zaraz pojawi się cała sieć. '), 'Portier czeka na opis danych od routera, zwykle do 5 minut.')
+  if (r.state === 'silent') return box(h('b', {}, 'Router przestał przysyłać dane o ruchu. '), `Ostatnie przyszły ${when(r.last)}.`)
+  return box(h('b', {}, 'Widzisz tylko ruch wybranej maszyny. '), 'Całą sieć pokaże router, gdy włączysz w nim NetFlow. Portier nie dostał od niego jeszcze ani jednego pakietu.')
+}
 let agent = '', live = true, by = 'ip', src = '', paths = null, dns = null, timer
 export async function traffic(ok) {
   const net = await api('net?' + params({ agent }))
@@ -169,7 +184,8 @@ export async function traffic(ok) {
   if (!ok()) return
   const amount = live ? rate : size, p = net.series, last = p[p.length - 1], q = F.q.toLowerCase()
   const dl = (dns?.rows || []).filter(x => !q || x.domain.includes(q)), us = net.usage.filter(u => !q || (u.ip + ' ' + u.name).toLowerCase().includes(q))
-  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, net.agents.map(a => h('option', { value: a, selected: a === net.agent }, raw(a))))) : null),
+  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, [...net.agents.filter(isNet), ...net.agents.filter(a => !isNet(a))].map(a => h('option', { value: a, selected: a === net.agent }, isNet(a) ? ['Cała sieć: ', raw(a.replace(' (NetFlow)', ''))] : ['Tylko ', raw(a)])))) : null),
+    routerNote(net),
     !net.agents.length ? h('section', { class: 'panel' }, empty('Pomiar ruchu pojawi się, gdy zgłosi się agent na Linuksie albo router wyśle NetFlow.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)) : net.error ? h('section', { class: 'panel' }, empty(`${net.agent}: ${net.error}.`)) : [
       panel('Prędkość, ostatnie 10 minut', null, p.length < 2 ? empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.') : [h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', {}, h('i', { class: 'sw', style: `background:var(--c${c})` }), n), h('strong', {}, rate(v))))), speed(p)]),
       panel('Skąd dokąd', h('strong', { class: 'num' }, `Razem ${amount(paths.total)}`), h('div', { class: 'tools-row' }, seg(live, [[true, 'Teraz'], [false, HOURS[F.h]]], k => { live = k; app.reload() }, 'Okres'), seg(by, [['ip', 'Adresy'], ['site', 'Strony'], ['country', 'Kraje']], k => { by = k; app.reload() }, 'Cele'), src ? btn('Wszystkie źródła', () => { src = ''; app.reload() }) : null),
