@@ -56,6 +56,13 @@ Gotowy obraz pobiera się z GitHuba (`ghcr.io`) i nie wymaga logowania. Możesz 
 
 Portier sam sprawdza dwa razy na dobę, czy na GitHubie jest nowsza wersja (można to wyłączyć w „Ustawieniach” → „Aktualizacje”). Żeby aktualizować przyciskiem w panelu, wpisz w `.env` `COMPOSE_PROFILES=aktualizacja` i uruchom `docker compose up -d`. Włącza to osobny kontener z dostępem do Dockera, czyli z pełną władzą nad serwerem. Nie ma on sieci, a panel może go tylko poprosić o start. Gdy nowa wersja nie wstanie, wraca poprzednia. Zmiany w samym `docker-compose.yml` wymagają `git pull`.
 
+**Agenci aktualizują się sami,** po jednej maszynie, gdy tylko serwer ma nową wersję (wyłącznik: „Ustawienia” → „Aktualizacje”, a na jednej maszynie `PORTIER_UPDATE=off`). Agent zainstalowany wcześniej potrzebuje jednej ręcznej aktualizacji.
+
+- Agent pobiera plik z Twojego Portiera, ale uruchamia go tylko wtedy, gdy suma zgadza się z wydaniem w tym repozytorium na GitHubie. Musi więc mieć dostęp do `github.com` i `release-assets.githubusercontent.com`. Bez niego działa dalej w starej wersji, a panel podaje powód.
+- Starszej wersji nie przyjmie, a zainstalowanego programu nie nadpisuje.
+- Gdy nowa wersja trzy razy nie wystartuje albo w ciągu 5 minut nie dogada się z serwerem, wraca poprzednia, przychodzi alarm, a pozostałe maszyny czekają na Twoją decyzję.
+- Kto może publikować w tym repozytorium, może zaktualizować wszystkich agentów. Chroń konto GitHub weryfikacją dwuetapową.
+
 Panel jest pod `http://ADRES_SERWERA:8099`. Uruchomi się tam także agent tej maszyny.
 
 Na górze „Ustawień” lista **Pierwsze kroki** sama sprawdza, co już działa, i prowadzi do reszty. W polach z podpowiedzią klawisz Tab (na telefonie „Wstaw”) wpisuje proponowany adres.
@@ -220,6 +227,7 @@ Sama lista daje najwyżej ocenę „Podejrzany” i nie zmienia ocen ręcznych a
 - certyfikat strony kończy się, wygasł albo jest na inną nazwę
 - na maszynie pojawił się nowy otwarty port wysokiego ryzyka, np. bazy danych
 - maszyna z agentem milczy od 5 minut
+- nowa wersja agenta nie zadziałała i wróciła poprzednia
 - serwer odpowiedział powodzeniem na prośbę o poufny plik, np. `.env`
 - Twój program łączy się z adresem, który wcześniej atakował albo jest na liście zagrożeń (nie dotyczy torrentów)
 - urządzenie w sieci lokalnej zachowuje się jak napastnik

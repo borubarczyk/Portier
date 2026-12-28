@@ -7,6 +7,7 @@ import (
 	_ "time/tzdata"
 
 	"portier/internal/agent"
+	"portier/internal/proto"
 	"portier/internal/server"
 )
 
@@ -24,6 +25,8 @@ func main() {
 		err = server.Run(true)
 	case "agent":
 		err = agent.Run()
+	case "version":
+		fmt.Println(proto.Version)
 	case "health":
 		err = server.Health()
 	case "restore":

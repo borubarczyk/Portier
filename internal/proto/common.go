@@ -17,7 +17,20 @@ import (
 )
 
 // Version ustawia budowanie obrazu.
-var Version = "dev"
+var (
+	Version = "dev"
+	Built   = "0" // czas zapisu wersji w repozytorium, w sekundach
+)
+
+func BuiltAt() int64 {
+	n, _ := strconv.ParseInt(Built, 10, 64)
+	return n
+}
+
+var reVersion = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// IsVersion: czy to wersja z GitHuba, a nie zbudowana samodzielnie.
+func IsVersion(v string) bool { return reVersion.MatchString(v) }
 
 // Env czyta zmienną środowiskową albo daje wartość domyślną.
 func Env(k, def string) string {

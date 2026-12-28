@@ -33,6 +33,7 @@ type Agent struct {
 	containers       map[string]string // id → nazwa
 	published        []published
 	off              map[string]bool // źródła wyłączone w panelu
+	offer            string          // wersja, którą proponuje serwer
 }
 
 type source struct {
@@ -47,8 +48,8 @@ type tail struct {
 	next int64
 }
 
-// Run czyta logi i połączenia tej maszyny i wysyła je do serwera.
-func Run() error {
+// runAgent czyta logi i połączenia tej maszyny i wysyła je do serwera.
+func runAgent() error {
 	host, _ := os.Hostname()
 	a := &Agent{name: proto.Env("PORTIER_NAME", host), url: strings.TrimRight(proto.Env("PORTIER_URL", ""), "/"), token: proto.Env("PORTIER_TOKEN", ""),
 		root: strings.TrimRight(proto.Env("PORTIER_ROOT", ""), "/"), stateFile: proto.Env("PORTIER_STATE", defaultState()),
@@ -75,6 +76,7 @@ func Run() error {
 	sys := newSystem(a)
 	meter := NewMeter()
 	go meter.run()
+	up := newUpdater()
 	var lastScan, lastConn, lastNeigh time.Time
 	bad := 0
 	for {
@@ -85,6 +87,7 @@ func Run() error {
 		}
 		_, tz := time.Now().Zone()
 		p := &proto.Payload{Agent: a.name, OS: osName, TZ: tz, IPs: localIPs(), Version: proto.Version}
+		up.fill(p)
 		more := a.collect(p)
 		sysBatches, commitSys, sysMore := sys.logs()
 		p.Batches = append(p.Batches, sysBatches...)
@@ -128,6 +131,15 @@ func Run() error {
 				a.save()
 			}
 			a.dropSkipped()
+			switch err := up.sent(a.offer); err {
+			case nil:
+			case errStart:
+				go func(v string) { up.done <- a.install(v) }(a.offer)
+			case errRestart:
+				return err
+			default:
+				log.Println("Aktualizacja:", err)
+			}
 		}
 		if !more && !sysMore {
 			time.Sleep(time.Second)
@@ -158,6 +170,7 @@ func (a *Agent) send(p *proto.Payload) error {
 	if rs.StatusCode != 204 {
 		return errors.New(rs.Status)
 	}
+	a.offer = rs.Header.Get("X-Portier-Update")
 	if h := rs.Header.Get("X-Portier-Skip"); h != "" {
 		a.applySkip(proto.ParseSkipHeader(h))
 	}

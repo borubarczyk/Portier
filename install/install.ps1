@@ -11,7 +11,8 @@ if (Get-ScheduledTask -TaskName 'Portier agent' -ErrorAction SilentlyContinue) {
   Start-Sleep 2
 }
 $exe = Join-Path $dir 'portier.exe'
-Get-Process -Name portier -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Stop-Process -Force
+# także nowsza wersja uruchomiona przez tę zainstalowaną
+Get-Process -Name 'portier*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir\*" } | Stop-Process -Force
 Start-Sleep 1
 Invoke-WebRequest -UseBasicParsing "$Url/dl/portier-windows-amd64.exe" -OutFile $exe
 # Token czyta tylko SYSTEM i administratorzy
