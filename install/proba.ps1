@@ -12,8 +12,12 @@ $u = 'http://127.0.0.1:8099'
 Invoke-RestMethod "$u/api/login" -Method Post -ContentType 'application/json' -Body '{"User":"admin","Password":"haslo-startowe"}' -SessionVariable s | Out-Null
 foreach ($i in 1, 2) {
   $from = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  Invoke-WebRequest -UseBasicParsing "$u/dl/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
-  powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\install.ps1" -Url $u -Token token-proby -Name proba
+  if ($i -eq 1) { # dokładnie to polecenie, które daje panel
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm $u/dl/install.ps1))) -Url $u -Token token-proby -Name proba"
+  } else {
+    Invoke-WebRequest -UseBasicParsing "$u/dl/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\install.ps1" -Url $u -Token token-proby -Name proba
+  }
   if ($LASTEXITCODE) { throw "instalator, przebieg $i" }
   $a = $null
   foreach ($n in 1..20) {

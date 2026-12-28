@@ -1,3 +1,4 @@
+# Bez polskich znakow: Windows PowerShell czyta plik w swoim kodowaniu i bierze niektore z nich za cudzyslow.
 # Instaluje agenta Portier jako zadanie uruchamiane przy starcie systemu.
 param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$Token, [string]$Name = $env:COMPUTERNAME, [string]$Lang = 'pl')
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,7 @@ if (Get-ScheduledTask -TaskName 'Portier agent' -ErrorAction SilentlyContinue) {
   Start-Sleep 2
 }
 $exe = Join-Path $dir 'portier.exe'
-# także nowsza wersja uruchomiona przez tę zainstalowaną
+# takze nowsza wersja uruchomiona przez te zainstalowana
 Get-Process -Name 'portier*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir\*" } | Stop-Process -Force
 Start-Sleep 1
 Invoke-WebRequest -UseBasicParsing "$Url/dl/portier-windows-amd64.exe" -OutFile $exe
@@ -25,6 +26,6 @@ $set = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-Time
 $who = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
 Register-ScheduledTask -Force -TaskName 'Portier agent' -Action $action -Trigger $trigger -Settings $set -Principal $who | Out-Null
 Start-ScheduledTask -TaskName 'Portier agent'
-# Bez tego Windows nie zapisuje nieudanych logowań (GUID działa w każdej wersji językowej)
+# Bez tego Windows nie zapisuje nieudanych logowan (GUID dziala w kazdej wersji jezykowej)
 auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /failure:enable | Out-Null
-Write-Host $(if ($Lang -eq 'en') { 'Done. The agent runs as the task "Portier agent".' } else { 'Gotowe. Agent działa jako zadanie "Portier agent".' })
+Write-Host $(if ($Lang -eq 'en') { 'Done. The agent runs as the task "Portier agent".' } else { 'Gotowe. Agent pracuje jako zadanie "Portier agent".' })
