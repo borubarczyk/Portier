@@ -43,6 +43,9 @@ jobs:
           go-version-file: go.mod
       - name: Agent na prawdziwym Windows
         run: go test -v -count=1 ./internal/agent ./internal/proto
+      - name: Instalator na prawdziwym Windows
+        shell: pwsh
+        run: ./install/proba.ps1
 
   obraz:
     needs: [testy, windows]
