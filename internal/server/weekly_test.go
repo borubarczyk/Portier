@@ -204,7 +204,22 @@ func TestWeeklyHuge(t *testing.T) {
 	weekEvents(t, s.st, 5000, func(i int) Event {
 		return Event{Ts: a + int64(i)*60000, Agent: "srv", Kind: "login", Service: "ssh", IP: v6(i), User: long, Outcome: "ok"}
 	})
-	b, w, err := s.weekFile(from, to, to.Add(8*time.Hour))
+	made := to.Add(8 * time.Hour)
+	// tuż po starcie serwera raport nie nazywa maszyn milczącymi, więc układ jest inny
+	for _, started := range []time.Time{made.Add(-time.Minute), made.Add(-24 * time.Hour)} {
+		s.st.started = started
+		b, w, err := s.weekFile(from, to, made)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fresh := made.Sub(started) < time.Hour; strings.Contains(fmt.Sprint(w.Todo), "milczące") == fresh {
+			t.Fatal(started, w.Todo)
+		}
+		if n := bytes.Count(b, []byte("/Type /Page\n")); n > 5 {
+			t.Fatal(n, "stron")
+		}
+	}
+	b, w, err := s.weekFile(from, to, made)
 	if err != nil {
 		t.Fatal(err)
 	}
