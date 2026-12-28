@@ -93,6 +93,7 @@ type NetFlow struct {
 	Served bool   `json:"served"` // to In jest serwerem, a Out się do niego łączy
 	Down   int64  `json:"down"`
 	Up     int64  `json:"up"`
+	Local  int    `json:"-"` // port po stronie In; zna go tylko router
 }
 
 type NetSample struct {

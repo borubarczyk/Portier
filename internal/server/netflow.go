@@ -224,8 +224,10 @@ func (e *exporter) add(r nfRecord, now time.Time) {
 	p := nfPending{ticks: int64(max(nfTick, min(r.dur, nfMaxSpan)) / nfTick)}
 	p.f = NetFlow{In: cli.String(), Out: srv.String(), Port: int(port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[r.proto]}
 	p.down, p.up = toCli, toSrv
+	p.f.Local = int(r.sp) + int(r.dp) - int(port)
 	if privateAddr(srv) && !privateAddr(cli) {
 		p.f.In, p.f.Out, p.f.Served, p.down, p.up = p.f.Out, p.f.In, true, toSrv, toCli
+		p.f.Local = int(port)
 	}
 	if len(e.pending) >= nfMaxPend {
 		p.ticks = 1

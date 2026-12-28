@@ -30,6 +30,7 @@ type NetLive struct {
 	agents map[string]*agentNet
 	names  map[string]string
 	use    map[useKey]*useVal
+	local  map[[2]string]int // para adresów → ostatni port po naszej stronie
 }
 
 type useKey struct {
@@ -53,7 +54,7 @@ CREATE INDEX IF NOT EXISTS nf_in ON netflow(inip,hour);
 CREATE INDEX IF NOT EXISTS nf_peer ON netflow(peer,hour);`
 
 func NewNetLive() *NetLive {
-	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*useVal{}}
+	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*useVal{}, local: map[[2]string]int{}}
 }
 
 func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
@@ -91,6 +92,12 @@ func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
 		}
 		k := f.In + "|" + f.Out + "|" + f.Proto + "|" + portName(f.Port)
 		a.flows[k] = &liveFlow{f, float64(f.Down+f.Up) * 8 / s.Secs, now}
+		if f.Local > 0 {
+			if len(n.local) > 20000 {
+				clear(n.local)
+			}
+			n.local[[2]string{f.In, f.Out}] = f.Local
+		}
 		u := useKey{hour, agent, f.In, f.Out, f.Port, f.Served}
 		if n.use[u] == nil {
 			n.use[u] = &useVal{}
