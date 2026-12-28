@@ -138,7 +138,7 @@ func (r *Rollout) view() map[string]any {
 		}
 		switch {
 		case a.Version == r.version:
-			x.State, x.Text = "ok", "Aktualny"
+			x.State, x.Text = "ok", "Aktualny, ta sama wersja co serwer"
 		case a.Update == "image":
 			x.State, x.Text = "image", "Aktualizuje się razem z kontenerem"
 		case a.Update == "":

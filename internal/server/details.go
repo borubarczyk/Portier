@@ -39,6 +39,9 @@ func (s *Store) chart(where string, args []any, from, step int64) ([][4]int, err
 func chartStep(r *http.Request) int64 { return int64(hours(r)) * 3600000 / chartBuckets }
 
 // eventList: pełny rejestr z filtrem, stronicowany po czasie i numerze.
+// exportMax: tyle najnowszych wierszy trafia najwyżej do jednego pliku.
+const exportMax = 20000
+
 func (s *Server) eventList(r *http.Request) (any, error) {
 	f, err := s.st.newFilter(r)
 	if err != nil {
@@ -46,6 +49,10 @@ func (s *Server) eventList(r *http.Request) (any, error) {
 	}
 	w, args := f.where()
 	out := map[string]any{"from": f.from, "step": chartStep(r)}
+	if r.URL.Query().Get("all") == "1" { // eksport
+		ev, err := s.st.Events(w, exportMax, args...)
+		return map[string]any{"events": ev}, err
+	}
 	if a, b, ok := strings.Cut(r.URL.Query().Get("before"), "-"); ok {
 		ts, e1 := strconv.ParseInt(a, 10, 64)
 		id, e2 := strconv.ParseInt(b, 10, 64)

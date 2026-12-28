@@ -585,7 +585,10 @@ func (x *ConnRow) side() string {
 }
 
 func (s *Server) connList(r *http.Request) (any, error) {
-	const most = 300
+	most := 300
+	if r.URL.Query().Get("all") == "1" {
+		most = exportMax
+	}
 	f, err := s.st.newFilter(r)
 	if err != nil {
 		return nil, err

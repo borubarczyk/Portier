@@ -55,7 +55,7 @@ export const part = (t, ...k) => { const b = kids(k); return b.length ? h('secti
 export const chain = steps => h('ol', { class: 'chain' }, kids(steps).map(x => h('li', { class: x.cls || null }, x.t ? h('b', {}, x.t) : null, h('span', {}, x.d || x))))
 const evTable = (id, l) => table(id, [
   { t: 'Kiedy', f: e => h('span', { class: 'num' }, stamp(e.ts)) }, { t: 'Co się stało', f: e => h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text) }
-], l, e => openEvent(e.id), 30)
+], l, e => openEvent(e.id), 30, { csv: false })
 const rows = (l, f, act) => h('ul', { class: 'kv' }, l.map(x => { const [a, b, m] = f(x); return h('li', {}, act ? h('button', { type: 'button', class: 'linkish', onclick: () => act(x) }, m || null, a) : h('span', {}, m || null, a), h('span', { class: 'num' }, b)) }))
 const res = x => [x.ok ? `udane ${nf.format(x.ok)}` : '', x.fail ? `nieudane ${nf.format(x.fail)}` : ''].filter(Boolean).join(', ') || `${nf.format(x.n)}×`
 
@@ -143,13 +143,13 @@ export const connLogin = l => l.state === 'ok' ? h('b', {}, l.text) : h('span', 
 export const connCols = own => [
   own ? null : { t: 'Adres', s: c => c.name || c.ip, f: c => h('span', { class: 'cellname' }, h('b', { class: 'v' }, mark(c.verdict), named(c.name || c.ip)), h('small', { class: 'num' }, c.name ? c.ip : c.private ? 'Sieć lokalna' : country(c.geo.cc))) },
   { t: 'Program', s: connWho, f: c => two(whoT(c), `${c.label ? c.label.split(' (')[0] + ', ' : ''}port ${c.port}`) },
-  { t: 'Kierunek', s: c => c.dir, f: c => two(c.dir === 'in' ? 'Do' : 'Z', raw(c.agent)) },
+  { t: 'Maszyna', x: c => (c.dir === 'in' ? 'do ' : 'z ') + c.agent, s: c => c.dir, f: c => h('span', {}, c.dir === 'in' ? '→ ' : '← ', raw(c.agent)) },
   { t: 'Stan', s: c => c.state, f: connState },
   { t: 'Początek', s: c => c.first, f: c => h('span', { class: 'num' }, stamp(c.first)) },
-  { t: 'Koniec', s: connEnd, f: c => c.ended ? h('span', { class: 'num' }, stamp(c.ended)) : '' },
-  { t: 'Czas trwania', l: 'trwało', s: c => connEnd(c) - c.first, f: connSpan },
+  { t: 'Koniec', s: connEnd, x: c => c.ended || '', f: c => c.ended ? h('span', { class: 'num' }, stamp(c.ended)) : '' },
+  { t: 'Trwało', l: 'trwało', s: c => connEnd(c) - c.first, f: connSpan },
   { t: 'Dane', s: c => c.down + c.up, f: connData },
-  { t: 'Czy ktoś się zalogował', l: 'logowanie', s: c => c.login.state, f: c => connLogin(c.login) }].filter(Boolean)
+  { t: 'Logowanie', l: 'logowanie', s: c => c.login.state, f: c => connLogin(c.login) }].filter(Boolean)
 const ans = (t, v, why) => h('div', { class: 'ans' }, h('dt', {}, t), h('dd', {}, h('b', {}, v), why ? h('p', { class: 'soft' }, why) : null))
 const inbound = c => c.dir === 'in'
 export const openConn = id => open('Połączenie', 'c' + id, async () => {
@@ -171,7 +171,7 @@ export const openP2P = g => open('Program torrent', 'p' + g.agent + '|' + g.who,
   const d = await api('conns?' + params({ group: g.agent + '|' + g.who })), n = d.groups.find(x => x.agent === g.agent && x.who === g.who) || g
   return [h('div', { class: 'd-head' }, h('h1', {}, raw(n.who), ' na ', raw(n.agent)), h('p', { class: 'soft' }, 'To inni użytkownicy sieci torrent, z którymi program wymienia pliki. Tak działa każdy klient torrentów, więc same połączenia nie są powodem do niepokoju.')),
     h('div', { class: 'nums' }, [['Trwa', nf.format(n.live)], ['Zakończone', nf.format(n.ended)], ['Adresy', nf.format(n.ips)], ['Dane', n.down < 0 ? 'Nie zmierzono' : `↓ ${size(n.down)} ↑ ${size(n.up)}`]].map(([a, b]) => h('div', {}, h('strong', {}, b), h('span', {}, a)))),
-    part('Połączenia', table('p2p', [connCols()[0], ...connCols().slice(3, 5), ...connCols().slice(6, 8)], d.rows, c => openConn(c.id), 40), d.total > d.rows.length ? h('p', { class: 'soft' }, `Widać ${d.rows.length} z ${nf.format(d.total)}.`) : null, h('p', { class: 'soft note-s' }, 'Połączenia torrentów trzymamy 2 dni.'))]
+    part('Połączenia', table('p2p', [connCols()[0], ...connCols().slice(3, 5), ...connCols().slice(6, 8)], d.rows, c => openConn(c.id), 40, { all: async () => (await api('conns?all=1&' + params({ group: g.agent + '|' + g.who }))).rows }), d.total > d.rows.length ? h('p', { class: 'soft' }, `Widać ${d.rows.length} z ${nf.format(d.total)}.`) : null, h('p', { class: 'soft note-s' }, 'Połączenia torrentów trzymamy 2 dni.'))]
 })
 export const openFlow = (r, amount, agent) => open('Przepływ danych', ['p', r.src, r.dst, r.port].join('|'), async () => [
   h('div', { class: 'd-head' }, h('h1', {}, named(r.src_name || r.src), ' → ', named(r.dst_name || r.dst))),

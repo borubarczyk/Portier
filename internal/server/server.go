@@ -301,6 +301,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/about", func(*http.Request) (any, error) {
 		return map[string]any{"version": proto.Version, "started": s.st.started.UnixMilli(), "demo": s.demo}, nil
 	})
+	api("GET /api/libs", func(*http.Request) (any, error) { return libList(), nil })
 	admin("GET /api/system", func(r *http.Request, _ *Session) (any, error) { return s.system(r.URL.Query().Get("fresh") == "1") })
 	admin("POST /api/system/vacuum", func(*http.Request, *Session) (any, error) { return "ok", s.st.Vacuum() })
 	admin("GET /api/general", func(*http.Request, *Session) (any, error) { return cfg(), nil })
@@ -413,7 +414,7 @@ func (s *Server) routes() http.Handler {
 				return nil, err
 			}
 		}
-		return map[string]any{"name": x.Name, "role": x.Role, "sso": x.SSO, "setup": x.Setup, "mfa": mfa}, nil
+		return map[string]any{"name": x.Name, "role": x.Role, "sso": x.SSO, "setup": x.Setup, "mfa": mfa, "idle": s.auth.sec.get().Idle}, nil
 	})
 	anyone("POST /api/logout", func(r *http.Request, x *Session) (any, error) {
 		_, err := s.st.db.Exec(`DELETE FROM sessions WHERE id=?`, x.key)

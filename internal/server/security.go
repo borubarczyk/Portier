@@ -295,7 +295,7 @@ func (a *Auth) saveSecurity(r *http.Request, x *Session, c SecurityCfg) error {
 	if c.HTTPS {
 		if !o.https {
 			if o.claimed {
-				return errors.New("to żądanie przyszło przez proxy, któremu Portier jeszcze nie ufa")
+				return errors.New("na liście zaufanych nie ma proxy " + o.peer.String() + ", przez które teraz wchodzisz. Przy wymaganym HTTPS stracisz dostęp, więc dopisz je albo najpierw wyłącz wymaganie HTTPS")
 			}
 			return errors.New("otwórz najpierw panel przez https:// i włącz to stamtąd")
 		}
@@ -351,7 +351,15 @@ func idleText(m int) string {
 	if m == 0 {
 		return "bez wylogowania"
 	}
-	return (time.Duration(m) * time.Minute).String()
+	switch {
+	case m == 60:
+		return "1 godzina"
+	case m == 1440:
+		return "doba"
+	case m%60 == 0:
+		return plural(m/60, "godzina", "godziny", "godzin")
+	}
+	return plural(m, "minuta", "minuty", "minut")
 }
 
 // securityView: wszystko, czego sekcja „Bezpieczeństwo” potrzebuje, żeby
@@ -359,7 +367,7 @@ func idleText(m int) string {
 func (s *Server) securityView(r *http.Request) any {
 	c := s.auth.sec.get()
 	o := c.from(r)
-	you := map[string]any{"ip": o.ip.String(), "peer": o.peer.String(), "https": o.https, "claimed": o.claimed, "fwd": o.fwd, "trusted": o.trusted, "gateway": isGateway(o.ip), "trust": trustRange(o.peer)}
+	you := map[string]any{"ip": o.ip.String(), "peer": o.peer.String(), "https": o.https, "claimed": o.claimed, "fwd": o.fwd, "trusted": o.trusted, "gateway": isGateway(o.ip), "via_gateway": isGateway(o.peer), "trust": trustRange(o.peer)}
 	nets := []string{}
 	if o.ip.IsValid() && !o.ip.IsLoopback() && !isGateway(o.ip) && (o.trusted || !o.fwd) {
 		bits := o.ip.BitLen()

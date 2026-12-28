@@ -129,17 +129,44 @@ export const two = (a, b) => h('span', { class: 'cellname' }, h('b', {}, a), b ?
 // Tabela: sortowanie po kliknięciu nagłówka, cały wiersz otwiera szczegóły.
 // Kolumna: t tytuł, f treść, s wartość do sortowania, r do prawej, l etykieta na telefonie.
 const sorts = new Map()
-export function table(id, cols, rows, open, step = 100) {
+// Eksport do CSV dla Excela. Treść logów piszą obcy, więc komórka, którą arkusz
+// wziąłby za formułę, dostaje na początku apostrof.
+const CSV = { ev: 'zdarzenia', al: 'alarmy', ips: 'adresy', req: 'zadania-www', sites: 'strony', acc: 'logowania', conn: 'polaczenia', p2p: 'torrent', p2pg: 'programy-torrent', flow: 'ruch', use: 'zuzycie-danych', dns: 'zapytania-dns', dev: 'urzadzenia', ag: 'maszyny', src: 'zrodla', ports: 'otwarte-porty', pgone: 'zamkniete-porty', certs: 'certyfikaty', good: 'udane-logowania', bad: 'nieudane-logowania', blk: 'blokady', blklog: 'zmiany-blokad', sesje: 'sesje', dziennik: 'dziennik-dzialan', book: 'ksiazka-adresowa' }
+const p4 = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${clock(t)}` }
+function cellText(c, r) {
+  const v = c.n ? null : (c.x || c.s)?.(r) // x: wartość do pliku, gdy na ekranie jest skrót; n: sortuje się po czasie, ale to nie data
+  if (typeof v === 'number' && v > 1e12 && v < 1e14) return p4(v)
+  if (c.x) return T(v ?? '')
+  const n = h('span', {}, c.f(r))
+  for (const x of n.querySelectorAll('.cellname,.score')) x.replaceWith([...x.children].map(y => y.textContent.trim()).filter(Boolean).join(' · '))
+  const t = n.textContent.replace(/[\s\u00a0\u202f]+/g, ' ').trim()
+  return typeof v === 'number' && t.replace(/[ ,.]/g, '') === String(v) ? String(v) : t
+}
+function download(id, cols, rows) {
+  const L = lang === 'en' ? ',' : ';', use = cols.filter(c => c.t)
+  const q = t => { t = String(t ?? ''); if (/^[=+\-@\t\r]/.test(t) && !/^-?\d+([.,]\d+)?$/.test(t)) t = "'" + t; return /[";,\n\r]/.test(t) ? '"' + t.replaceAll('"', '""') + '"' : t }
+  const text = [use.map(c => T(c.t)), ...rows.map(r => use.map(c => cellText(c, r)))].map(r => r.map(q).join(L)).join('\r\n')
+  const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' })), download: `portier-${CSV[id]}-${p4(Date.now()).slice(0, 16).replace(' ', '-').replace(':', '')}.csv` })
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+  toast(`Zapisano wierszy: ${nf.format(rows.length)}`)
+}
+// opt: all pobiera komplet z serwera, gdy lista pokazuje tylko część; extra to
+// kolumny, które trafiają tylko do pliku.
+export function table(id, cols, rows, open, step = 100, opt = {}) {
   let max = step
   const box = h('div', { class: 'tbl' })
   const paint = () => {
     const so = sorts.get(id), c = so && cols[so.i]
     const val = c && (c.s || c.f), list = c ? [...rows].sort((a, b) => { const x = val(a), y = val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(T(x) ?? '').localeCompare(String(T(y) ?? ''), LOC, { numeric: true })) * so.d }) : rows
-    box.replaceChildren(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
+    const save = CSV[id] && rows.length && opt.csv !== false ? btn('Eksport CSV', guard(async e => {
+      const b = e.currentTarget; b.disabled = true
+      try { download(id, [...cols, ...(opt.extra || [])], opt.all ? await opt.all() : list) } finally { b.disabled = false }
+    }), 'plain sm') : null
+    box.replaceChildren(...(save ? [h('div', { class: 'tbl-x' }, save)] : []), h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c, i) => {
       const on = so?.i === i, can = c.s || c.r
       return h('th', { class: c.r ? 'r' : null, scope: 'col', 'aria-sort': on ? (so.d > 0 ? 'ascending' : 'descending') : null }, can ? h('button', { type: 'button', onclick: () => { sorts.set(id, { i, d: on ? -so.d : (c.r ? -1 : 1) }); paint() } }, c.t, h('i', { class: 'arr' + (on ? so.d > 0 ? ' up' : ' dn' : ''), 'aria-hidden': 'true' })) : c.t)
     }))), h('tbody', {}, list.slice(0, max).map(r => h('tr', { class: open ? 'go' : null, tabindex: open ? 0 : null, onclick: open ? e => { if (!e.target.closest('button,a,summary,select') && !String(getSelection())) open(r) } : null, onkeydown: open ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(r) } : null },
-      cols.map(c => { const v = c.f(r); return h('td', { class: [c.r ? 'r' : '', v === 0 || v === '0' ? 'zero' : '', c.c || ''].join(' ').trim() || null, 'data-l': c.l || null }, v) })))))),
+      cols.map(c => { const v = c.f(r); const td = h('td', { class: [c.r ? 'r' : '', v === 0 || v === '0' ? 'zero' : '', c.c || ''].join(' ').trim() || null, 'data-l': c.l || null }, v); if (c.c === 'grow') td.title = td.textContent; return td })))))),
     ...(list.length > max ? [h('div', { class: 'more-row' }, btn(`Pokaż więcej (${nf.format(list.length - max)})`, () => { max += step * 3; paint() }))] : []))
   }
   paint()
@@ -158,3 +185,6 @@ export function bars({ data, from, step, series, height = 120, label, pick }) {
   h('div', { class: 'legend' }, series.length > 1 ? series.map(x => h('span', {}, h('i', { class: 'sw', style: `background:${x.color}` }), x.name)) : null, h('span', { class: 'end' }, `Najwyższy słupek: ${nf.format(top)}`)))
 }
 export const SEVS = SEV.map((name, i) => ({ i, name, color: `var(--s${i})` }))
+// Pole nie dla zapamiętanych danych: przeglądarka i menedżery haseł wpisywałyby
+// w nie login i hasło osoby, która właśnie jest zalogowana.
+export const NOFILL = { autocomplete: 'off', readonly: true, 'data-1p-ignore': true, 'data-bwignore': true, 'data-lpignore': 'true', 'data-form-type': 'other', onfocus: e => { e.target.readOnly = false } }

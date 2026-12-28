@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,6 +42,19 @@ type auditRow struct {
 	Text string `json:"text"`
 }
 
+// wpisy sprzed poprawki miały czas w zapisie programistycznym, np. 12h0m0s
+var reOldIdle = regexp.MustCompile(`(?:(\d+)h)?(\d+)m0s`)
+
+func newIdle(t string) string {
+	return reOldIdle.ReplaceAllStringFunc(t, func(x string) string {
+		d, err := time.ParseDuration(x)
+		if err != nil {
+			return x
+		}
+		return idleText(int(d.Minutes()))
+	})
+}
+
 func (s *Server) auditList() ([]auditRow, error) {
 	rows, err := s.st.db.Query(`SELECT id,ts,who,ip,kind,text FROM audit ORDER BY id DESC LIMIT 1000`)
 	if err != nil {
@@ -55,6 +70,7 @@ func (s *Server) auditList() ([]auditRow, error) {
 		if x.IP != "" {
 			x.Name, _, _ = s.book.Find(x.IP)
 		}
+		x.Text = newIdle(x.Text)
 		out = append(out, x)
 	}
 	return out, rows.Err()
@@ -124,7 +140,13 @@ var audited = map[string]func(g func(string) string) string{
 	"POST /api/reports":           nil,
 	"POST /api/lists":             say("Zmieniono listy zagrożeń"),
 	"POST /api/lists/refresh":     nil,
-	"POST /api/port":              say("Zmieniono oznaczenie otwartego portu"),
+	"POST /api/port": func(g func(string) string) string {
+		if g("expected") == "true" {
+			return "Oznaczono „tak ma być”: port " + g("port") + " na maszynie " + g("agent")
+		}
+		return "Cofnięto „tak ma być”: port " + g("port") + " na maszynie " + g("agent")
+	},
+
 	"POST /api/shared": func(g func(string) string) string {
 		return map[bool]string{true: "Włączono", false: "Wyłączono"}[g("on") == "true"] + " wspólny token agentów"
 	},
@@ -173,6 +195,8 @@ func describe(pat string, r *http.Request) string {
 				switch x := v.(type) {
 				case string:
 					return clip(strings.TrimSpace(x), 100)
+				case float64:
+					return strconv.FormatFloat(x, 'f', -1, 64)
 				case bool:
 					return map[bool]string{true: "true", false: "false"}[x]
 				}
