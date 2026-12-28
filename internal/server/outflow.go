@@ -37,7 +37,7 @@ type outPair struct {
 // outPairs: ile urządzenia wysłały do adresów w internecie. Gdy tę samą parę
 // mierzy agent i router, liczy się większy pomiar, a nie suma.
 func (s *Store) outPairs(from, to, least int64) ([]outPair, error) {
-	rows, err := s.db.Query(`SELECT agent,inip,peer,SUM(up),SUM(down) FROM netflow WHERE hour>=? AND hour<? GROUP BY agent,inip,peer HAVING SUM(up)>=? ORDER BY SUM(up) DESC`, from, to, least)
+	rows, err := s.db.Query(`SELECT agent,inip,peer,SUM(up),SUM(down) FROM netflow WHERE hour>=? AND hour<? AND peer!='*' GROUP BY agent,inip,peer HAVING SUM(up)>=? ORDER BY SUM(up) DESC`, from, to, least)
 	if err != nil {
 		return nil, err
 	}

@@ -47,6 +47,7 @@ const (
 	otherID   = "*"
 	pathSrcs  = 8
 	pathDests = 14
+	pathMost  = 5000
 )
 
 func worse(a, b string) string {
@@ -92,11 +93,18 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 			}
 		}
 	} else {
-		rows, err := s.st.db.Query(`SELECT inip,peer,port,served,MAX(name),SUM(down+up),SUM(down) FROM netflow WHERE agent=? AND hour>=? GROUP BY inip,peer,port,served`, agent, since(r)-3600000)
+		rows, err := s.st.db.Query(`SELECT inip,peer,port,served,MAX(name),SUM(down+up),SUM(down) FROM netflow WHERE agent=? AND hour>=? GROUP BY inip,peer,port,served ORDER BY 6 DESC`, agent, since(r)-3600000)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
+		// Opisanie każdego adresu kosztuje, a w długim okresie są ich setki tysięcy.
+		// Bez filtra wystarczą największe, reszta idzie do sumy.
+		flt, err := s.st.newFilter(r)
+		if err != nil {
+			return nil, err
+		}
+		rest := map[string]*[2]float64{}
 		for rows.Next() {
 			var in, peer, name string
 			var port int
@@ -105,7 +113,18 @@ func (s *Server) pathRows(r *http.Request) ([]pathRow, error) {
 			if err := rows.Scan(&in, &peer, &port, &served, &name, &v, &down); err != nil {
 				return nil, err
 			}
+			if len(out) >= pathMost && flt.empty() && peer != restPeer {
+				if rest[in] == nil {
+					rest[in] = &[2]float64{}
+				}
+				rest[in][0] += v
+				rest[in][1] += down
+				continue
+			}
 			add(in, peer, name, port, served, v, down)
+		}
+		for in, x := range rest {
+			add(in, restPeer, "", 0, false, x[0], x[1])
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -184,6 +203,21 @@ func (s *Server) paths(r *http.Request) (any, error) {
 	total := 0.0
 	kept := rows[:0]
 	for _, p := range rows {
+		if p.Dst == restPeer { // suma drobnych rozmów: nie wiadomo, z kim, więc filtr jej nie obejmuje
+			if !flt.empty() || only != "" && p.Src != only {
+				continue
+			}
+			bump(srcs, p.Src, orHost(p.SrcName, p.Src), p.Src, p.V, look(p.Src).verdict)
+			bump(dsts, otherID, "Pozostałe adresy", "", p.V, "normal")
+			k := key{p.Src, otherID}
+			if links[k] == nil {
+				links[k] = &pathLink{Src: p.Src, Dst: otherID, Verdict: "normal"}
+			}
+			links[k].V += p.V
+			links[k].Out += p.Out
+			total += p.V
+			continue
+		}
 		// wszystkie źródła zostają w wyborze, filtr zawęża resztę
 		peer := look(p.IP).verdict
 		g := look(p.IP)
@@ -226,8 +260,10 @@ func (s *Server) paths(r *http.Request) (any, error) {
 	// najwięksi zostają osobno, reszta trafia do „Pozostałe”
 	top := func(m map[string]*pathNode, max int) ([]*pathNode, map[string]bool) {
 		l := []*pathNode{}
-		for _, n := range m {
-			l = append(l, n)
+		for id, n := range m {
+			if id != otherID {
+				l = append(l, n)
+			}
 		}
 		sort.Slice(l, func(a, b int) bool {
 			if l[a].V != l[b].V {
@@ -244,7 +280,13 @@ func (s *Server) paths(r *http.Request) (any, error) {
 				rest.Verdict = worse(rest.Verdict, n.Verdict)
 			}
 			rest.Label = fmt.Sprintf("Pozostałe: %d", rest.n)
+			if s := m[otherID]; s != nil {
+				rest.V += s.V
+				rest.Label = s.Label
+			}
 			l = append(l[:max-1], rest)
+		} else if s := m[otherID]; s != nil {
+			l = append(l, s)
 		}
 		for _, n := range l {
 			keep[n.ID] = true
