@@ -2248,5 +2248,20 @@
 "Dużo danych wychodzi z Twojej sieci": "A lot of data is leaving your network",
 "Więcej danych wyszło niż przyszło. Zwykle to kopia w chmurze, udostępnianie plików albo film oglądany spoza domu. Jeśli nic takiego nie działa, sprawdź to": "More data went out than came in. Usually it is a cloud backup, file sharing or a video watched away from home. If nothing like that is running, check it",
 "Na {0} nie ma agenta Portiera, a router podaje tylko adresy. Zainstaluj tam agenta, a zobaczysz program": "There is no Portier agent on {!0}, and the router gives only addresses. Install the agent there and you will see the program",
-"Agent na {0} widzi połączenia TCP. To było bardzo krótkie albo szło przez UDP, a wtedy system nie podaje, z kim rozmawia program": "The agent on {!0} sees TCP connections. This one was very short or used UDP, and then the system does not tell whom the program talks to"
+"Agent na {0} widzi połączenia TCP. To było bardzo krótkie albo szło przez UDP, a wtedy system nie podaje, z kim rozmawia program": "The agent on {!0} sees TCP connections. This one was very short or used UDP, and then the system does not tell whom the program talks to",
+"Pokaż, co to za ruch": "Show what this traffic is",
+"Dane do nieznanego adresu od": "Data to an unknown address from",
+"MB na dobę": "MB per day",
+"Tyle wysłane do jednego obcego adresu wywołuje alarm. 0 go wyłącza": "This much sent to one unfamiliar address raises an alert. 0 turns it off",
+"próg wysyłania do nieznanego adresu: 0 albo więcej MB": "threshold for sending to an unknown address: 0 or more MB",
+"Dane do nieznanego adresu": "Data to an unknown address",
+"Dużo danych wychodzi do nieznanego adresu": "A lot of data is going to an unknown address",
+"Dużo danych wychodzi do groźnego adresu": "A lot of data is going to a dangerous address",
+"Dużo danych wychodzi do wielu nieznanych adresów": "A lot of data is going to many unknown addresses",
+"Z {0} wyszło {1} do {2} w ciągu ostatniej doby": "{!0} sent {1} to {!2} in the last 24 hours",
+"Urządzenie wysłało w ciągu doby do jednego adresu w internecie więcej niż ustawiony próg. Nieznany adres to taki, którego nie ma w książce adresowej i do którego to urządzenie wcześniej tyle nie wysyłało. Duże chmury, np. Google albo Microsoft, rozpoznajemy po nazwie firmy. Pewne torrenty nie wywołują alarmu. Przy 10-krotnym przekroczeniu progu alarm pojawi się drugi raz. Próg zmienisz w Ustawieniach, w „Ocena i alarmy”": "A device sent more than the set threshold to one internet address within a day. An unknown address is one that is not in the address book and to which this device has not sent this much before. Large clouds, e.g. Google or Microsoft, are recognised by company name. Confirmed torrents do not raise the alert. At 10 times the threshold the alert appears a second time. Change the threshold in Settings, under “Ratings and alerts”",
+"Nie wiadomo, który program to wysyła. Jeśli to Twoja kopia zapasowa albo udostępnianie, oznacz adres jako zaufany": "It is unknown which program is sending it. If this is your backup or sharing, mark the address as trusted",
+"Program: {0}. Jeśli to Twoja kopia zapasowa albo udostępnianie, oznacz adres jako zaufany": "Program: {!0}. If this is your backup or sharing, mark the address as trusted",
+"To prawdopodobnie torrent, bo na tej maszynie działa taki program. Sprawdź, czy udostępnia tylko to, co ma udostępniać": "This is probably torrent, because such a program runs on this machine. Check that it shares only what it should",
+"Urządzenie {0} wysłało dużo danych do {1} nieznanych adresów w ciągu ostatniej doby. Zobacz w widoku Ruch sieciowy, dokąd to idzie": "Device {!0} sent a lot of data to {1} unknown addresses in the last 24 hours. See in the Network traffic view where it goes"
 }

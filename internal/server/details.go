@@ -324,6 +324,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{"hour|", "Nietypowa pora logowania", "Konto ma co najmniej 20 logowań z ostatnich dwóch tygodni lub dłużej i żadne nie było w tych godzinach (z dokładnością do 2 godzin)."},
 	{"leak|", "Możliwy wyciek pliku", "Ktoś poprosił o plik, który zwykle zawiera sekrety, a serwer odpowiedział kodem 200. Aplikacje, które na każdy adres zwracają stronę główną, wywołują fałszywy alarm."},
 	{"outbad|", "Połączenie z podejrzanym adresem", "Program na Twojej maszynie sam otworzył połączenie do adresu ocenionego jako podejrzany lub atakujący, także z powodu wpisu na liście zagrożeń. Torrenty nie wywołują tego alarmu."},
+	{outflowKey, "Dane do nieznanego adresu", "Urządzenie wysłało w ciągu doby do jednego adresu w internecie więcej niż ustawiony próg. Nieznany adres to taki, którego nie ma w książce adresowej i do którego to urządzenie wcześniej tyle nie wysyłało. Duże chmury, np. Google albo Microsoft, rozpoznajemy po nazwie firmy. Pewne torrenty nie wywołują alarmu. Przy 10-krotnym przekroczeniu progu alarm pojawi się drugi raz. Próg zmienisz w Ustawieniach, w „Ocena i alarmy”."},
 	{"threat|", "Zagrożenie z UniFi", "Alarm przekazało UniFi w swoich logach."},
 	{"inside|", "Zagrożenie w sieci lokalnej", "Adres z sieci lokalnej przekroczył próg oceny „Atakuje”."},
 	{ownAlert + "exposed|", "Usługa otwarta na internet", "Z publicznego adresu ktoś połączył się z usługą, która zwykle nie powinna być dostępna z internetu: VNC, RDP, baza danych, udziały plików, Docker, WinRM, RPC, Telnet, FTP albo panel programu do torrentów. Decyduje nazwa programu, a dopiero potem numer portu. Każda usługa na danej maszynie zgłasza się raz, dopóki alarm jest w historii. Adresy zaufane nie wywołują alarmu."},
@@ -412,7 +413,7 @@ func (s *Server) alertOne(r *http.Request) (any, error) {
 	}
 	a := l[0]
 	_, why := alertKind(a.Key)
-	out := map[string]any{"alert": a, "why": why, "events": []*Event{}, "port": portOfAlert(a.Key)}
+	out := map[string]any{"alert": a, "why": why, "events": []*Event{}, "port": portOfAlert(a.Key), "flow": flowOfAlert(a.Key)}
 	if x, ok := strings.CutPrefix(a.Key, ownAlert+"cert|"); ok {
 		out["cert"], _, _ = strings.Cut(x, "|")
 	}
