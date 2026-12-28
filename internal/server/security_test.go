@@ -415,3 +415,13 @@ func TestHints(t *testing.T) {
 		t.Fatal("punktu o agencie nie da się pominąć")
 	}
 }
+
+func TestAuditReadable(t *testing.T) {
+	if g := newIdle("bezczynność 12h0m0s; bezczynność 15m0s; bezczynność 24h0m0s"); g != "bezczynność 12 godzin; bezczynność 15 minut; bezczynność doba" {
+		t.Fatal(g)
+	}
+	r := httptest.NewRequest("POST", "/api/port", strings.NewReader(`{"agent":"serwer-win","proto":"tcp","port":3389,"expected":true}`))
+	if g := describe("POST /api/port", r); g != "Oznaczono „tak ma być”: port 3389 na maszynie serwer-win" {
+		t.Fatal(g)
+	}
+}

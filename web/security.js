@@ -1,5 +1,5 @@
 // Ustawienia, sekcja Bezpieczeństwo: ochrona samego panelu.
-import { h, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap, raw, named } from './ui.js'
+import { h, app, api, post, guard, toast, btn, sec, table, two, when, exact, cap, raw, named, T } from './ui.js'
 import { chain, openFacts, openIP } from './details.js'
 import { hinted } from './hint.js'
 
@@ -24,7 +24,25 @@ export async function security() {
   you.fwd && !you.trusted ? [h('p', { class: 'note' }, 'Portier widzi adres proxy zamiast adresów gości, więc zgadujący hasło mógłby zablokować logowanie wszystkim. Jeśli to Twój Nginx Proxy Manager, zaufaj mu.'),
     h('div', { class: 'acts' }, btn('Zaufaj temu proxy', () => confirm(risky + `Portier uwierzy w adresy gości podawane przez ${range}. Zaufać?`) && save({ proxies: trusting }, 'Proxy jest zaufane'), 'main'))] : null,
   you.gateway ? h('p', { class: 'note' }, 'To adres bramki, a nie Twój. Docker ukrywa prawdziwy adres, gdy wchodzisz z tego samego serwera albo przez IPv6.') : null,
-  cfg.proxies.length ? h('ul', { class: 'kv' }, cfg.proxies.map(p => h('li', {}, h('span', {}, 'Zaufane proxy: ' + p), btn('Usuń', () => confirm(`Przestać ufać ${p}?`) && save({ proxies: cfg.proxies.filter(x => x !== p) }, 'Usunięto'), 'plain')))) : null)
+  null)
+
+  const box = h('div', {}), idleBox = () => box.replaceChildren(cfg.proxies.length ? h('ul', { class: 'kv' }, cfg.proxies.map(p => h('li', {}, h('span', {}, raw(p), you.trusted && p === you.peer ? h('small', { class: 'soft', style: 'display:block;font-weight:400' }, 'Przez nie teraz wchodzisz') : null), btn('Usuń', () => confirm(`Przestać ufać ${p}?`) && save({ proxies: cfg.proxies.filter(x => x !== p) }, 'Usunięto'), 'plain')))) : h('p', { class: 'soft', style: 'margin-bottom:12px' }, 'Brak. Portier nie wierzy żadnym nagłówkom z adresem gościa.'),
+    h('div', { class: 'acts', style: 'margin-top:12px' }, btn(cfg.proxies.length ? 'Zmień lub dodaj' : 'Dodaj adres', edit)))
+  const edit = () => {
+    const inp = h('input', { type: 'text', name: 'proxies', value: cfg.proxies.join(', '), placeholder: 'np. 172.19.0.5, 192.168.1.10', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' })
+    const f = h('form', { class: 'form' }, h('label', { class: 'wide' }, 'Adresy IP zaufanych proxy', inp, h('small', { class: 'soft' }, 'Kilka adresów oddziel przecinkami. Może to być też mała sieć, np. 172.19.0.0/16.')), bad,
+      h('div', { class: 'acts' }, h('button', { class: 'btn main' }, 'Zapisz'), you.fwd && !cfg.proxies.includes(you.peer) ? btn([T('Wstaw obecne: '), raw(you.peer)], () => { inp.value = [inp.value.trim(), you.peer].filter(Boolean).join(', ') }) : null, btn('Anuluj', idleBox, 'plain')))
+    f.onsubmit = guard(async e => {
+      e.preventDefault(); bad.hidden = true
+      const proxies = inp.value.split(/[\s,;]+/).filter(Boolean)
+      if (!confirm(proxies.length ? `Portier uwierzy w adresy gości podawane przez: ${proxies.join(', ')}. Zapisać?` : 'Portier przestanie ufać wszystkim proxy. Zapisać?')) return
+      try { await post('security', { ...cfg, proxies }); toast('Zapisano'); app.reload() } catch (x) { if (x.message === 'auth') throw x; bad.textContent = T(cap(x.message) + '.'); bad.hidden = false }
+    })
+    box.replaceChildren(f); inp.focus({ preventScroll: true })
+  }
+  idleBox()
+  const prox = card('Zaufane proxy', 'Gdy przed Portierem stoi proxy, np. Nginx Proxy Manager, to ono mówi, kto naprawdę wchodzi. Portier wierzy tylko adresom z tej listy, bo każdy inny mógłby podać fałszywe dane. Zmień adres, gdy przeniesiesz proxy albo Docker nada mu nowy.', box,
+    you.trusted && you.via_gateway ? h('details', { class: 'help', style: 'margin-top:14px' }, h('summary', {}, 'Wchodzisz przez bramkę Dockera. Jak zrobić to bezpieczniej?'), h('p', { class: 'soft', style: 'margin-top:8px' }, 'Adres ', raw(you.peer), ' to bramka Dockera, przez którą mogą wejść też inne programy z tego serwera i podać fałszywy adres gościa. Działa to poprawnie, ale pewniej jest połączyć oba kontenery wspólną siecią:'), h('ol', { class: 'steps' }, ['Na serwerze dodaj Portiera do sieci proxy: docker network connect NAZWA_SIECI_PROXY portier', 'W Nginx Proxy Manager zmień Forward Hostname na portier, a port zostaw 8099.', 'Wróć tutaj. Portier pokaże nowy adres proxy: dopisz go, sprawdź, że panel działa, i dopiero wtedy usuń stary.', 'Żeby połączenie przetrwało aktualizacje, dopisz tę sieć także w docker-compose.yml.'].map(t => h('li', {}, t)))) : null)
 
   const agents = h('p', { class: 'soft note-s' }, d.plain.length ? `Bez szyfrowania wysyłają teraz dane: ${d.plain.join(', ')}. W zaufanej sieci lokalnej to zwykle wystarcza. ` : 'Agenci mogą dalej łączyć się po HTTP, ale wtedy ich dane i token idą przez sieć otwartym tekstem. ',
     'Żeby je zaszyfrować, wpisz w pliku agenta (Linux: /etc/portier-agent.env, Docker: .env) PORTIER_URL=', cfg.url || (you.claimed ? location.origin : 'https://adres-panelu'), ' i uruchom go ponownie. Certyfikat musi być prawdziwy, np. z Let’s Encrypt. Syslog i NetFlow nie mają szyfrowania.')
@@ -51,7 +69,7 @@ export async function security() {
   const kickOne = x => kick(x.id, `Wylogować konto ${x.name} (${x.device})?`)
   const openSession = x => openFacts('Sesja', 'se' + x.id, raw(x.name), x.current ? 'To Twoja bieżąca sesja' : x.device, [['Rola', ROLE[x.role]], ['Logowanie', x.sso ? 'Przez Keycloak' : 'Konto lokalne'], ['Przeglądarka', x.device], ['Adres', x.ip, x.ip && (() => openIP(x.ip))], ['Skąd', x.where], ['Zaczęta', exact(x.created) || 'Przed aktualizacją Portiera'], ['Ostatnio używana', exact(x.seen)], ['Najpóźniej skończy się', exact(x.exp)], ['Szyfrowanie', x.tls ? 'HTTPS' : 'HTTP lub nieznane'], ['MFA', x.setup ? 'W trakcie ustawiania' : null]],
     ['Adres i przeglądarkę podaje samo połączenie, a za zaufanym proxy adres podaje proxy. Opis przeglądarki można podrobić.', 'Czas użycia to ostatnie działanie człowieka, z dokładnością do minuty.'], x.current ? null : btn('Wyloguj', () => kickOne(x)))
-  const ses = card('Aktywne sesje', '', table('sesje', [{ t: 'Konto', s: x => x.name, f: x => two([raw(x.name), x.current ? ' (Ty)' : ''], x.device) }, { t: 'Skąd', s: x => x.ip, f: x => two(x.where || x.ip || 'Nieznane', x.where ? x.ip : '') }, { t: 'Ostatnio', s: x => x.seen, f: x => when(x.seen) },
+  const ses = card('Aktywne sesje', 'Kto jest teraz zalogowany do panelu i na jakim urządzeniu. Nie znasz którejś pozycji? Wyloguj ją i zmień hasło tego konta.', table('sesje', [{ t: 'Konto', s: x => x.name, f: x => two([raw(x.name), x.current ? ' (Ty)' : ''], x.device) }, { t: 'Skąd', s: x => x.ip, f: x => two(x.where || x.ip || 'Nieznane', x.where ? x.ip : '') }, { t: 'Ostatnio', s: x => x.seen, f: x => when(x.seen) },
     { t: '', f: x => x.current ? null : btn('Wyloguj', () => kickOne(x), 'plain') }], sessions, openSession, 20),
   sessions.length > 1 ? h('div', { class: 'acts' }, btn('Wyloguj wszystkie inne', () => kick('inne', 'Wylogować wszystkich poza Tobą, także inne Twoje urządzenia?'))) : null)
 
@@ -59,5 +77,5 @@ export async function security() {
     [x.kind === 'odmowa' ? 'Portier odrzucił próbę wejścia. Nazwę konta wpisał gość, więc takie konto może nie istnieć.' : 'Portier zapisał to w chwili wykonania, razem z kontem, na którym trwała sesja.', 'Dziennik trzyma 3000 ostatnich wejść i zmian oraz 500 odmów.'])
   const audit = card('Dziennik działań', 'Kto wchodził do panelu i co w nim zmieniał.', table('dziennik', [{ t: 'Kiedy', s: x => x.ts, f: x => when(x.ts) }, { t: 'Co', s: x => x.text, f: x => x.text, c: 'grow' }, { t: 'Rodzaj', s: x => x.kind, f: x => KIND[x.kind] || x.kind }, { t: 'Konto', s: x => x.who, f: x => raw(x.who) }, { t: 'Adres', s: x => x.ip, f: x => named(x.name || x.ip) }], log, openLog, 15))
 
-  return [conn, https, idle, only, ses, audit, card('Gdy stracisz dostęp', 'To polecenie na serwerze wyłącza wymaganie HTTPS i ograniczenie sieci. Konta, hasła i MFA zostają. Działa od razu.', h('pre', {}, d.reset))]
+  return [conn, prox, https, idle, only, ses, audit, card('Gdy stracisz dostęp', 'To polecenie na serwerze wyłącza wymaganie HTTPS i ograniczenie sieci. Konta, hasła i MFA zostają. Działa od razu.', h('pre', {}, d.reset))]
 }

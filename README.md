@@ -21,6 +21,7 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Alarm o usłudze otwartej na internet:** VNC, RDP, baza danych, udziały plików, Docker, WinRM, RPC, Telnet, FTP lub panel programu do torrentów. Rozstrzyga nazwa programu, nie sam port.
 - **Otwarte porty:** na czym słucha każda maszyna z agentem, jak groźne to jest, co zrobić i czy ktoś wszedł już na ten port z internetu. Szczegóły niżej.
 - **Mapa i sieć połączeń** z przybliżaniem.
+- **Eksport do CSV** przy każdej większej liście, do otwarcia w Excelu. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.
 - **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
 
 ## Jak to działa

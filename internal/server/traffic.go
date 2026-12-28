@@ -201,9 +201,44 @@ func (s *Server) netState(r *http.Request) (any, error) {
 		out["error"], out["iface"], out["series"] = a.err, a.iface, append([][3]float64{}, a.series...)
 	}
 	n.mu.Unlock()
+	out["router"] = s.st.routerState(now)
 	use, err := s.usage(since(r))
 	out["usage"] = use
 	return out, err
+}
+
+// routerState mówi, czy jest już pomiar całej sieci: none (nic nie przyszło),
+// waiting (przychodzą pakiety, ale jeszcze bez danych), silent albo live.
+func (s *Store) routerState(now time.Time) map[string]any {
+	s.mu.Lock()
+	var x *SourceStat
+	for _, y := range s.sources {
+		if y.Name == "Ruch z routera" && (x == nil || y.Last > x.Last) {
+			x = y
+		}
+	}
+	out := map[string]any{"state": "none", "last": int64(0), "packets": 0, "note": ""}
+	name := ""
+	if x != nil {
+		name = x.Agent
+		out["last"], out["packets"], out["note"], out["name"] = x.Last, x.Lines, x.Sample, name
+	}
+	s.mu.Unlock()
+	if x == nil {
+		return out
+	}
+	s.net.mu.Lock()
+	_, has := s.net.agents[name]
+	s.net.mu.Unlock()
+	switch {
+	case now.Sub(time.UnixMilli(out["last"].(int64))) > 10*time.Minute:
+		out["state"] = "silent"
+	case has:
+		out["state"] = "live"
+	default:
+		out["state"] = "waiting"
+	}
+	return out
 }
 
 // label: nazwa z książki, a gdy jej nie ma, domena widziana w DNS lub TLS.

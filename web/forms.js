@@ -1,12 +1,12 @@
 // Formularze konfiguracji: książka adresowa, integracje, maszyny, konta.
-import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids, raw, T, lang } from './ui.js'
+import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids, raw, T, lang, NOFILL } from './ui.js'
 import { hinted } from './hint.js'
 
 export const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]
 export const ratingOf = a => a.trusted ? 'known' : a.rating || ''
 export function addrForm(a, askIP, done, lan) {
   const f = h('form', { class: 'form' },
-    askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', hinted(h('input', { type: 'text', name: 'ip', required: true, placeholder: 'np. 192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' }), lan)) : '',
+    askIP ? h('label', { style: 'grid-column:1/-1' }, 'Adres lub sieć', hinted(h('input', { type: 'text', name: 'ip', required: true, value: a.ip || '', placeholder: 'np. 192.168.1.0/24', autocapitalize: 'off', autocomplete: 'off' }), lan)) : '',
     h('label', {}, 'Nazwa', h('input', { type: 'text', name: 'name', value: a.name || '', placeholder: 'Serwer biura' })),
     h('label', {}, 'Grupa', h('input', { type: 'text', name: 'group', value: a.group || '', placeholder: 'Firma' })),
     h('label', { style: 'grid-column:1/-1' }, 'Ocena', h('select', { name: 'rating' }, RATINGS.map(([v, n]) => h('option', { value: v, selected: v === ratingOf(a) }, n)))),
@@ -15,6 +15,7 @@ export function addrForm(a, askIP, done, lan) {
     e.preventDefault()
     const d = new FormData(f)
     await api('addresses', { method: 'PUT', body: JSON.stringify({ ip: askIP ? d.get('ip') : a.ip, name: d.get('name'), group: d.get('group'), trusted: d.get('rating') === 'known', rating: d.get('rating') === 'known' ? '' : d.get('rating'), note: a.note || '' }) })
+    if (a.orig && d.get('ip').trim() !== a.orig) await api('addresses?ip=' + encodeURIComponent(a.orig), { method: 'DELETE' })
     toast('Zapisano' + (d.get('name') ? ': ' + d.get('name') : '')); (done || app.reload)()
   }))
   return f
@@ -24,8 +25,8 @@ export function adguardPanel(list, hint) {
   const edit = c => {
     const f = h('form', { class: 'form' },
       h('label', { style: 'grid-column:1/-1' }, 'Adres', hinted(h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'np. http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
-      h('label', {}, 'Login (tylko AdGuard)', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
-      h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
+      h('label', {}, 'Login (tylko AdGuard)', h('input', { type: 'text', name: 'user', ...NOFILL, value: c?.user || '', autocapitalize: 'off' })),
+      h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', ...NOFILL, autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
       h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'serwer-dom' })),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: !!c?.insecure }), 'Zaakceptuj własny certyfikat (HTTPS)'))
     const go1 = h('button', { class: 'btn main' }, 'Sprawdź i zapisz'), bad = h('p', { class: 'err', role: 'alert', hidden: true, style: 'grid-column:1/-1' })

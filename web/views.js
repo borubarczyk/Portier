@@ -64,9 +64,9 @@ export async function events(ok) {
   const box = h('div', {}), more = h('div', { class: 'more-row' })
   const paint = () => {
     box.replaceChildren(l.length ? table('ev', [
-      { t: 'Czas', f: e => h('time', {}, stamp(e.ts)) }, { t: 'Waga', f: e => h('i', { class: 'sev s' + e.sev, title: SEVS[e.sev].name }), c: 'tight' }, { t: 'Adres', f: e => e.ip ? h('span', { class: 'v' }, mark(e.verdict), two(named(e.name || e.ip), e.name ? e.ip : country(e.cc))) : h('span', { class: 'soft' }, 'Bez adresu') },
+      { t: 'Czas', x: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }, { t: 'Waga', x: e => SEVS[e.sev].name, f: e => h('i', { class: 'sev s' + e.sev, title: SEVS[e.sev].name }), c: 'tight' }, { t: 'Adres', f: e => e.ip ? h('span', { class: 'v' }, mark(e.verdict), two(named(e.name || e.ip), e.name ? e.ip : country(e.cc))) : h('span', { class: 'soft' }, 'Bez adresu') },
       { t: 'Co się stało', f: e => h('span', {}, e.code ? [codeChip(e.status, e.code), ' '] : null, e.text), c: 'grow' }, { t: 'Konto', f: e => raw(e.user) }, { t: 'Maszyna', f: e => raw(e.agent) }, { t: 'Źródło', f: e => e.source }
-    ], l, e => openEvent(e.id), 100000) : nothing())
+    ], l, e => openEvent(e.id), 100000, { all: async () => (await api('events?all=1&' + params())).events, extra: [{ t: 'Oryginalny wpis z logu', x: e => e.raw }] }) : nothing())
     const last = l[l.length - 1]
     more.replaceChildren(...l.length && l.length < d.total ? [h('span', { class: 'soft' }, `Widać ${nf.format(l.length)} z ${nf.format(d.total)}`), btn('Wczytaj starsze', guard(async () => { const x = await api('events?' + params({ before: `${last.ts}-${last.id}` })); l = [...l, ...x.events]; paint() }))] : [])
   }
@@ -108,7 +108,7 @@ export async function addresses(ok, sub) {
   const blk = blocksLink()
   main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał.'), h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
     l.length ? table('ips', [
-      { t: 'Adres', s: i => i.name || i.ip, f: i => [addrCell(i), blockMark(i.ip)] }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => raw(i.geo.org) },
+      { t: 'Adres', s: i => i.name || i.ip, f: i => h('span', { class: 'v' }, addrCell(i), blockMark(i.ip)) }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => raw(i.geo.org) },
       { t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
     ], l, i => openIP(i.ip)) : nothing()))
   if (admin()) loadMarks(blk)
@@ -138,7 +138,7 @@ export async function logins(ok) {
   const list = (id, l, none) => l.length ? table(id, [{ t: 'Czas', s: e => e.ts, f: e => h('time', {}, stamp(e.ts)) }, { t: 'Adres', s: evName, f: e => h('span', { class: 'v' }, mark(e.verdict), two(named(evName(e)), e.name ? e.ip : country(e.cc))) }, { t: 'Co się stało', f: e => e.text, c: 'grow' }, { t: 'Maszyna', s: e => e.agent, f: e => raw(e.agent) }], l, e => openEvent(e.id), 40) : empty(none)
   main.replaceChildren(head('Logowania', 'Na jakie konta wchodzono i na jakie próbowano wejść.'), d.accounts.length || d.good.length || d.bad.length ? h('div', { class: 'stack' },
     panel('Konta', null, d.accounts.length ? table('acc', [{ t: 'Konto', s: a => a.user, f: a => h('b', {}, raw(a.user)) }, { t: 'Usługa', s: a => a.service, f: a => a.service }, { t: 'Wynik', s: a => a.ok ? 0 : 1, f: a => a.ok ? 'Ktoś wszedł' : a.fail ? 'Nikt nie wszedł' : 'Nieznany' }, { t: 'Udane', r: 1, l: 'udane', s: a => a.ok, f: a => nf.format(a.ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: a => a.fail, f: a => nf.format(a.fail) }, { t: 'Z ilu adresów', r: 1, l: 'adresy', s: a => a.ips, f: a => nf.format(a.ips) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], d.accounts, a => openEntity('user', a.user), 25) : empty('Brak nazw kont.')),
-    h('div', { class: 'two' }, panel('Udane logowania i sesje', null, list('good', d.good, 'Brak.')), panel('Nieudane próby', null, list('bad', d.bad, 'Brak.')))) : nothing())
+    h('div', { class: 'stack' }, panel('Udane logowania i sesje', null, list('good', d.good, 'Brak.')), panel('Nieudane próby', null, list('bad', d.bad, 'Brak.')))) : nothing())
   return m => m.events.some(e => e.kind === 'login') && app.later()
 }
 
@@ -151,7 +151,7 @@ export async function connections(ok) {
   const n = (m, k) => nf.format(k ? m[k] || 0 : Object.values(m).reduce((a, x) => a + x, 0)), any = d.rows.length || d.groups.length
   main.replaceChildren(head('Połączenia', 'Kto się połączył, z czym, kiedy i na jak długo oraz czy się zalogował.'), h('div', { class: 'stack' },
     panel('Historia połączeń', h('span', { class: 'soft' }, d.total > d.rows.length ? `Widać ${d.rows.length} z ${nf.format(d.total)}` : HOURS[F.h]), h('div', { class: 'tools-row' }, seg(side, Object.entries(SIDE).map(([k, t]) => [k, `${t}: ${n(d.sides, k)}`]), k => { side = k; app.reload() }, 'Kierunek'), seg(cstate, Object.entries(CSTATE).map(([k, t]) => [k, `${t}: ${n(d.states, k)}`]), k => { cstate = k; app.reload() }, 'Stan')),
-      d.rows.length ? table('conn', connCols(), d.rows, c => openConn(c.id), 50) : active() && !any ? nothing() : empty('Brak takich połączeń w tym okresie. Historia zbiera się od chwili aktualizacji Portiera.')),
+      d.rows.length ? table('conn', connCols(), d.rows, c => openConn(c.id), 50, { all: async () => (await api('conns?all=1&' + params({ side, state: cstate }))).rows }) : active() && !any ? nothing() : empty('Brak takich połączeń w tym okresie. Historia zbiera się od chwili aktualizacji Portiera.')),
     d.groups.length ? panel('Programy torrent', h('span', { class: 'soft' }, 'zebrane razem, żeby nie zasypały listy'), table('p2pg', [{ t: 'Program', s: g => g.who, f: g => two(raw(g.who), raw(g.agent)) }, { t: 'Trwa', r: 1, l: 'trwa', s: g => g.live, f: g => nf.format(g.live) }, { t: 'Zakończone', r: 1, l: 'zakończone', s: g => g.ended, f: g => nf.format(g.ended) }, { t: 'Adresy', r: 1, l: 'adresy', s: g => g.ips, f: g => nf.format(g.ips) }, { t: 'Dane', s: g => g.down + g.up, f: g => g.down < 0 ? h('span', { class: 'soft' }, 'Nie zmierzono') : `↓ ${size(g.down)}  ↑ ${size(g.up)}` }, { t: 'Ostatnio', s: g => g.last, f: g => when(g.last) }], d.groups, openP2P)) : null))
   clearTimeout(ctimer)
   ctimer = setTimeout(() => st.view === 'polaczenia' && !document.hidden && !isOpen() && !document.querySelector('.pop') && !document.activeElement?.closest?.('.tbl') && !String(getSelection()) && scrollY < 200 && app.reload(), 5000)
@@ -159,6 +159,21 @@ export async function connections(ok) {
 }
 
 /* ---------- Ruch ---------- */
+const isNet = a => a.endsWith('(NetFlow)')
+// Agent widzi tylko swoją maszynę. Całą sieć zna router, więc mówimy, na jakim etapie jest jego podłączenie.
+function routerNote(net) {
+  const r = net.router, steps = h('details', { class: 'help', style: 'margin-top:8px' }, h('summary', {}, 'Jak to włączyć albo sprawdzić'), h('ol', { class: 'steps' }, [
+    'W UniFi otwórz Settings, CyberSecure, Traffic Logging i włącz NetFlow (IPFIX). Nazwy zależą od wersji.',
+    'Jako adres wpisz IP serwera, na którym działa Portier, a nie domenę panelu. Port 2055, wersja 10.',
+    'Wyłącz próbkowanie, a „Timeout” skróć do 1 minuty. O tyle spóźnia się obraz.',
+    'Zapisz i odczekaj do 5 minut, aż router przyśle opis danych.',
+    'Dalej nic? Sprawdź, czy zapora serwera przepuszcza port 2055 (UDP) z adresu routera.'].map(t => h('li', {}, t))))
+  const box = (...k) => h('section', { class: 'panel pad' }, h('p', {}, k), admin() ? steps : null)
+  if (r.state === 'live') return isNet(net.agent) ? h('p', { class: 'soft lead' }, 'To ruch całej sieci zmierzony przez router. Nie ma tu rozmów między urządzeniami w tej samej sieci, bo nie przechodzą przez router.') : h('div', { class: 'note', style: 'margin-bottom:16px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center' }, h('span', {}, 'Oglądasz tylko maszynę ', h('b', {}, raw(net.agent)), '. Ruch całej sieci też jest dostępny.'), btn('Pokaż całą sieć', () => { agent = r.name; app.reload() }))
+  if (r.state === 'waiting') return box(h('b', {}, 'Router już przysyła dane, zaraz pojawi się cała sieć. '), 'Portier czeka na opis danych od routera, zwykle do 5 minut.')
+  if (r.state === 'silent') return box(h('b', {}, 'Router przestał przysyłać dane o ruchu. '), `Ostatnie przyszły ${when(r.last)}.`)
+  return box(h('b', {}, 'Widzisz tylko ruch wybranej maszyny. '), 'Całą sieć pokaże router, gdy włączysz w nim NetFlow. Portier nie dostał od niego jeszcze ani jednego pakietu.')
+}
 let agent = '', live = true, by = 'ip', src = '', paths = null, dns = null, timer
 export async function traffic(ok) {
   const net = await api('net?' + params({ agent }))
@@ -169,7 +184,8 @@ export async function traffic(ok) {
   if (!ok()) return
   const amount = live ? rate : size, p = net.series, last = p[p.length - 1], q = F.q.toLowerCase()
   const dl = (dns?.rows || []).filter(x => !q || x.domain.includes(q)), us = net.usage.filter(u => !q || (u.ip + ' ' + u.name).toLowerCase().includes(q))
-  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, net.agents.map(a => h('option', { value: a, selected: a === net.agent }, raw(a))))) : null),
+  main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, [...net.agents.filter(isNet), ...net.agents.filter(a => !isNet(a))].map(a => h('option', { value: a, selected: a === net.agent }, isNet(a) ? ['Cała sieć: ', raw(a.replace(' (NetFlow)', ''))] : ['Tylko ', raw(a)])))) : null),
+    routerNote(net),
     !net.agents.length ? h('section', { class: 'panel' }, empty('Pomiar ruchu pojawi się, gdy zgłosi się agent na Linuksie albo router wyśle NetFlow.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)) : net.error ? h('section', { class: 'panel' }, empty(`${net.agent}: ${net.error}.`)) : [
       panel('Prędkość, ostatnie 10 minut', null, p.length < 2 ? empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.') : [h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', {}, h('i', { class: 'sw', style: `background:var(--c${c})` }), n), h('strong', {}, rate(v))))), speed(p)]),
       panel('Skąd dokąd', h('strong', { class: 'num' }, `Razem ${amount(paths.total)}`), h('div', { class: 'tools-row' }, seg(live, [[true, 'Teraz'], [false, HOURS[F.h]]], k => { live = k; app.reload() }, 'Okres'), seg(by, [['ip', 'Adresy'], ['site', 'Strony'], ['country', 'Kraje']], k => { by = k; app.reload() }, 'Cele'), src ? btn('Wszystkie źródła', () => { src = ''; app.reload() }) : null),
@@ -203,7 +219,7 @@ export async function sources(ok) {
   const alive = a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : now - a.last < (a.os === 'netflow' ? 600000 : 60000) ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Działa') : h('b', { class: 'v' }, h('i', { class: 'led bad' }), 'Milczy')
   const mine = d.sources.filter(x => pass(x.agent, x.name, x.format)), l = mine.filter(S[srcSeg][1]), ms = d.agents.filter(a => pass(a.name, OS[a.os])), idle = d.sources.filter(x => x.state === 'none' && x.can_skip).length
   main.replaceChildren(head('Źródła danych', 'Skąd Portier czerpie wiedzę i co z każdego źródła rozumie.', admin() ? btn('Dodaj maszynę', () => goTo('ustawienia/maszyny')) : null),
-    h('div', { class: 'stack' }, panel('Maszyny', null, ms.length ? table('ag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Rodzaj', s: a => a.os, f: a => OS[a.os] || a.os }, { t: 'Stan', s: a => a.last, f: alive }, { t: 'Źródła', r: 1, l: 'źródła', s: a => d.sources.filter(x => x.agent === a.name).length, f: a => nf.format(d.sources.filter(x => x.agent === a.name).length) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], ms, a => openEntity('agent', a.name)) : d.agents.length ? nothing() : empty('Żadna maszyna jeszcze się nie zgłosiła.')),
+    h('div', { class: 'stack' }, panel('Maszyny', null, ms.length ? table('ag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Rodzaj', s: a => a.os, f: a => OS[a.os] || a.os }, { t: 'Stan', n: 1, s: a => a.last, f: alive }, { t: 'Źródła', r: 1, l: 'źródła', s: a => d.sources.filter(x => x.agent === a.name).length, f: a => nf.format(d.sources.filter(x => x.agent === a.name).length) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], ms, a => openEntity('agent', a.name)) : d.agents.length ? nothing() : empty('Żadna maszyna jeszcze się nie zgłosiła.')),
       panel('Źródła', idle ? h('span', { class: 'soft' }, `Można bezpiecznie pominąć: ${idle}`) : null, h('div', { class: 'tools-row' }, seg(srcSeg, Object.entries(S).map(([k, [n, f]]) => [k, `${n}: ${nf.format(mine.filter(f).length)}`]), k => { srcSeg = k; app.reload() })),
         l.length ? table('src', [{ t: 'Źródło', s: x => x.name, f: x => two(x.name, raw(x.agent)) }, { t: 'Stan', s: x => x.state, f: x => stateChip(x.state) }, { t: 'Co to znaczy', f: x => h('span', { class: 'soft' }, x.hint || x.why), c: 'grow' }, { t: 'Linie', r: 1, l: 'linie', s: x => x.lines, f: x => nf.format(x.lines) }, { t: 'Zdarzenia', r: 1, l: 'zdarzenia', s: x => x.events, f: x => nf.format(x.events) }, { t: 'Ostatnio', s: x => x.last, f: x => when(x.last) }], l, x => openSource(x.agent, x.name)) : empty('Brak takich źródeł.'))))
   return null

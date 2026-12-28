@@ -24,7 +24,7 @@ export async function ports(ok) {
   const cols = [
     { t: 'Ryzyko', s: p => RISK[p.risk][1], f: p => p.ok_by ? h('span', { class: 'cellname' }, riskL(p), h('small', {}, 'Tak ma być')) : riskL(p) },
     { t: 'Port', s: p => p.port, f: p => two(proto(p), p.label.split(' (')[0]), c: 'wide' }, { t: 'Program', s: who, f: p => two(whoT(p), raw(p.agent)), c: 'wide' },
-    { t: 'Dostęp z internetu', s: p => Object.keys(REACH).indexOf(p.reach), f: p => p.reach === 'net' ? two('Dostępny z internetu', `potwierdzone, ostatnio ${when(p.seen_at)}`) : p.public && p.reach === 'lan' ? two('Z internetu nie widziano', 'maszyna ma publiczny adres') : h('span', { class: 'soft' }, reachT(p)) },
+    { t: 'Dostęp z internetu', s: p => Object.keys(REACH).indexOf(p.reach), f: p => p.reach === 'net' ? two('Dostępny z internetu', when(p.seen_at)) : p.public && p.reach === 'lan' ? two('Z internetu nie widziano', 'maszyna ma publiczny adres') : h('span', { class: 'soft' }, reachT(p)) },
     { t: 'Co zrobić', f: p => h('span', { class: p.risk === 'low' || p.ok_by ? 'soft' : null }, p.ok_by ? 'Nic, port jest oznaczony jako zamierzony.' : p.todo), c: 'grow' }, { t: 'Otwarty od', s: p => p.since, f: p => when(p.since) }]
   main.replaceChildren(...kids([head('Otwarte porty', 'Na czym Twoje maszyny czekają na połączenia. Najgroźniejsze są na górze.'), h('div', { class: 'stack' },
     bad.length ? panel('Maszyny bez świeżej listy', null, table('pbad', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Dlaczego', f: why, c: 'grow' }, { t: 'Ostatnia lista', f: a => a.last ? when(a.last) : 'Nigdy' }, { t: '', f: a => a.state === 'old' && admin() ? btn('Zaktualizuj agenta', () => goTo('ustawienia/aktualizacje')) : null }], bad)) : null,

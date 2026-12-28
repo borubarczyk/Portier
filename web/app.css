@@ -245,7 +245,17 @@ td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:middle}
 td:not(.grow){white-space:nowrap;max-width:380px;overflow:hidden;text-overflow:ellipsis}
 /* adres IP zawsze w całości, także IPv6; ucina się dopiero bardzo długa nazwa */
 td:not(.grow) .cellname{width:max-content;max-width:340px;flex:none}td:not(.grow) .cellname>*{overflow:hidden;text-overflow:ellipsis}
-td.grow{width:45%;overflow-wrap:anywhere}td.tight{width:1%}
+td.grow{width:45%;overflow-wrap:anywhere}
+/* Na komputerze jeden wpis to jedna linia. Całość jest w dymku i w szczegółach. */
+@media (min-width:900px){
+  td.grow{width:100%;max-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  td.grow .cellname{display:flex;gap:8px;align-items:baseline}td.grow .cellname>*{overflow:hidden;text-overflow:ellipsis}td.grow .cellname b{flex:none;max-width:75%}
+  th,td{padding-left:8px;padding-right:8px}td .btn{min-height:26px;padding:1px 9px}td .blk{margin:0 0 0 8px}td.inl{display:table-cell}
+  td:not(.grow) .cellname{display:flex;gap:8px;align-items:baseline;max-width:420px}
+  td:not(.grow) .cellname b{flex:none;max-width:340px}td:not(.grow) .cellname small{flex:0 1 auto;min-width:0;max-width:210px}
+  td .score{display:flex;gap:7px;align-items:baseline}
+}
+.tbl-x{display:flex;justify-content:flex-end;padding:2px 8px 0}.btn.sm{min-height:28px;padding:2px 9px;font-size:13px}td.tight{width:1%}
 th:first-child,td:first-child{padding-left:16px}th:last-child,td:last-child{padding-right:16px}
 td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 td.zero{color:var(--soft);opacity:.6}
@@ -417,3 +427,15 @@ body:not(.in) #foot{position:fixed;inset:auto 0 0;justify-content:center;z-index
 /* Blokady */
 .blk{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:5px;font-size:12px;font-weight:600;background:color-mix(in srgb,var(--attack) 24%,var(--surface));color:var(--ink)}
 .blocked{border-left:3px solid var(--attack);padding:2px 0 2px 12px;margin-bottom:10px}
+
+/* Lista cudzych składników */
+.libs{display:grid;gap:7px}.libs li{display:grid;grid-template-columns:minmax(190px,300px) minmax(0,1fr) auto;gap:4px 16px;align-items:baseline;padding-left:18px;position:relative}
+.libs li::before{content:"";position:absolute;left:2px;top:.6em;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.libs a{overflow-wrap:anywhere}
+@media (max-width:899px){.libs li{grid-template-columns:1fr;gap:1px}}
+
+/* Przyciski i listy w jednym rzędzie: ta sama wysokość i wspólny dół, także gdy pole ma podpis */
+.page-head .acts{align-items:end}.page-head .acts .btn,.page-head .acts select{min-height:38px;height:38px}
+.tools-row .btn,.tools-row select,.tools-row .seg,.tools-row .tog{min-height:38px}.tools-row .seg button{min-height:32px}
+@media (min-width:900px){td select{min-height:28px;padding:2px 8px}}
+@media (min-width:900px) and (max-width:1560px){th,td{padding-left:7px;padding-right:7px}td:not(.grow) .cellname small{max-width:128px}td:not(.grow) .cellname{gap:6px}}
