@@ -26,11 +26,12 @@ type liveFlow struct {
 
 // NetLive trzyma ostatnie minuty ruchu każdej maszyny; zużycie godzinowe idzie do bazy.
 type NetLive struct {
-	mu     sync.Mutex
-	agents map[string]*agentNet
-	names  map[string]string
-	use    map[useKey]*useVal
-	local  map[[2]string]int // para adresów → ostatni port po naszej stronie
+	mu      sync.Mutex
+	agents  map[string]*agentNet
+	names   map[string]string
+	use     map[useKey]*useVal
+	trimmer flowTrim
+	local   map[[2]string]int // para adresów → ostatni port po naszej stronie
 }
 
 type useKey struct {
@@ -121,6 +122,7 @@ func (n *NetLive) Save(st *Store, before int64) error {
 	use := n.use
 	n.use = map[useKey]*useVal{}
 	n.mu.Unlock()
+	use = foldBatch(use)
 	err := func() error {
 		tx, err := st.db.Begin()
 		if err != nil {
@@ -132,8 +134,7 @@ func (n *NetLive) Save(st *Store, before int64) error {
 				return err
 			}
 		}
-		// po dwóch dobach drobnica (skany, pojedyncze zapytania) tylko zajmuje miejsce
-		if _, err := tx.Exec(`DELETE FROM netflow WHERE hour<? OR (hour<? AND down+up<100000)`, before, time.Now().Add(-48*time.Hour).UnixMilli()); err != nil {
+		if _, err := tx.Exec(`DELETE FROM netflow WHERE hour<?`, before); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -149,8 +150,9 @@ func (n *NetLive) Save(st *Store, before int64) error {
 			}
 		}
 		n.mu.Unlock()
+		return err
 	}
-	return err
+	return n.trim(st, time.Now())
 }
 
 func (n *NetLive) SetNames(m map[string]string) {

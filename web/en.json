@@ -2303,5 +2303,6 @@
 "Odnów certyfikat, np. w Nginx Proxy Manager": "Renew the certificate, e.g. in Nginx Proxy Manager",
 "Jeśli je znasz, potwierdź je w widoku Urządzenia": "If you know it, confirm it in the Devices view",
 "Sprawdź tę maszynę, a potem wznów aktualizację": "Check this machine, then resume the update",
-"Portier spróbuje sam jeszcze raz. Zajrzyj, jeśli to się powtarza": "Portier will try again by itself. Look into it if it keeps happening"
+"Portier spróbuje sam jeszcze raz. Zajrzyj, jeśli to się powtarza": "Portier will try again by itself. Look into it if it keeps happening",
+"Pozostałe adresy": "Other addresses"
 }

@@ -156,6 +156,7 @@ Skąd brać ruch (wybierz jedno, przy obu wybierasz źródło na liście „Masz
 **NetFlow w UniFi (np. UCG Max):** Settings → CyberSecure → Traffic Logging → NetFlow (IPFIX). Adres Portiera, port 2055, wersja 10, próbkowanie wyłączone. Skróć „Timeout”, np. do 1 minuty, bo o tyle spóźnia się obraz. Według Ubiquiti ta funkcja wymaga pamięci (SSD) w bramie. Nazwy menu zależą od wersji.
 
 - **IPv6:** jeśli masz je w domu, wpisz swój prefiks w `PORTIER_LAN`. Bez tego ruch IPv6 z routera nie będzie policzony.
+- **Duży ruch:** osobno zapisuje się do 5000 największych rozmów na godzinę, a po dwóch dobach 500. Resztę Portier sumuje jako „Pozostałe adresy”. Własny test obciążenia: `tools/obciazenie`.
 - **NetFlow a agent:** router podaje adresy i ilość danych, bez nazw stron. Nazwy pojawią się, jeśli agent działa na serwerze z AdGuard, bo widzi tam odpowiedzi DNS.
 - **Prywatność:** agent czyta nagłówki pakietów i nazwy domen z DNS oraz TLS. Treści nie zapisuje.
 - **Windows** wymagałby dodatkowego sterownika, więc tam jest tylko lista połączeń.
