@@ -193,7 +193,7 @@ export async function devices(ok) {
 }
 
 /* ---------- Źródła ---------- */
-const OS = { linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API', netflow: 'NetFlow', adguard: 'AdGuard' }
+const OS = { linux: 'Linux', windows: 'Windows', syslog: 'Syslog', api: 'API', netflow: 'NetFlow', adguard: 'AdGuard', pihole: 'Pi-hole' }
 let srcSeg = 'all'
 export async function sources(ok) {
   const d = await api('sources')

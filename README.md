@@ -182,11 +182,23 @@ Lista jest w widoku „Strony”. W „Ustawieniach” → „Certyfikaty” dod
 - **Sieć domowa:** nazwa z logów może prowadzić do prywatnego adresu tylko wtedy, gdy to maszyna z agentem. Inne dodaj ręcznie.
 - **Serwer Portiera łączy się z tymi stronami** na porcie 443 i kończy na powitaniu TLS. Nie wysyła żadnego żądania.
 
-## AdGuard
+## AdGuard i Pi-hole
 
 W panelu otwórz „Ustawienia” → „Integracje” → „Dodaj AdGuard” i podaj adres, login oraz hasło. Portier sprawdzi połączenie i zacznie od razu, bez restartu. Możesz dodać kilka serwerów. Hasło zostaje w bazie Portiera i trafia do kopii zapasowych. Kto woli plik, może użyć `ADGUARD_URL`, `ADGUARD_USER` i `ADGUARD_PASSWORD` w `.env`.
 
 Portier pokaże nazwy stron zamiast adresów, także przy ruchu z NetFlow, oraz o co pytało każde urządzenie i co zablokowano. Historię zapytań widzi tylko admin i znika ona po 7 dniach.
+
+**Pi-hole** (od wersji 6) dodasz w tym samym miejscu, Portier sam go rozpozna. Podaj hasło do panelu, a przy weryfikacji dwuetapowej hasło aplikacji. Pi-hole nie podaje, pod jakim adresem IP jest strona, więc nazwy stron przy adresach będą rzadsze niż z AdGuarda.
+
+## Nazwy komputerów z DNS
+
+W „Ustawieniach” → „Integracje” → „Nazwy komputerów z DNS” wskaż serwer DNS, np. kontroler domeny. Portier zapyta go o nazwę każdego lokalnego adresu, tak jak `nslookup ADRES SERWER`, i będzie odświeżał ją co godzinę.
+
+- Serwerów może być do pięciu. Portier pyta po kolei i kończy na pierwszym, który zna nazwę.
+- Kontroler domeny musi mieć strefę wyszukiwania wstecznego. Instrukcja jest w panelu.
+- O adresy z internetu Portier sam nie pyta. Możesz to zrobić ręcznie w szczegółach adresu.
+- Gdy nazw jest kilka, wygrywa Twoja z książki adresowej, potem od agenta i z UniFi, potem z DNS, a na końcu z AdGuarda lub Pi-hole.
+- Jeśli komputery pytają kontroler domeny, a dopiero on AdGuarda, to AdGuard widzi zwykle tylko adres kontrolera i nie powie, kto o co pytał.
 
 ## Blokowanie adresów (CrowdSec)
 

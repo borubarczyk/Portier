@@ -80,7 +80,7 @@ func (a *AdGuard) authReason(ctx context.Context, first *http.Response) error {
 
 // adGuardPause: po odmowie czekamy dłużej niż trwa blokada, żeby jej nie przedłużać.
 func adGuardPause(err error) time.Duration {
-	if errors.Is(err, errAdGuardAuth) {
+	if errors.Is(err, errAdGuardAuth) || errors.Is(err, errPiholeAuth) {
 		return 20 * time.Minute
 	}
 	return 10 * time.Second

@@ -24,7 +24,7 @@ export function adguardPanel(list, hint) {
   const edit = c => {
     const f = h('form', { class: 'form' },
       h('label', { style: 'grid-column:1/-1' }, 'Adres', hinted(h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'np. http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
-      h('label', {}, 'Login', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
+      h('label', {}, 'Login (tylko AdGuard)', h('input', { type: 'text', name: 'user', value: c?.user || '', autocapitalize: 'off', autocomplete: 'off' })),
       h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
       h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'serwer-dom' })),
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: !!c?.insecure }), 'Zaakceptuj własny certyfikat (HTTPS)'))
@@ -34,17 +34,17 @@ export function adguardPanel(list, hint) {
       e.preventDefault(); const v = new FormData(f); go1.disabled = true; go1.textContent = T('Sprawdzam połączenie'); bad.hidden = true
       try {
         const { warning } = await post('adguard', { url: v.get('url'), user: v.get('user'), password: v.get('password'), name: v.get('name'), insecure: v.has('insecure') })
-        agNote = warning; toast('AdGuard podłączony'); setTimeout(() => st.view === 'ustawienia' && app.reload(), 1500)
+        agNote = warning; toast('Podłączono'); setTimeout(() => st.view === 'ustawienia' && app.reload(), 1500)
       } catch (e) { if (e.message === 'auth') throw e; bad.textContent = T((e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'); bad.hidden = false
       } finally { go1.disabled = false; go1.textContent = T('Sprawdź i zapisz') }
     })
     box.replaceChildren(f); f.querySelector(c ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
   }
-  const addBtn = () => h('button', { class: 'btn', onclick: () => edit() }, 'Dodaj AdGuard')
+  const addBtn = () => h('button', { class: 'btn', onclick: () => edit() }, 'Dodaj AdGuard lub Pi-hole')
   if (agNote) { warn.textContent = T(agNote); warn.hidden = false; agNote = '' }
   box.append(addBtn())
-  return [h('h3', {}, 'AdGuard Home'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy stron zamiast adresów i kto o co pytał. Użyj tego samego loginu i hasła, co do panelu AdGuarda.'), warn,
-    list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, raw(c.name || c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, raw(c.name ? c.url + ' · ' : ''), [c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
+  return [h('h3', {}, 'AdGuard Home i Pi-hole'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy stron zamiast adresów i kto o co pytał. Portier sam rozpozna, co jest pod adresem. Użyj hasła do tamtego panelu. Pi-hole nie ma loginu i musi być w wersji 6 lub nowszej.'), warn,
+    list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, raw(c.name || c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, raw(c.name ? c.url + ' · ' : ''), [c.kind === 'pihole' ? 'Pi-hole' : 'AdGuard', c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
       c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); app.reload() }) }, 'Odłącz'))))) : '', box]
 }
 let agNote = ''

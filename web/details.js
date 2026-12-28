@@ -5,6 +5,7 @@ import { F, FIELDS, addTerm, hash, params, valueLabel, shown } from './filter.js
 import { addrForm, ratingOf } from './forms.js'
 import { threatPart } from './threats.js'
 import { blockPart } from './blocks.js'
+import { askDNS } from './dns.js'
 
 const dr = $('#drawer'), shade = $('#shade')
 let stack = [], back = null, seq = 0
@@ -84,7 +85,7 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
   const i = d.info, saved = book.find(b => b.ip === ip), sum = d.why.reduce((a, x) => a + x.points, 0)
   const again = () => { redraw(); app.reload() }
   return [h('div', { class: 'd-head' }, h('h1', {}, named(i.name || i.ip)), h('p', { class: 'soft num' }, i.name ? i.ip : ''), h('div', { class: 'acts' }, btn('Pokaż tylko ten adres', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip)), btn('Wszystkie zdarzenia', () => filterBy('ip', ip, i.name ? `${i.name} (${ip})` : ip, 'zdarzenia'), 'plain'))),
-    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.domain ? h('p', {}, 'Nazwa widziana w sieci: ', raw(d.domain + '.')) : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
+    h('div', { class: 'story' }, d.story.map(x => h('p', {}, x)), d.dns ? h('p', {}, 'Nazwa z serwera DNS ', raw(d.dns.server), ': ', raw(d.dns.name), '.') : null, d.domain ? h('p', {}, 'Nazwa widziana w sieci: ', raw(d.domain + '.')) : null, d.moved[0] + d.moved[1] ? h('p', {}, `Przesłane dane: odebrał ${size(d.moved[0])}, wysłał ${size(d.moved[1])}.`) : null),
     admin() && !i.private ? blockPart(ip) : null,
     d.conns.length ? part('Połączenia', h('p', {}, d.conns.some(c => c.state === 'live') ? h('b', {}, 'Połączony teraz.') : `Teraz niepołączony. Ostatnio ${when(Math.max(...d.conns.map(c => c.last)))}.`, d.conns.some(c => c.login.state === 'ok') ? ' Ktoś zalogował się z tego adresu.' : ''), table('ipconn', connCols(true).filter((_, i) => [0, 2, 3, 5, 7].includes(i)), d.conns, c => openConn(c.id), 8)) : null,
     part('Z czego wynika ocena', h('div', { class: 'meter' }, vlabel(i.verdict), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${i.score}%;background:${color(i.manual ? 'normal' : i.verdict)}` }), h('b', { style: 'left:20%' }), h('b', { style: 'left:60%' })), h('span', { class: 'num' }, `${i.score}/100`)),
@@ -94,6 +95,7 @@ export const openIP = ip => open('Adres', 'i' + ip, async () => {
     admin() ? part(saved ? 'Twoje oznaczenie' : 'Oznacz ten adres', addrForm(saved ? { ...saved, saved: true } : { ip, name: i.name && !i.name.startsWith('Sieć lokalna') ? i.name : '', trusted: i.verdict === 'known', rating: i.manual && i.verdict !== 'known' ? i.verdict : '' }, false, again)) : saved ? part('Oznaczenie', h('p', {}, raw([saved.name, saved.group].filter(Boolean).join(' · ')), saved.name || saved.group ? ' · ' : '', VERDICT[ratingOf(saved)])) : null,
     t.n ? part('Kiedy', bars({ data: t.chart, from: t.from, step: t.step, series: SEVS, height: 70, label: 'Zdarzenia w czasie' })) : null,
     part('Dane', facts(fact('Położenie', place(i.geo), { f: 'country', v: i.geo.cc, l: country(i.geo.cc) }), fact('Operator', i.geo.org, { f: 'org' }), fact('Sieć', i.private ? 'Lokalna' : 'Internet', { f: 'scope', v: i.private ? 'lan' : 'wan' }), fact('Pierwszy raz', exact(i.first)), fact('Ostatnio', exact(i.last)), fact('Żądania WWW', i.web ? `${nf.format(i.web)}, odrzucone ${nf.format(i.web_err)}` : ''), fact('Logowania', i.login_ok + i.login_fail ? `udane ${nf.format(i.login_ok)}, nieudane ${nf.format(i.login_fail)}` : ''))),
+    admin() ? askDNS(ip, i.private) : null,
     d.users.length ? part('Konta', rows(d.users, u => [raw(u.name), res(u)], u => openEntity('user', u.name))) : null,
     d.codes.length ? part('Co odpowiedział serwer', rows(d.codes, c => [c.text, `${nf.format(c.n)}×`, codeChip(c.code)])) : null,
     d.sites.length ? part('Odwiedzane strony', rows(d.sites, x => [raw(x.name), `${nf.format(x.n)}×, odrzucone ${nf.format(x.fail)}`], x => openEntity('site', x.name))) : null,

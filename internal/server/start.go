@@ -50,7 +50,7 @@ var startSteps = []startStep{
 		i := s.unifi.Info()
 		return i["ok"].(bool), i["state"].(string)
 	}},
-	{"adguard", "AdGuard podłączony", "Nazwy stron zamiast adresów i kto o co pytał.", "Podłącz AdGuard", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{"adguard", "AdGuard lub Pi-hole podłączony", "Nazwy stron zamiast adresów i kto o co pytał.", "Podłącz", "ustawienia/integracje", true, func(s *Server) (bool, string) {
 		if s.adguards == nil {
 			return false, ""
 		}
@@ -183,7 +183,7 @@ func (s *Store) homeNet() (best netip.Prefix) {
 }
 
 var (
-	reAdGuard = regexp.MustCompile(`(?i)adguard`)
+	reAdGuard = regexp.MustCompile(`(?i)adguard|pi-?hole`)
 	reNtfy    = regexp.MustCompile(`(?i)(?:^|[-_ ])ntfy`)
 )
 
