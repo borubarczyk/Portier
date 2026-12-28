@@ -31,10 +31,12 @@ type Book struct {
 	mtime time.Time
 	list  []Address
 	auto  map[string]string // nazwy podpowiedziane przez UniFi i agentów
+	dns   map[string]bool   // nazwę podał wskazany serwer DNS
+	weak  map[string]bool   // te z AdGuarda, Pi-hole i DNS; pewniejsze źródło je zastąpi
 }
 
 func OpenBook(path string) (*Book, error) {
-	b := &Book{path: path, auto: map[string]string{}}
+	b := &Book{path: path, auto: map[string]string{}, weak: map[string]bool{}, dns: map[string]bool{}}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return b, b.save()
 	}
@@ -169,7 +171,24 @@ func (b *Book) SetAuto(ip, name string) {
 	}
 	b.mu.Lock()
 	b.auto[ip] = clip(name, 80)
+	delete(b.weak, ip)
 	b.mu.Unlock()
+}
+
+// SetDNS zapisuje nazwę od wskazanego serwera DNS. Ustępuje nazwom od agentów i
+// z UniFi, ale jest ważniejsza niż z AdGuarda. Pusta usuwa poprzednią.
+func (b *Book) SetDNS(ip, name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.auto[ip] != "" && !b.weak[ip]:
+	case name != "":
+		b.auto[ip], b.weak[ip], b.dns[ip] = clip(name, 80), true, true
+	case b.dns[ip]:
+		delete(b.auto, ip)
+		delete(b.weak, ip)
+		delete(b.dns, ip)
+	}
 }
 
 // SuggestAuto podpowiada nazwę, ale nie nadpisuje już znanej (np. z UniFi).
@@ -179,7 +198,7 @@ func (b *Book) SuggestAuto(ip, name string) {
 	}
 	b.mu.Lock()
 	if b.auto[ip] == "" {
-		b.auto[ip] = clip(name, 80)
+		b.auto[ip], b.weak[ip] = clip(name, 80), true
 	}
 	b.mu.Unlock()
 }

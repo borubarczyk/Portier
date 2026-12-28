@@ -19,6 +19,7 @@ type AdGuard struct {
 	name, base, user, pass string
 	last                   time.Time // najnowszy już przeczytany wpis
 	http                   *http.Client
+	pi                     *piSession // tylko Pi-hole
 }
 
 type agEntry struct {
@@ -90,6 +91,9 @@ func (a *AdGuard) get(ctx context.Context, path string, out any) error {
 
 // fetch zwraca wpisy nowsze niż ostatnio przeczytane, od najnowszego.
 func (a *AdGuard) fetch(ctx context.Context) ([]agEntry, error) {
+	if a.pi != nil {
+		return a.piFetch(ctx)
+	}
 	var all []agEntry
 	older, newest := "", a.last
 	for page := 0; page < 40; page++ {
@@ -191,6 +195,9 @@ func (a *AdGuard) store(st *Store, list []agEntry) error {
 }
 
 func (a *AdGuard) clients(ctx context.Context, book *Book) error {
+	if a.pi != nil { // Pi-hole podaje nazwy przy samych zapytaniach
+		return nil
+	}
 	var r struct {
 		Clients []struct {
 			Name string   `json:"name"`
@@ -216,6 +223,11 @@ func (a *AdGuard) clients(ctx context.Context, book *Book) error {
 }
 
 func (a *AdGuard) run(ctx context.Context, st *Store) {
+	defer a.piLogout()
+	kind, product := "adguard", "AdGuard Home"
+	if a.pi != nil {
+		kind, product = kindPihole, "Pi-hole"
+	}
 	a.last = time.Now().Add(-24 * time.Hour)
 	if t, err := time.Parse(time.RFC3339Nano, st.getKV("adguard|"+a.base)); err == nil {
 		a.last = t
@@ -247,9 +259,9 @@ func (a *AdGuard) run(ctx context.Context, st *Store) {
 			stat.Sample = titleCase(msg)
 		} else {
 			stat.Sample = ""
-			stat.Format, stat.Last = "AdGuard Home", time.Now().UnixMilli()
+			stat.Format, stat.Last = product, time.Now().UnixMilli()
 			st.mu.Lock()
-			st.agents[a.name] = &AgentStat{Name: a.name, OS: "adguard", Last: stat.Last}
+			st.agents[a.name] = &AgentStat{Name: a.name, OS: kind, Last: stat.Last}
 			st.mu.Unlock()
 		}
 		c := stat

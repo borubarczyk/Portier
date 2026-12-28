@@ -14,7 +14,7 @@ import (
 
 // Serwery AdGuard dodane w panelu. Hasło musi leżeć w bazie jawnie, bo AdGuard
 // wymaga go przy każdym zapytaniu; panel nigdy go nie odsyła.
-const adguardSchema = `CREATE TABLE IF NOT EXISTS adguards(url TEXT PRIMARY KEY, name TEXT, user TEXT, pass TEXT, insecure INTEGER);`
+const adguardSchema = `CREATE TABLE IF NOT EXISTS adguards(url TEXT PRIMARY KEY, name TEXT, user TEXT, pass TEXT, insecure INTEGER, kind TEXT DEFAULT '');`
 
 type agConfig struct {
 	URL      string `json:"url"`
@@ -22,7 +22,8 @@ type agConfig struct {
 	User     string `json:"user"`
 	Password string `json:"password,omitempty"`
 	Insecure bool   `json:"insecure"`
-	Env      bool   `json:"env"` // z pliku .env, w panelu tylko do odczytu
+	Kind     string `json:"kind"` // pihole albo pusty (AdGuard); rozpoznajemy sami
+	Env      bool   `json:"env"`  // z pliku .env, w panelu tylko do odczytu
 	OK       bool   `json:"ok"`
 	State    string `json:"state"`
 }
@@ -46,9 +47,9 @@ func NewAdGuards(ctx context.Context, st *Store) *AdGuards {
 	return &AdGuards{ctx: ctx, st: st, run: map[string]*agRunning{}}
 }
 
-// cleanAdGuardURL przyjmuje także adres skopiowany z przeglądarki.
+// cleanAdGuardURL przyjmuje także adres skopiowany z przeglądarki, także z Pi-hole.
 func cleanAdGuardURL(raw string) (string, *url.Userinfo, error) {
-	bad := errors.New("podaj adres AdGuarda, np. http://192.168.1.5:3000")
+	bad := errors.New("podaj adres AdGuarda lub Pi-hole, np. http://192.168.1.5:3000")
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil, bad
@@ -61,6 +62,9 @@ func cleanAdGuardURL(raw string) (string, *url.Userinfo, error) {
 		return "", nil, bad
 	}
 	p := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/login.html"), "/index.html")
+	if i := strings.Index(p+"/", "/admin/"); i >= 0 { // panel Pi-hole
+		p = p[:i]
+	}
 	return u.Scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(p, "/"), u.User, nil
 }
 
@@ -73,7 +77,11 @@ func newAdGuard(c agConfig) *AdGuard {
 	if label == "" {
 		_, label, _ = strings.Cut(c.URL, "://")
 	}
-	return &AdGuard{base: c.URL, name: "AdGuard " + label, user: c.User, pass: c.Password, http: &http.Client{Timeout: 15 * time.Second, Transport: tr}}
+	a := &AdGuard{base: c.URL, name: "AdGuard " + label, user: c.User, pass: c.Password, http: &http.Client{Timeout: 15 * time.Second, Transport: tr}}
+	if c.Kind == kindPihole {
+		a.name, a.pi = "Pi-hole "+label, &piSession{}
+	}
+	return a
 }
 
 func (m *AdGuards) start(c agConfig) {
@@ -106,7 +114,7 @@ func (m *AdGuards) Load() error {
 	if err != nil {
 		return err
 	}
-	rows, err := m.st.db.Query(`SELECT url,name,user,pass,insecure FROM adguards`)
+	rows, err := m.st.db.Query(`SELECT url,name,user,pass,insecure,COALESCE(kind,'') FROM adguards`)
 	if err != nil {
 		return err
 	}
@@ -114,7 +122,7 @@ func (m *AdGuards) Load() error {
 	all := env
 	for rows.Next() {
 		var c agConfig
-		if err := rows.Scan(&c.URL, &c.Name, &c.User, &c.Password, &c.Insecure); err != nil {
+		if err := rows.Scan(&c.URL, &c.Name, &c.User, &c.Password, &c.Insecure, &c.Kind); err != nil {
 			return err
 		}
 		all = append(all, c)
@@ -176,14 +184,26 @@ func (m *AdGuards) Save(ctx context.Context, c agConfig) (warning string, err er
 	if c.Password == "" && old != nil { // puste pole przy edycji: hasło bez zmian
 		c.Password = old.cfg.Password
 	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	c.Kind = ""
+	if pi, err := newAdGuard(c).isPihole(ctx); err != nil {
+		return "", err
+	} else if pi {
+		c.Kind = kindPihole
+	}
 	ag := newAdGuard(c)
 	for u, r := range m.run {
 		if u != c.URL && strings.EqualFold(r.ag.name, ag.name) {
-			return "", errors.New("inny AdGuard ma już tę nazwę")
+			return "", errors.New("inny serwer ma już tę nazwę")
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
+	if ag.pi != nil {
+		if warning, err = ag.piCheck(ctx); err != nil {
+			return "", err
+		}
+		return warning, m.keep(c)
+	}
 	var log struct {
 		Data []agEntry `json:"data"`
 	}
@@ -204,12 +224,17 @@ func (m *AdGuards) Save(ctx context.Context, c agConfig) (warning string, err er
 			warning = "AdGuard ukrywa adresy urządzeń (anonimizacja), więc nie będzie widać, kto o co pytał."
 		}
 	}
-	if _, err := m.st.db.Exec(`INSERT INTO adguards VALUES(?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET name=excluded.name,user=excluded.user,pass=excluded.pass,insecure=excluded.insecure`, c.URL, c.Name, c.User, c.Password, c.Insecure); err != nil {
-		return "", err
+	return warning, m.keep(c)
+}
+
+// keep zapisuje sprawdzony serwer i uruchamia go z nowymi danymi.
+func (m *AdGuards) keep(c agConfig) error {
+	if _, err := m.st.db.Exec(`INSERT INTO adguards(url,name,user,pass,insecure,kind) VALUES(?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET name=excluded.name,user=excluded.user,pass=excluded.pass,insecure=excluded.insecure,kind=excluded.kind`, c.URL, c.Name, c.User, c.Password, c.Insecure, c.Kind); err != nil {
+		return err
 	}
 	m.halt(c.URL)
 	m.start(c)
-	return warning, nil
+	return nil
 }
 
 func (m *AdGuards) Delete(url string) error {

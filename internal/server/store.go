@@ -131,6 +131,9 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 			return nil, err
 		}
 	}
+	if _, err := db.Exec(`ALTER TABLE adguards ADD COLUMN kind TEXT DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return nil, err
+	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
 		agents: map[string]*AgentStat{}, conns: map[string]map[string]*ConnRow{}, agentIPs: map[string]map[string]bool{}, metered: map[string]bool{}, seen: map[string]int64{}, logins: map[string]bool{},
 		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}

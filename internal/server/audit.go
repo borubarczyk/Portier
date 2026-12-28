@@ -89,8 +89,11 @@ var audited = map[string]func(g func(string) string) string{
 	"DELETE /api/config/unifi": say("Odłączono UniFi"),
 	"POST /api/config/ntfy":    say("Zapisano powiadomienia ntfy"), // temat ntfy bywa tajny
 	"DELETE /api/config/ntfy":  say("Odłączono ntfy"),
-	"POST /api/adguard":        func(g func(string) string) string { return "Podłączono AdGuard " + noSecrets(g("url")) },
-	"DELETE /api/adguard":      func(g func(string) string) string { return "Odłączono AdGuard " + noSecrets(g("url")) },
+	"POST /api/adguard":        func(g func(string) string) string { return "Podłączono serwer DNS " + noSecrets(g("url")) },
+	"DELETE /api/adguard":      func(g func(string) string) string { return "Odłączono serwer DNS " + noSecrets(g("url")) },
+	"POST /api/resolvers":      func(g func(string) string) string { return "Zmieniono serwery nazw: " + g("addr") },
+	"DELETE /api/resolvers":    func(g func(string) string) string { return "Usunięto serwer nazw " + g("addr") },
+	"POST /api/resolvers/ask":  nil,
 	"POST /api/tokens":         func(g func(string) string) string { return "Nowy token maszyny " + g("name") },
 	"DELETE /api/tokens":       func(g func(string) string) string { return "Odebrano token maszynie " + g("name") },
 	"POST /api/tile":           say("Zmieniono klucz kafelka"),

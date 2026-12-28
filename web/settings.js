@@ -9,6 +9,7 @@ import { crowdsecPanel } from './blocks.js'
 import { security } from './security.js'
 import { startPanel, startAgain } from './start.js'
 import { hints } from './hint.js'
+import { dnsPanel } from './dns.js'
 
 const card = (t, desc, ...k) => h('section', { class: 'panel pad' }, sec(t), desc ? h('p', { class: 'soft lead' }, desc) : null, k)
 const short = v => v.length > 12 ? v.slice(0, 7) : v
@@ -52,8 +53,8 @@ const SECTIONS = {
       old.length ? card('Milczące maszyny', 'Usuń te, których już nie używasz, żeby nie wywoływały alarmu.', table('dead', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć ${a.name} z listy? Zebrane zdarzenia zostaną.`)) return; await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); app.reload() }), 'plain') }], old)) : null]
   }],
   integracje: ['Integracje', true, async () => {
-    const [ags, c, hi] = await Promise.all([api('adguard'), api('config'), hints()])
-    return [h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
+    const [ags, c, hi, dn] = await Promise.all([api('adguard'), api('config'), hints(), api('resolvers')])
+    return [h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard), dnsPanel(dn), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
   certyfikaty: ['Certyfikaty', true, async () => (await certSettings()).map(x => card(...x))],
   adresy: ['Książka adresowa', true, async () => {

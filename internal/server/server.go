@@ -53,6 +53,7 @@ type Server struct {
 	cs       *CrowdSec
 	updates  *Updates
 	rollout  *Rollout
+	rdns     *RDNS
 	certs    *Certs
 	weekMu   sync.Mutex // jeden raport tygodniowy naraz
 	mu       sync.Mutex
@@ -88,7 +89,7 @@ func Run(demo bool) error {
 		return err
 	}
 	st.lists = OpenThreats(filepath.Join(dir, "listy"), st)
-	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), rollout: NewRollout(st), clients: map[chan []byte]bool{}}
+	s := &Server{st: st, book: book, demo: demo, updates: NewUpdates(), rollout: NewRollout(st), rdns: NewRDNS(st), clients: map[chan []byte]bool{}}
 	if s.auth, err = NewAuth(st.db, demo); err != nil {
 		return err
 	}
@@ -121,6 +122,7 @@ func Run(demo bool) error {
 	retention := func() time.Duration { return time.Duration(cfg().Days) * 24 * time.Hour }
 	if demo {
 		st.lists.demo(time.Now())
+		s.rdns.demo()
 		demoWeeks(st, time.Now())
 		s.auth.demoAudit(time.Now())
 		go runDemo(ctx, st, book)
@@ -158,6 +160,7 @@ func Run(demo bool) error {
 		go s.dailyReport(ctx)
 		go s.certs.watch()
 		go s.updates.watch(ctx)
+		go s.rdns.run(ctx)
 	}
 	go s.weeklyReports(ctx)
 	go func() {
@@ -493,6 +496,32 @@ func (s *Server) routes() http.Handler {
 		return "ok", s.ntfy.Delete()
 	})
 	s.blockRoutes(admin)
+	admin("GET /api/resolvers", func(*http.Request, *Session) (any, error) { return s.rdns.view(), nil })
+	admin("POST /api/resolvers", func(r *http.Request, _ *Session) (any, error) {
+		var in struct {
+			Addr string
+			Up   bool
+		}
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if in.Up {
+			return map[string]string{}, s.rdns.Change(in.Addr, true)
+		}
+		w, err := s.rdns.Add(r.Context(), in.Addr)
+		return map[string]string{"warning": w}, err
+	})
+	admin("DELETE /api/resolvers", func(r *http.Request, _ *Session) (any, error) {
+		return "ok", s.rdns.Change(r.URL.Query().Get("addr"), false)
+	})
+	// jawna prośba admina, bo pytanie o obcy adres może wyjść do internetu
+	admin("POST /api/resolvers/ask", func(r *http.Request, _ *Session) (any, error) {
+		var in struct{ IP string }
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return s.rdns.Ask(r.Context(), in.IP)
+	})
 	admin("GET /api/adguard", func(r *http.Request, _ *Session) (any, error) {
 		if s.adguards == nil {
 			return []agConfig{}, nil
@@ -996,7 +1025,7 @@ func (s *Server) ip(r *http.Request) (any, error) {
 	if err := s.st.db.QueryRow(`SELECT COALESCE(MAX(d),0),COALESCE(MAX(u),0) FROM (SELECT SUM(CASE WHEN inip=?1 THEN down ELSE up END) d,SUM(CASE WHEN inip=?1 THEN up ELSE down END) u FROM netflow WHERE (inip=?1 OR peer=?1) AND hour>=?2 GROUP BY agent)`, ip, since(r)-3600000).Scan(&moved.Down, &moved.Up); err != nil {
 		return nil, err
 	}
-	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "why": s.st.why(ip), "lists": s.st.lists.view(append([]string{}, i.Lists...)), "half": cfg().Fade, "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
+	return map[string]any{"moved": []int64{moved.Down, moved.Up}, "domain": s.st.net.domain(ip), "dns": s.rdns.name(ip), "why": s.st.why(ip), "lists": s.st.lists.view(append([]string{}, i.Lists...)), "half": cfg().Fade, "info": i, "story": story(i, names), "events": ev, "users": users, "sites": sites, "codes": codes, "conns": conns}, nil
 }
 
 func (s *Server) loginList(r *http.Request) (any, error) {
