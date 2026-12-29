@@ -16,12 +16,12 @@ function show(sel) {
   const at = (i, scroll = true) => { if (i < 0 || i >= items.length) return; items[cur]?.classList.remove('on'); cur = i; items[i].classList.add('on'); box.setAttribute('aria-activedescendant', 'opt' + i); if (scroll) items[i].scrollIntoView({ block: 'nearest' }) }
   const step = d => { let i = cur + d; while (opts[i]?.disabled) i += d; at(i) }
   box.addEventListener('keydown', e => {
-    const k = { ArrowDown: () => step(1), ArrowUp: () => step(-1), Home: () => at(0), End: () => at(items.length - 1), PageDown: () => at(Math.min(items.length - 1, cur + 8)), PageUp: () => at(Math.max(0, cur - 8)), Enter: () => pick(cur), ' ': () => pick(cur), Escape: () => closeList(true), Tab: () => closeList(true) }[e.key]
+    const k = !(e.key === ' ' && typed) && { ArrowDown: () => step(1), ArrowUp: () => step(-1), Home: () => at(0), End: () => at(items.length - 1), PageDown: () => at(Math.min(items.length - 1, cur + 8)), PageUp: () => at(Math.max(0, cur - 8)), Enter: () => pick(cur), ' ': () => pick(cur), Escape: () => closeList(true), Tab: () => closeList(true) }[e.key]
     if (k) { if (e.key !== 'Tab') e.preventDefault(); e.stopPropagation(); k(); return }
     if (e.key.length !== 1 || e.ctrlKey || e.metaKey) return
     clearTimeout(timer); typed += e.key.toLowerCase(); timer = setTimeout(() => { typed = '' }, 700)
     const i = opts.findIndex(o => o.textContent.trim().toLowerCase().startsWith(typed)); if (i >= 0) at(i)
-    e.stopPropagation()
+    e.stopPropagation(); e.preventDefault()
   })
   box.addEventListener('focusout', e => { if (!box.contains(e.relatedTarget)) closeList() })
   document.body.append(box)
