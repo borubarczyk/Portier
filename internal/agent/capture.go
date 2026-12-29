@@ -24,7 +24,10 @@ type pair struct {
 	proto    uint8
 }
 
-type pairBytes struct{ toCli, toSrv int64 }
+type pairBytes struct {
+	toCli, toSrv int64
+	local        uint16 // port po naszej stronie
+}
 
 // Meter sumuje pakiety. Treści nie zapisuje: czyta tylko nagłówki oraz nazwy
 // z odpowiedzi DNS i z początku połączeń TLS.
@@ -138,6 +141,11 @@ func (m *Meter) packet(b []byte) {
 		p = &pairBytes{}
 		m.pairs[k] = p
 	}
+	if m.own[src] {
+		p.local = sp
+	} else if m.own[dst] {
+		p.local = dp
+	}
 	if toSrv {
 		p.toSrv += size
 	} else {
@@ -157,6 +165,9 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 		f := proto.NetFlow{In: k.cli.String(), Out: k.srv.String(), Port: int(k.port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[k.proto], Down: v.toCli, Up: v.toSrv}
 		if m.inside(k.srv) && !m.inside(k.cli) {
 			f.In, f.Out, f.Served, f.Down, f.Up = f.Out, f.In, true, v.toSrv, v.toCli
+		}
+		if a := k.cli; f.Served && m.own[k.srv] || !f.Served && m.own[a] {
+			f.Local = int(v.local)
 		}
 		s.Flows = append(s.Flows, f)
 	}

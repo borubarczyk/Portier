@@ -17,6 +17,7 @@ import (
 // jednej próby logowania nie policzyć dwa razy.
 type Parser struct {
 	sshSeen  map[string]int64
+	web      map[string]bool  // „maszyna|źródło”: czytaj żądania WWW także z tej aplikacji
 	bouncers map[string]int64 // bouncery CrowdSec widziane w logach
 }
 
@@ -25,7 +26,8 @@ func NewParser() *Parser { return &Parser{sshSeen: map[string]int64{}} }
 var (
 	reNPM = regexp.MustCompile(`^\[([^\]]+)\] (?:\S+ (\S+) )?(\S+) - (\S+) (\S+) (\S+) "(.*?)" \[Client ([^\]]+)\] \[Length ([^\]]*)\] \[Gzip [^\]]*\] (?:\[Sent-to ([^\]]*)\] )?"(.*?)" "(.*)"`)
 	// format "combined", opcjonalnie poprzedzony nazwą hosta
-	reCombined = regexp.MustCompile(`^(?:([\w.-]+\.[\w.-]+?)(?::\d+)? )?([0-9a-fA-F.:]+) \S+ (.+?) \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?`)
+	// przed adresem bywa nazwa strony, także bez kropki: „zabbix:8080 192.168.1.2 - - […”
+	reCombined = regexp.MustCompile(`^(?:(\[[0-9a-fA-F:]+\]|[\w.-]+?)(?::\d+)? )?([0-9a-fA-F.:]+) \S+ (.+?) \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) (\d+|-)(?: "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)")?`)
 	// HAProxy: adres:port [czas] wejście wyjście/serwer czasy kod bajty … "METODA ścieżka"
 	reHAProxy    = regexp.MustCompile(`^([0-9a-fA-F.:]+):\d+ \[(\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d)[.\d]*\] (\S+) (\S+)/(\S+) [-\d/+]+ (\d{3}) .*"(\S+) (\S+)[^"]*"$`)
 	reCrowdSec   = regexp.MustCompile(`\) (\S+) by ip (\S+) .*: (\S+) ban on Ip`)
@@ -121,8 +123,8 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 		return mk(e, f)
 	}
 	if e, ok := parseAccess(s); ok {
-		if b.Source == "container" && skipContainerWeb(b, e) {
-			return nil, "HTTP (pominięte, widać je w proxy)"
+		if b.Source == "container" && p.skipContainerWeb(agent, b, e) {
+			return nil, webDup
 		}
 		return mk(e, "Dostęp WWW")
 	}
@@ -189,8 +191,8 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 			flat := map[string]string{}
 			flatten(flat, "", obj, 0)
 			if e := jsonAccess(flat); e != nil {
-				if b.Source == "container" && skipContainerWeb(b, e) {
-					return nil, "HTTP (pominięte, widać je w proxy)"
+				if b.Source == "container" && p.skipContainerWeb(agent, b, e) {
+					return nil, webDup
 				}
 				return mk(e, "Dostęp WWW (JSON)")
 			}
@@ -205,9 +207,16 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 
 // Aplikacje za proxy powtarzają w swoich logach ten sam ruch. Z kontenerów
 // bierzemy więc żądania tylko wtedy, gdy kontener sam jest serwerem WWW.
-func skipContainerWeb(b *Batch, e *Event) bool {
-	return !reProxyImage.MatchString(b.Image) || isDockerIP(e.IP)
+// Wyjątkiem jest źródło, dla którego ktoś włączył czytanie w panelu, bo otwiera
+// aplikację z pominięciem proxy.
+func (p *Parser) skipContainerWeb(agent string, b *Batch, e *Event) bool {
+	if isDockerIP(e.IP) {
+		return true
+	}
+	return !reProxyImage.MatchString(b.Image) && !p.web[agent+"|"+b.Name]
 }
+
+const webDup = "HTTP (pominięte, widać je w proxy)"
 
 func serviceName(b *Batch, ident string) string {
 	if b.Source == "syslog" && ident != "" {

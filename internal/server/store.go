@@ -64,6 +64,7 @@ type SourceStat struct {
 	Lines    int    `json:"lines"`
 	Events   int    `json:"events"`
 	Known    int    `json:"known"`
+	Dup      int    `json:"dup"` // żądania WWW pominięte, bo zwykle widać je w proxy
 	Last     int64  `json:"last"`
 	Sample   string `json:"sample"` // ostatnia nierozpoznana linia
 	patterns map[string]*pattern
@@ -147,6 +148,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		return nil, err
 	}
 	s.loadMutesOrLog()
+	s.parser.web = s.marks(webKey)
 	if _, err := db.Exec(`PRAGMA optimize=0x10002`); err != nil { // statystyki dla planisty zapytań
 		return nil, err
 	}
@@ -367,6 +369,9 @@ func (s *Store) Ingest(p *Payload) error {
 		r.stat.Last = now.UnixMilli()
 		if r.format != "" {
 			r.stat.Known++
+			if r.format == webDup {
+				r.stat.Dup++
+			}
 			r.stat.Format = r.format
 		} else {
 			r.stat.Sample = r.sample
@@ -388,6 +393,7 @@ func (s *Store) Ingest(p *Payload) error {
 			live = append(live, e)
 		}
 	}
+	s.net.setSocks(p.IPs, p.Socks, now)
 	if p.Net != nil {
 		s.net.Add(p.Agent, p.Net, now)
 		if s.metered[p.Agent] = p.Net.Error == ""; s.metered[p.Agent] {

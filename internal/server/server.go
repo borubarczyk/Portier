@@ -363,9 +363,13 @@ func (s *Server) routes() http.Handler {
 		var in struct {
 			Agent, Name string
 			Skip        bool
+			Web         *bool
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
+		}
+		if in.Web != nil {
+			return "ok", s.st.setWeb(in.Agent, in.Name, *in.Web)
 		}
 		return "ok", s.st.setSkipped(in.Agent, in.Name, in.Skip)
 	})

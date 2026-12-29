@@ -195,7 +195,7 @@ func (st *Store) demoConns(now time.Time) {
 
 // demoOutflow: duża wysyłka do obcego adresu, sprawdzona prawdziwym kodem alarmu.
 func (st *Store) demoOutflow(now time.Time) {
-	_, err := st.db.Exec(`INSERT OR IGNORE INTO netflow VALUES(?,'serwer-dom','192.168.1.31','198.51.100.140',443,0,'',9000000,1400000000)`, now.Add(-30*time.Minute).Truncate(time.Hour).UnixMilli())
+	_, err := st.db.Exec(`INSERT OR IGNORE INTO netflow SELECT ?-h*3600000,'serwer-dom','192.168.1.31','198.51.100.140',443,0,'',9000000/3,1400000000/(h+1) FROM (SELECT 0 h UNION SELECT 1 UNION SELECT 2)`, now.Add(-30*time.Minute).Truncate(time.Hour).UnixMilli())
 	if err == nil {
 		err = st.outflow(now)
 	}
@@ -204,6 +204,9 @@ func (st *Store) demoOutflow(now time.Time) {
 		probe = append(probe, NetFlow{In: "192.168.1.57", Out: "192.168.1.31", Port: 20 + i*37, Proto: "TCP", Down: 40, Up: 60})
 	}
 	st.net.scan.see(probe, now)
+	if err := st.savePaths("serwer-dom", map[string]string{"rclone": "/usr/bin/rclone", "sshd": "/usr/sbin/sshd"}); err != nil {
+		log.Println(err)
+	}
 	st.scans(now)
 	if err != nil {
 		log.Println("demo, wysyłanie:", err)

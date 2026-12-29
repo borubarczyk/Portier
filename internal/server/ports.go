@@ -166,6 +166,9 @@ func (s *Store) portsOrLog(p *Payload, now time.Time) {
 	if !p.HasPorts && p.PortsErr == "" {
 		return
 	}
+	if err := s.savePaths(p.Agent, p.Paths); err != nil {
+		log.Println("programy:", err)
+	}
 	if err := s.seePorts(p, now); err != nil {
 		log.Println("otwarte porty:", err)
 	}
