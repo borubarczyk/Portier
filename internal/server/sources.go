@@ -56,10 +56,11 @@ var sourceHints = []struct {
 
 type sourceView struct {
 	SourceStat
-	State string `json:"state"` // ok | none | partial | silent | skipped
+	State string `json:"state"` // ok | none | dup | partial | silent | skipped
 	Why   string `json:"why"`
 	Hint  string `json:"hint"`
 	Skip  bool   `json:"can_skip"`
+	Web   bool   `json:"web"` // włączone czytanie żądań WWW z aplikacji
 }
 
 func (s *SourceStat) view(skipped bool) sourceView {
@@ -76,10 +77,19 @@ func (s *SourceStat) view(skipped bool) sourceView {
 		v.State, v.Why = "skipped", "Pomijane na Twoje życzenie. Agent nie wysyła stąd danych."
 	case s.Lines == 0:
 		v.State, v.Why = "silent", "Od uruchomienia serwera nie przyszła stąd żadna linia."
+	case s.Events == 0 && s.Dup > 0:
+		v.State, v.Hint, v.Skip = "dup", "", false
+		v.Why = "To żądania WWW do aplikacji. Zwykle te same widać już w logach proxy, np. Nginx Proxy Manager, więc Portier ich nie liczy, żeby nie pokazywać wszystkiego dwa razy."
 	case s.Events == 0:
 		v.State, v.Why = "none", "Czytam to źródło, ale żadna linia nie mówi, kto się łączył ani logował. Zdarzenie powstaje, gdy w linii jest adres IP oraz żądanie WWW albo słowa o udanym lub nieudanym logowaniu."
 		if v.Hint == "" {
 			v.Skip = true
+		}
+		for _, p := range s.patterns { // nie doradzaj pomijania czegoś, co sami powinniśmy umieć
+			if reIPAny.MatchString(p.Text) && reHTTPLine.MatchString(p.Text) {
+				v.Why, v.Hint, v.Skip = "Te linie wyglądają na dziennik strony WWW: jest w nich adres i żądanie. Portier nie zna jednak ich układu, więc nie robi z nich zdarzeń.", "Nie pomijaj tego źródła. Zgłoś przykładową linię autorowi, żeby dodał ten układ.", false
+				break
+			}
 		}
 	case miss > s.Lines/2:
 		v.State, v.Why = "partial", "Część linii to zdarzenia, a reszta nie dotyczy dostępu. To normalne, gdy aplikacja miesza różne wpisy w jednym logu."
@@ -89,18 +99,22 @@ func (s *SourceStat) view(skipped bool) sourceView {
 	return v
 }
 
+var reHTTPLine = regexp.MustCompile(`\b(?:GET|POST|HEAD|PUT|DELETE|PATCH|OPTIONS) /\S* HTTP/`)
+
 const skipKey = "cfg|skip" // „maszyna|źródło”
 
-func (s *Store) skipped() map[string]bool {
+const webKey = "cfg|web" // „maszyna|źródło”
+
+func (s *Store) marks(key string) map[string]bool {
 	m := map[string]bool{}
-	_ = json.Unmarshal([]byte(s.getKV(skipKey)), &m)
+	_ = json.Unmarshal([]byte(s.getKV(key)), &m)
 	return m
 }
 
-func (s *Store) setSkipped(agent, name string, on bool) error {
+func (s *Store) mark(key, agent, name string, on bool) (map[string]bool, error) {
 	s.skipMu.Lock()
 	defer s.skipMu.Unlock()
-	m := s.skipped()
+	m := s.marks(key)
 	k := agent + "|" + name
 	if on {
 		m[k] = true
@@ -109,9 +123,28 @@ func (s *Store) setSkipped(agent, name string, on bool) error {
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
+		return nil, err
+	}
+	return m, s.setKV(key, string(b))
+}
+
+func (s *Store) skipped() map[string]bool { return s.marks(skipKey) }
+
+func (s *Store) setSkipped(agent, name string, on bool) error {
+	_, err := s.mark(skipKey, agent, name, on)
+	return err
+}
+
+// setWeb włącza czytanie żądań WWW z aplikacji, którą otwiera się bez proxy.
+func (s *Store) setWeb(agent, name string, on bool) error {
+	m, err := s.mark(webKey, agent, name, on)
+	if err != nil {
 		return err
 	}
-	return s.setKV(skipKey, string(b))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.parser.web = m
+	return nil
 }
 
 // skipFor: źródła, których dana maszyna ma nie czytać. Agent dostaje je
@@ -129,11 +162,13 @@ func (s *Store) skipFor(agent string) []string {
 
 func (s *Store) sourceViews() ([]sourceView, []AgentStat) {
 	src, agents := s.Sources()
-	skip := s.skipped()
+	skip, web := s.skipped(), s.marks(webKey)
 	out := []sourceView{}
 	for i := range src {
 		k := src[i].Agent + "|" + src[i].Name
-		out = append(out, src[i].view(skip[k]))
+		v := src[i].view(skip[k])
+		v.Web = web[k]
+		out = append(out, v)
 		delete(skip, k)
 	}
 	for k := range skip { // pominięte wcześniej, więc bez statystyk po restarcie
