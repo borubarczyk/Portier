@@ -1,11 +1,12 @@
 // Widoki do oglądania danych. Konfiguracja jest osobno, w settings.js.
-import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, hoist, bars, SEVS, URG, urg, mark, vlabel, VERDICT, ORDER, country, place, nf, when, clock, stamp, size, rate, codeChip, narrow, tip, raw, named, LOC, T } from './ui.js'
+import { h, s, st, app, api, admin, main, kids, icon, guard, btn, empty, sec, panel, head, seg, two, table, hoist, bars, SEVS, URG, urg, mark, vlabel, VERDICT, ORDER, country, place, nf, when, exact, span, clock, stamp, size, rate, codeChip, narrow, tip, raw, named, LOC, T } from './ui.js'
 import { F, params, hash, commit, show, hasTerm, toggleTerm, active, HOURS } from './filter.js'
 import { openEvent, openIP, openEntity, openAlert, ack, openConn, openP2P, connCols, openFlow, openDevice, devName, devT, openSource, stateChip, openGroup, openReport, isOpen, goTo } from './details.js'
 import { certPanel } from './certs.js'
 import { makeMap } from './map.js'
 import { makeGraph } from './graph.js'
-import { lanes, sankey, speed } from './charts.js'
+import { lanes, sankey, speed, latency } from './charts.js'
+import { topology } from './mapa-sieci.js'
 import { blockMark, blocksLink, blocksView, loadMarks } from './blocks.js'
 import { startLink } from './start.js'
 
@@ -178,36 +179,50 @@ function routerNote(net) {
   if (r.state === 'silent') return box(h('b', {}, 'Router przestał przysyłać dane o ruchu. '), `Ostatnie przyszły ${when(r.last)}.`)
   return box(h('b', {}, 'Widzisz tylko ruch wybranej maszyny. '), 'Całą sieć pokaże router, gdy włączysz w nim NetFlow. Portier nie dostał od niego jeszcze ani jednego pakietu.')
 }
-let agent = '', live = true, by = 'ip', src = '', paths = null, dns = null, timer
+// Łącze z internetem: czy działa, jak szybko odpowiada i kiedy były przerwy.
+function linkPanel(d) {
+  if (!d.on) return panel('Łącze z internetem', null, h('p', { class: 'soft pad' }, 'Sprawdzanie łącza jest wyłączone. ', admin() ? btn('Włącz w Ustawieniach', () => goTo('ustawienia/ocena'), 'plain sm') : ''))
+  const long = d.gaps.filter(g => (g.end || Date.now()) - g.start >= 60000), dur = g => span((g.end || Date.now()) - g.start), has = d.data.some(v => v[2] >= 0)
+  const state = !d.known ? h('span', { class: 'v' }, h('i', { class: 'led' }), 'Sprawdzam') : d.up ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Działa') : h('b', { class: 'v' }, h('i', { class: 'led bad' }), 'Nie działa')
+  return panel('Łącze z internetem', state, !has ? empty('Zbieram pierwsze pomiary, to potrwa minutę.') : [h('div', { class: 'gauges link' }, [['Opóźnienie teraz', d.known && d.up ? `${d.ms} ms` : '–'], ['Średnio', d.avg < 0 ? '–' : `${d.avg} ms`], ['Bez odpowiedzi', `${d.loss.toLocaleString(LOC)}%`], ['Przerwy', long.length ? `${long.length}, razem ${span(d.down)}` : 'Brak']].map(([n, v]) => h('div', {}, h('span', {}, n), h('strong', {}, v)))), latency(d),
+    d.gaps.length ? table('gaps', [{ t: 'Początek', s: g => g.start, f: g => h('span', { class: 'num' }, exact(g.start)) }, { t: 'Koniec', s: g => g.end || 9e15, f: g => g.end ? h('span', { class: 'num' }, exact(g.end)) : h('b', {}, 'Trwa') }, { t: 'Trwało', s: g => (g.end || Date.now()) - g.start, f: dur }], d.gaps, null, 5) : null,
+    h('p', { class: 'soft note-s', style: 'padding:8px 16px 12px' }, `Co 10 sekund Portier otwiera i zamyka połączenie z adresami: ${d.hosts}. Przerwa to chwila, gdy milczą wszystkie. Mierzy to serwer Portiera, więc kłopot z jego kablem wygląda tak samo.`)])
+}
+let agent = '', live = true, by = 'ip', link = null, src = '', paths = null, dns = null, timer
 export async function traffic(ok) {
   const net = await api('net?' + params({ agent }))
   agent ||= net.agent
   const pk = 'paths?' + params({ agent: net.agent, live: live ? 1 : 0, by, src }), dk = String(F.h)
   if (net.agents.length && (live || paths?.key !== pk || Date.now() - paths.at > 15000)) paths = { ...await api(pk), key: pk, at: Date.now() }
   if (admin() && (dns?.key !== dk || Date.now() - dns.at > 15000)) dns = { rows: await api('dns?h=' + F.h), key: dk, at: Date.now() }
+  if (link?.h !== F.h || Date.now() - link.at > 10000) link = { d: await api('link?h=' + F.h), h: F.h, at: Date.now() }
   if (!ok()) return
   const amount = live ? rate : size, p = net.series, last = p[p.length - 1], q = F.q.toLowerCase()
   const dl = (dns?.rows || []).filter(x => !q || x.domain.includes(q)), us = net.usage.filter(u => !q || (u.ip + ' ' + u.name).toLowerCase().includes(q))
   main.replaceChildren(...kids([head('Ruch sieciowy', 'Ile danych płynie i kto z kim rozmawia.', btn('Historia połączeń', () => goTo('polaczenia')), net.agents.length ? h('label', { class: 'pickm' }, h('span', {}, 'Punkt pomiaru'), h('select', { onchange: e => { agent = e.target.value; e.target.blur(); app.reload() } }, [...net.agents.filter(isNet), ...net.agents.filter(a => !isNet(a))].map(a => h('option', { value: a, selected: a === net.agent }, isNet(a) ? ['Cała sieć: ', raw(a.replace(' (NetFlow)', ''))] : ['Tylko ', raw(a)])))) : null),
     routerNote(net),
-    !net.agents.length ? h('section', { class: 'panel' }, empty('Pomiar ruchu pojawi się, gdy zgłosi się agent na Linuksie albo router wyśle NetFlow.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)) : net.error ? h('section', { class: 'panel' }, empty(`${net.agent}: ${net.error}.`)) : [
+    !net.agents.length ? h('section', { class: 'panel' }, empty('Pomiar ruchu pojawi się, gdy zgłosi się agent albo router wyśle NetFlow.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)) : net.error ? h('section', { class: 'panel' }, empty(`${net.agent}: ${net.error}.`)) : [
       panel('Prędkość, ostatnie 10 minut', null, p.length < 2 ? empty('Zbieram pierwsze pomiary, to potrwa kilka sekund.') : [h('div', { class: 'gauges' }, [[2, 'Pobieranie', last[1]], [3, 'Wysyłanie', last[2]]].map(([c, n, v]) => h('div', {}, h('span', {}, h('i', { class: 'sw', style: `background:var(--c${c})` }), n), h('strong', {}, rate(v))))), speed(p)]),
+      linkPanel(link.d),
       panel('Kto z kim rozmawia', h('strong', { class: 'num' }, `Razem ${amount(paths.total)}`), h('div', { class: 'tools-row' }, seg(live, [[true, 'Teraz'], [false, HOURS[F.h]]], k => { live = k; app.reload() }, 'Okres'), seg(by, [['ip', 'Adresy'], ['site', 'Strony'], ['country', 'Kraje']], k => { by = k; app.reload() }, 'Cele'), src ? btn('Wszystkie źródła', () => { src = ''; app.reload() }) : null),
         paths.links.length ? [sankey(paths, amount, id => { src = src === id ? '' : id; tip.hidden = true; app.reload() }, openIP, src, (a, b) => openFlow(a, b, net.agent)), h('p', { class: 'soft note-s', style: 'padding:6px 16px 0' }, 'Po lewej jest ten, kto zaczął rozmowę, a nie ten, kto wysyła dane. Grubość to dane w obie strony razem. Kliknij wstęgę, żeby zobaczyć, co to za ruch.'), h('div', { class: 'legend' }, [['c2', 'Zwykły ruch'], ['watch', 'Podejrzany adres'], ['attack', 'Adres, który atakował']].map(([c, n]) => h('span', {}, h('i', { class: 'sw', style: `background:var(--${c})` }), n)), paths.count > paths.rows.length ? h('span', { class: 'end' }, `W tabeli ${paths.rows.length} największych z ${nf.format(paths.count)}`) : null),
           table('flow', [{ t: 'Kto zaczął', s: r => r.src_name || r.src, f: r => two(named(r.src_name || r.src), r.src_name ? r.src : '') }, { t: 'Z kim', s: r => r.dst_name || r.dst, f: r => two(named(r.dst_name || r.dst), r.dst_name ? r.dst : '') }, { t: 'Ocena', s: r => ORDER[r.verdict], f: r => vlabel(r.verdict) }, { t: 'Usługa', s: r => r.port, f: r => [r.app, r.port ? `port ${r.port}` : ''].filter(Boolean).join(', ') }, { t: 'Kraj', s: r => country(r.geo.cc), f: r => country(r.geo.cc) }, { t: live ? 'Prędkość' : 'Dane', r: 1, s: r => r.v, f: r => amount(r.v) }], paths.rows, r => openFlow(r.src, r.dst, net.agent), 12)] : active() ? nothing() : empty(live ? 'Teraz cisza. Wybierz dłuższy okres, żeby zobaczyć historię.' : 'Brak zapisanego ruchu w tym okresie.'))],
+    !net.agents.length || net.error ? linkPanel(link.d) : null,
     us.length || dl.length ? h('div', { class: 'two' }, us.length ? panel('Zużycie danych', h('span', { class: 'soft' }, HOURS[F.h]), table('use', [{ t: 'Urządzenie', s: u => u.name || u.ip, f: addrCell }, { t: 'Pobrane', r: 1, l: 'pobrane', s: u => u.down, f: u => size(u.down) }, { t: 'Wysłane', r: 1, l: 'wysłane', s: u => u.up, f: u => size(u.up) }, { t: 'Razem', r: 1, l: 'razem', s: u => u.down + u.up, f: u => size(u.down + u.up) }], us, u => openIP(u.ip), 15)) : null,
       dl.length ? panel('Zapytania DNS', h('span', { class: 'soft' }, HOURS[F.h]), table('dns', [{ t: 'Strona', s: x => x.domain, f: x => h('b', {}, raw(x.domain)) }, { t: 'Zapytania', r: 1, l: 'zapytania', s: x => x.n, f: x => nf.format(x.n) }, { t: 'Zablokowane', r: 1, l: 'zablokowane', s: x => x.blocked, f: x => nf.format(x.blocked) }, { t: 'Urządzenia', r: 1, l: 'urządzenia', s: x => x.clients, f: x => nf.format(x.clients) }], dl, null, 15)) : null) : null]))
   clearTimeout(timer)
-  timer = setTimeout(() => st.view === 'ruch' && !document.hidden && !isOpen() && tip.hidden && !main.querySelector('select:focus') && !document.querySelector('.pop') && !String(getSelection()) && app.reload(), 3000)
+  timer = setTimeout(() => st.view === 'ruch' && !document.hidden && !isOpen() && tip.hidden && !document.querySelector('.pop') && !main.querySelector('select:focus') && !document.querySelector('.pop') && !String(getSelection()) && app.reload(), 3000)
   return null
 }
 
 /* ---------- Urządzenia ---------- */
-export async function devices(ok) {
+const devTabs = cur => seg(cur, [['', 'Lista'], ['mapa', 'Mapa']], k => { location.hash = hash('urzadzenia') + (k ? '/mapa' : '') }, 'Widok')
+export async function devices(ok, sub) {
+  if (sub === 'mapa') return topology(ok, devTabs('mapa'))
   const { devices: all, learning } = await api('devices')
   if (!ok()) return
   const q = F.q.toLowerCase(), l = all.filter(d => !q || [devName(d), d.name, d.ip, d.mac, d.vendor, d.how].join(' ').toLowerCase().includes(q)), fresh = all.filter(d => !d.known).length
-  main.replaceChildren(head('Urządzenia', learning ? `Trwa zapamiętywanie urządzeń, do ${new Date(learning).toLocaleString(LOC, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}. Potem każde nowe wywoła alarm.` : fresh ? `Niepotwierdzone: ${fresh}. Otwórz urządzenie, żeby je nazwać i oznaczyć jako znane.` : 'Co jest podłączone do sieci lokalnej. O nowym urządzeniu przyjdzie powiadomienie.'),
+  main.replaceChildren(head('Urządzenia', learning ? `Trwa zapamiętywanie urządzeń, do ${new Date(learning).toLocaleString(LOC, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}. Potem każde nowe wywoła alarm.` : fresh ? `Niepotwierdzone: ${fresh}. Otwórz urządzenie, żeby je nazwać i oznaczyć jako znane.` : 'Co jest podłączone do sieci lokalnej. O nowym urządzeniu przyjdzie powiadomienie.', devTabs('')),
     panel('Lista', null, l.length ? table('dev', [{ t: 'Urządzenie', s: devName, f: d => two(devT(d), d.mac) }, { t: 'Stan', s: d => d.known ? 1 : 0, f: d => d.known ? 'Znane' : h('b', { class: 'v' }, mark('watch'), 'Nowe') }, { t: 'Adres IP', s: d => d.ip, f: d => h('span', { class: 'num' }, d.ip) }, { t: 'Producent', s: d => d.vendor, f: d => raw(d.vendor) || (d.random ? 'Ukryty adres' : 'Nieznany') }, { t: 'Połączenie', s: d => d.how, f: d => [d.how, d.guest ? 'gość' : ''].filter(Boolean).join(', ') }, { t: 'Pierwszy raz', l: 'od', s: d => d.first, f: d => when(d.first) }, { t: 'Ostatnio', s: d => d.last, f: d => when(d.last) }], l, d => openDevice(d.mac)) : all.length ? nothing() : empty('Lista wypełni się po podłączeniu UniFi albo agenta na Linuksie.', admin() ? btn('Otwórz Ustawienia', () => goTo('ustawienia/integracje')) : null)))
   return null
 }

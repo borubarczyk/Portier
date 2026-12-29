@@ -37,6 +37,10 @@ var alertTodo = []struct {
 	{ownAlert + "backup|", urgSoon, "Sprawdź miejsce na dysku i prawa do folderu kopii."},
 	{ownAlert + "devices|", urgSoon, "Przejrzyj nowe urządzenia w widoku Urządzenia."},
 	{ownAlert + "cert|", urgSoon, "Odnów certyfikat, np. w Nginx Proxy Manager."},
+	{ownAlert + "link|", urgSoon, "Sprawdź router i światełko łącza. Jeśli świeci na czerwono, zadzwoń do dostawcy."},
+	{ownAlert + "linkok|", urgLater, "Nic nie trzeba robić. Gdy przerwy się powtarzają, pokaż ich listę dostawcy."},
+	{ownAlert + "gone|", urgSoon, "Sprawdź zasilanie i kabel albo zasięg Wi-Fi tego urządzenia."},
+	{ownAlert + "newcc|", urgSoon, "Sprawdź, czy to urządzenie było aktualizowane. Jeśli nie, odłącz je od internetu."},
 	{ownAlert + "device|", urgLater, "Jeśli je znasz, potwierdź je w widoku Urządzenia."},
 	{ownAlert + "agentupd|", urgLater, "Sprawdź tę maszynę, a potem wznów aktualizację."},
 	{ownAlert + "weekly|", urgLater, "Portier spróbuje sam jeszcze raz. Zajrzyj, jeśli to się powtarza."},
@@ -70,7 +74,11 @@ func (s *Store) dress(a *Alert) {
 	switch p[0] {
 	case "exposed", "port", "ports", "agentupd", "silent", "outbad":
 		a.Where = at(1)
-	case "outflow", "upload", "scan":
+	case "gone":
+		if d, err := scanDevice(s.db.QueryRow(`SELECT `+devCols+` FROM devices WHERE mac=?`, at(1))); err == nil {
+			a.Where = d.title()
+		}
+	case "outflow", "upload", "scan", "newcc":
 		a.Where = device(at(1))
 	case "inside":
 		a.Where = device(a.IP)
@@ -99,4 +107,9 @@ func byUrgency(l []Alert) {
 		}
 		return l[a].Ts > l[b].Ts
 	})
+}
+
+// splitKey: części klucza alarmu, po których można znaleźć maszynę lub urządzenie.
+func splitKey(key string) []string {
+	return strings.Split(strings.TrimPrefix(key, ownAlert), "|")
 }

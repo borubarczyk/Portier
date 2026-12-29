@@ -157,6 +157,7 @@ func Run(demo bool) error {
 			return err
 		}
 		go st.watch(ctx)
+		go st.linkWatch(ctx)
 		go st.lists.watch(ctx)
 		keep, err := backupKeep()
 		if err != nil {
@@ -182,6 +183,9 @@ func Run(demo bool) error {
 				}
 				if err := st.net.Save(st, time.Now().Add(-retention()).UnixMilli()); err != nil {
 					log.Println("zapis ruchu:", err)
+				}
+				if err := st.trimLink(time.Now().Add(-retention()).UnixMilli()); err != nil {
+					log.Println("łącze:", err)
 				}
 				if err := book.reload(); err != nil {
 					log.Println("adresy.yaml:", err)
@@ -461,14 +465,22 @@ func (s *Server) routes() http.Handler {
 	})
 	s.muteRoutes(func(p string, f func(*http.Request, *Session) (any, error)) { admin(p, f) })
 	api("GET /api/usage", s.deviceUsage)
+	api("GET /api/link", s.linkView)
+	api("GET /api/topology", s.topology)
 	api("GET /api/devices", func(r *http.Request) (any, error) {
 		d, err := s.st.Devices()
 		return map[string]any{"devices": d, "learning": s.st.learningUntil(time.Now())}, err
 	})
 	admin("PUT /api/devices", func(r *http.Request, _ *Session) (any, error) {
-		var in struct{ MAC, Name string }
+		var in struct {
+			MAC, Name string
+			Watch     *bool
+		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
+		}
+		if in.Watch != nil {
+			return "ok", s.st.WatchDevice(in.MAC, *in.Watch)
 		}
 		return "ok", s.st.SaveDevice(in.MAC, in.Name)
 	})

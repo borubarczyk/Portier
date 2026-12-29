@@ -24,12 +24,13 @@ type Device struct {
 	How    string `json:"how"`
 	Guest  bool   `json:"guest"`
 	Known  bool   `json:"known"`
+	Watch  bool   `json:"watch"`  // alarm, gdy zniknie
 	Random bool   `json:"random"` // telefon ukrywa prawdziwy adres sprzętowy
 	First  int64  `json:"first"`
 	Last   int64  `json:"last"`
 }
 
-const devSchema = `CREATE TABLE IF NOT EXISTS devices(mac TEXT PRIMARY KEY, name TEXT, custom TEXT DEFAULT '', ip TEXT, how TEXT, guest INTEGER, known INTEGER, first INTEGER, last INTEGER);`
+const devSchema = `CREATE TABLE IF NOT EXISTS devices(mac TEXT PRIMARY KEY, name TEXT, custom TEXT DEFAULT '', ip TEXT, how TEXT, guest INTEGER, known INTEGER, first INTEGER, last INTEGER, watch INTEGER DEFAULT 0);`
 
 // Przez pierwszą dobę zapamiętujemy domowników po cichu, inaczej każde
 // dotychczasowe urządzenie wywołałoby alarm.
@@ -78,11 +79,11 @@ func (d *Device) title() string {
 	return "Nieznane urządzenie"
 }
 
-const devCols = `mac,name,custom,ip,how,guest,known,first,last`
+const devCols = `mac,name,custom,ip,how,guest,known,first,last,watch`
 
 func scanDevice(r interface{ Scan(...any) error }) (*Device, error) {
 	d := &Device{}
-	err := r.Scan(&d.MAC, &d.Name, &d.Custom, &d.IP, &d.How, &d.Guest, &d.Known, &d.First, &d.Last)
+	err := r.Scan(&d.MAC, &d.Name, &d.Custom, &d.IP, &d.How, &d.Guest, &d.Known, &d.First, &d.Last, &d.Watch)
 	d.Vendor, d.Random = vendor(d.MAC), randomMAC(d.MAC)
 	return d, err
 }
@@ -120,7 +121,7 @@ func (s *Store) SeeDevices(list []Neigh, source string, now time.Time) error {
 		if errors.Is(err, sql.ErrNoRows) {
 			d = &Device{MAC: mac, Name: n.Name, IP: ip, How: n.How, Guest: n.Guest, Vendor: vendor(mac), Random: randomMAC(mac),
 				Known: now.UnixMilli()-since < learnFor.Milliseconds()}
-			if _, err := tx.Exec(`INSERT INTO devices(`+devCols+`) VALUES(?,?,'',?,?,?,?,?,?)`, mac, d.Name, ip, d.How, d.Guest, d.Known, now.UnixMilli(), now.UnixMilli()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO devices(`+devCols+`) VALUES(?,?,'',?,?,?,?,?,?,0)`, mac, d.Name, ip, d.How, d.Guest, d.Known, now.UnixMilli(), now.UnixMilli()); err != nil {
 				return err
 			}
 			if !d.Known {

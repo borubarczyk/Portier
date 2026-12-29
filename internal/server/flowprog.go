@@ -65,12 +65,15 @@ func (n *NetLive) setSocks(ips []string, l []Sock, now time.Time) {
 
 // creditProg dopisuje przepływ programowi. Wywołuje ją Add, pod blokadą.
 func (n *NetLive) creditProg(f *NetFlow, now time.Time) {
-	if f.Proto != "UDP" || f.Local < 1 {
-		return
-	}
-	k, ok := n.socks[f.In][f.Local]
-	if !ok {
-		return
+	k := sockSeen{Sock: Sock{Proc: clip(f.Proc, 60)}}
+	if k.Proc == "" {
+		if f.Proto != "UDP" || f.Local < 1 {
+			return
+		}
+		var ok bool
+		if k, ok = n.socks[f.In][f.Local]; !ok {
+			return
+		}
 	}
 	id := progKey{f.In, f.Out, k.Proc, k.Container}
 	u := n.progs[id]

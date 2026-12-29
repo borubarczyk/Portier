@@ -101,13 +101,21 @@ var audited = map[string]func(g func(string) string) string{
 		}
 		return "" // kto sprawdził pojedynczy alarm, widać przy alarmie
 	},
-	"POST /api/logout":         nil, // zapisuje samo wylogowanie
-	"POST /api/mfa/start":      nil,
-	"POST /api/mfa/enable":     say("Włączono MFA"),
-	"POST /api/password":       say("Zmieniono własne hasło"),
-	"POST /api/mutes":          say("Wyciszono alarm"),
-	"DELETE /api/mutes":        say("Cofnięto wyciszenie alarmu"),
-	"PUT /api/devices":         func(g func(string) string) string { return "Nazwano urządzenie " + g("mac") + " (" + g("name") + ")" },
+	"POST /api/logout":     nil, // zapisuje samo wylogowanie
+	"POST /api/mfa/start":  nil,
+	"POST /api/mfa/enable": say("Włączono MFA"),
+	"POST /api/password":   say("Zmieniono własne hasło"),
+	"POST /api/mutes":      say("Wyciszono alarm"),
+	"DELETE /api/mutes":    say("Cofnięto wyciszenie alarmu"),
+	"PUT /api/devices": func(g func(string) string) string {
+		switch g("watch") {
+		case "true":
+			return "Włączono pilnowanie urządzenia " + g("mac")
+		case "false":
+			return "Wyłączono pilnowanie urządzenia " + g("mac")
+		}
+		return "Nazwano urządzenie " + g("mac") + " (" + g("name") + ")"
+	},
 	"DELETE /api/devices":      func(g func(string) string) string { return "Zapomniano urządzenie " + g("mac") },
 	"POST /api/config/unifi":   func(g func(string) string) string { return "Podłączono UniFi " + noSecrets(g("url")) },
 	"DELETE /api/config/unifi": say("Odłączono UniFi"),

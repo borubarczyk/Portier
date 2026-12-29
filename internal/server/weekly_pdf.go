@@ -598,10 +598,10 @@ func (d *doc) usage() {
 	l := d.w.Usage
 	if len(l) == 0 {
 		d.section("Najwięcej przesłanych danych", "", 10)
-		d.para("Nie ma pomiarów ruchu z tego okresu. Mierzy go agent na Linuksie albo router przez NetFlow.", 9.5, cInk, 2)
+		d.para("Nie ma pomiarów ruchu z tego okresu. Mierzy go agent albo router przez NetFlow.", 9.5, cInk, 2)
 		return
 	}
-	d.section("Najwięcej przesłanych danych", "Tylko urządzenia, których ruch jest mierzony: przez agenta na Linuksie albo router z NetFlow.", 24)
+	d.section("Najwięcej przesłanych danych", "Tylko urządzenia, których ruch jest mierzony: przez agenta albo router z NetFlow.", 24)
 	var rows [][]cell
 	for _, u := range l {
 		rows = append(rows, []cell{addrCell(u.Name, u.IP), {text: sizeText(u.Down)}, {text: sizeText(u.Up)}, {text: sizeText(u.Down + u.Up)}})

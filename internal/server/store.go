@@ -90,6 +90,8 @@ type Store struct {
 	devMu    sync.Mutex
 	portMu   sync.Mutex
 	muteMu   sync.RWMutex
+	link     linkState
+	topo     atomic.Pointer[unifiMap]
 	mutes    map[string]int64 // sprawa → do kiedy (0 = na stałe)
 	mu       sync.Mutex
 	db       *sql.DB
@@ -137,6 +139,9 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		if _, err := db.Exec(`ALTER TABLE alerts ADD COLUMN ` + c); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return nil, err
 		}
+	}
+	if _, err := db.Exec(`ALTER TABLE devices ADD COLUMN watch INTEGER DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return nil, err
 	}
 	if _, err := db.Exec(`ALTER TABLE adguards ADD COLUMN kind TEXT DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return nil, err
