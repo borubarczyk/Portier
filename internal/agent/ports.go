@@ -59,6 +59,26 @@ func mergePorts(raw []rawPort, low int) []proto.Listen {
 	return out
 }
 
+const maxSocks = 400
+
+func pathKey(container, proc string) string {
+	if container != "" {
+		return container + "|" + proc
+	}
+	return proc
+}
+
+func uniqueSocks(in []proto.Sock) (out []proto.Sock) {
+	seen := map[int]bool{}
+	for _, k := range in {
+		if k.Port > 0 && !seen[k.Port] && len(out) < maxSocks {
+			seen[k.Port] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 type dockerPorts map[string][]struct{ HostIp, HostPort string }
 
 func (d dockerPorts) list(container string) (out []published) {

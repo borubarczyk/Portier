@@ -138,9 +138,10 @@ const mutePart = (a, short) => {
 export const ack = (id, undo) => guard(async () => { await api(`ack?id=${id}${undo ? '&undo=1' : ''}`, { method: 'POST' }); toast(undo ? 'Alarm otwarty ponownie' : 'Oznaczono jako sprawdzone'); app.count(); redraw(); app.reload() })()
 export const openAlert = id => open('Alarm', 'a' + id, async () => {
   const d = await api('alert?id=' + id), a = d.alert
-  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.cert ? btn('Pokaż certyfikat', () => app.openCert(d.cert)) : null, d.flow ? btn('Pokaż, co to za ruch', () => openFlow(d.flow.a, d.flow.b, d.flow.agent)) : null, d.port ? btn('Pokaż port', () => app.openPort(d.port)) : null)),
+  const flow = d.flow ? await flowParts(d.flow.a, d.flow.b, d.flow.agent, a.ts).catch(() => null) : null
+  return [h('div', { class: 'd-head' }, h('h1', {}, a.title), h('p', { class: 'soft' }, exact(a.ts)), h('div', { class: 'acts' }, admin() ? a.ack ? btn('Otwórz ponownie', () => ack(id, true)) : btn('Oznacz jako sprawdzone', () => ack(id), 'main') : null, a.ip ? btn('Pokaż adres', () => openIP(a.ip)) : null, d.cert ? btn('Pokaż certyfikat', () => app.openCert(d.cert)) : null, d.flow ? btn('Pokaż, co to za ruch', () => openFlow(d.flow.a, d.flow.b, d.flow.agent, a.ts)) : null, d.port ? btn('Pokaż port', () => app.openPort(d.port)) : null)),
     h('div', { class: 'story' }, h('p', {}, a.text)),
-    a.todo ? part('Co zrobić', h('p', {}, a.todo)) : null,
+    a.todo && !flow ? part('Co zrobić', h('p', {}, a.todo)) : null, flow ? [flow.main, flow.rest] : null,
     part('Dlaczego ten alarm', chain([d.why ? { t: 'Warunek', d: d.why } : null, { t: 'Spełniony', d: exact(a.ts) }, d.info ? { t: `Ocena adresu dziś: ${VERDICT[d.info.verdict]}`, d: `${d.info.score}/100`, cls: 'last ' + d.info.verdict } : null, a.ack ? { t: 'Sprawdzone', d: raw([a.ack_by, exact(a.ack_ts)].filter(Boolean).join(', ')) || 'automatycznie' } : null, a.muted ? { t: 'Wyciszony', d: 'Adres oznaczono później jako zaufany.' } : null])),
     part('Dane', facts(fact('Pilność', urg(a.urg)), fact('Rodzaj', a.kind), fact('Gdzie', raw(a.where)), fact('Adres', a.ip, { open: () => openIP(a.ip), f: 'ip' }))),
     d.mute && admin() && !a.muted ? mutePart(a, d.mute.short) : null,
@@ -194,23 +195,39 @@ export const openP2P = g => open('Program torrent', 'p' + g.agent + '|' + g.who,
 })
 // Co to za ruch: program, kierunek danych, druga strona i co z tym zrobić.
 const LVL = { ok: 'known', ask: 'watch', bad: 'attack', unknown: 'normal' }
-const HOW = { conn: 'Agent widział to połączenie na liście systemu.', port: 'Ten program czeka na porcie, którym idzie ten ruch.', guess: 'To domysł po porcie i programach działających na tej maszynie.' }
-export const openFlow = (a, b, agent) => open('Przepływ danych', ['p', a, b].join('|'), async () => {
-  const d = await api('flow?' + new URLSearchParams({ a, b, agent, h: F.h })), i = d.info, s = d.sum, all = s.down + s.up
-  const us = () => named(d.in_name || d.in), them = () => named(d.peer_name || d.peer), net = agent.endsWith('(NetFlow)')
+const HOW = { conn: 'Agent widział to połączenie na liście systemu.', udp: 'Agent widział, że ten program zajmuje port, którym szły dane.', port: 'Ten program czeka na porcie, którym idzie ten ruch.', guess: 'To domysł po porcie i programach działających na tej maszynie.' }
+const askAt = at => at ? { at } : {}
+const cmd = t => h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, t)
+// Polecenie, które pokaże program, zanim zrobi to agent.
+const findCmd = d => d.os === 'windows' ? [`Get-NetTCPConnection -RemoteAddress ${d.peer} | Select-Object State,LocalPort,@{n='Program';e={(Get-Process -Id $_.OwningProcess).Path}}`, d.local ? `Get-NetUDPEndpoint -LocalPort ${d.local} | Select-Object LocalPort,@{n='Program';e={(Get-Process -Id $_.OwningProcess).Path}}` : ''].filter(Boolean).join('\n') : [`sudo ss -tunp | grep '${d.peer}'`, d.local ? `sudo ss -ulnp | grep ':${d.local} '` : ''].filter(Boolean).join('\n')
+async function flowParts(a, b, agent, at) {
+  const d = await api('flow?' + new URLSearchParams({ a, b, agent, h: F.h, ...askAt(at) })), i = d.info, s = d.sum, all = s.down + s.up, x = d.hist
+  const us = () => named(d.in_name || d.in), them = () => named(d.peer_name || d.peer)
   const way = !all ? 'Jeszcze nie zmierzono' : s.down > s.up * 1.5 ? ['Głównie przychodzą do ', us()] : s.up > s.down * 1.5 ? ['Głównie wychodzą z ', us()] : 'Po równo w obie strony'
-  return [h('div', { class: 'd-head' }, h('h1', {}, us(), ' ↔ ', them()), h('p', { class: 'soft num' }, raw([d.in, d.peer].join(' ↔ '))), h('div', { class: 'acts' }, btn(admin() && !i.private ? 'Adres: oznacz lub zablokuj' : 'Pokaż adres', () => openIP(d.peer), 'main'), btn('Połączenia tego adresu', () => goTo('polaczenia', [['ip', d.peer, d.peer_name ? `${d.peer_name} (${d.peer})` : d.peer]]), 'plain'))),
-    part('Najważniejsze', h('dl', { class: 'answers' },
-      ans('Czy to pożądane?', h('span', { class: 'v' }, mark(LVL[d.level]), d.title), d.why.map((x, n) => [n ? ' ' : '', x])),
-      ans('Który program?', d.progs.length ? d.progs.map((p, n) => [n ? ', ' : '', p.conn ? h('button', { type: 'button', class: 'linkish', onclick: () => openConn(p.conn) }, raw(p.who)) : raw(p.who), p.label ? [' (', p.label, ')'] : '']) : 'Nie wiadomo', d.progs.length ? HOW[d.progs[0].how] : ''),
-      ans('W którą stronę idą dane?', way, all ? [`Odebrane ${size(s.down)}, wysłane ${size(s.up)}.`, d.now[0] + d.now[1] ? ` Teraz ↓ ${rate(d.now[0])} ↑ ${rate(d.now[1])}.` : ''] : ''),
-      ans('Kto jest po drugiej stronie?', i.private ? 'Urządzenie w Twojej sieci' : [raw(i.geo.org) || 'Nieznany operator', i.geo.cc ? [', ', country(i.geo.cc)] : ''], d.hosting ? 'To firma, która wynajmuje serwery. Jej nazwa nie mówi, kto z tego serwera korzysta.' : ''))),
+  const who = d.progs[0], active = x.data.filter(v => v[0] + v[1] > 0).length * x.step / 36e5
+  const act = v => v.kind === 'web' ? [h('button', { type: 'button', class: 'linkish', onclick: () => openEntity('site', v.target) }, raw(v.target)), `żądania: ${nf.format(v.n)}, udane: ${nf.format(v.ok)}`] : [[v.target, raw(v.user ? ` · ${v.user}` : '')], `logowania: ${nf.format(v.n)}, udane: ${nf.format(v.ok)}`]
+  const main = part('Najważniejsze', h('dl', { class: 'answers' },
+    ans('Czy to pożądane?', h('span', { class: 'v' }, mark(LVL[d.level]), d.title), d.why.map((t, n) => [n ? ' ' : '', t])),
+    ans('Który program?', d.progs.length ? d.progs.map((p, n) => [n ? ', ' : '', p.conn ? h('button', { type: 'button', class: 'linkish', onclick: () => openConn(p.conn) }, raw(p.who)) : raw(p.who), p.label ? [' (', p.label, ')'] : '']) : 'Nie wiadomo', who ? HOW[who.how] : ''),
+    who?.path ? ans('Gdzie leży ten program?', h('span', { style: 'overflow-wrap:anywhere' }, raw(who.path)), 'To plik na dysku maszyny. Nieznany folder, np. tymczasowy, to powód do sprawdzenia.') : null,
+    ans('Kiedy?', !x.first ? 'Brak zapisu w tym okresie' : x.last > x.first ? `od ${stamp(x.first)} do ${stamp(x.last + 36e5)}` : `około ${stamp(x.first)}`, x.first ? `Dane szły przez ${nf.format(active)} godz. Znamy godzinę, a nie minuty.` : ''),
+    ans('Jak?', d.port ? [d.service ? [d.service, ', '] : '', `port ${d.port}`] : 'Bez portu', d.served ? ['Druga strona połączyła się z ', us(), '.'] : [us(), ' prawdopodobnie zaczął tę rozmowę.']),
+    ans('W którą stronę idą dane?', way, all ? [`Odebrane ${size(s.down)}, wysłane ${size(s.up)}.`, !at && d.now[0] + d.now[1] ? ` Teraz ↓ ${rate(d.now[0])} ↑ ${rate(d.now[1])}.` : ''] : ''),
+    ans('Kto jest po drugiej stronie?', i.private ? 'Urządzenie w Twojej sieci' : [raw(i.geo.org) || 'Nieznany operator', i.geo.cc ? [', ', country(i.geo.cc)] : ''], d.hosting ? 'To firma, która wynajmuje serwery. Jej nazwa nie mówi, kto z tego serwera korzysta.' : i.private ? '' : 'To dostawca internetu albo firma, do której należy adres, a niekoniecznie ta osoba.')))
+  const rest = [x.first ? part('Godzina po godzinie', bars({ data: x.data, from: x.from, step: x.step, series: USE, height: 80, label: 'Dane w czasie', fmt: size })) : null,
+    d.acts.length ? part('Co ten adres robił u Ciebie w tym czasie', h('p', { class: 'soft' }, 'To często wyjaśnia, po co szły dane: ktoś oglądał zdjęcia, film albo pobierał pliki.'), rows(d.acts, act)) : i.private ? null : part('Co ten adres robił u Ciebie w tym czasie', h('p', { class: 'soft' }, 'Nie ma go w logach stron ani logowań, więc nie korzystał z Twoich stron przez serwer WWW.')),
     i.private || d.level === 'ok' ? null : part('Co możesz zrobić', chain([
-      { d: d.progs.length ? 'Sprawdź, czy znasz ten program i czy powinien teraz przesyłać dane.' : d.owner ? 'Na tej maszynie otwórz Monitor zasobów (Windows, zakładka Sieć) albo uruchom „ss -tunp” (Linux) i znajdź ten adres.' : 'Sprawdź, co to za urządzenie i co na nim teraz działa.' },
+      { d: d.progs.length ? 'Sprawdź, czy znasz ten program i czy powinien teraz przesyłać dane.' : d.owner ? ['Jeśli ruch jeszcze trwa, uruchom na ', raw(d.owner), d.os === 'windows' ? ' w PowerShellu jako administrator:' : ' to polecenie:', cmd(findCmd(d))] : 'Sprawdź, co to za urządzenie i co na nim teraz działa.' },
       { d: 'Znasz ten ruch? Oznacz adres jako zaufany, a następnym razem będzie to od razu widać.' },
-      { d: 'Nie znasz? Zamknij program i zobacz, czy ruch ustał. Jeśli nie ustał, zablokuj adres.' }])),
-    part('Skąd to wiemy', chain([{ d: net ? `Router przysłał podsumowanie tej rozmowy (${agent}).` : `Agent na ${agent} policzył pakiety na karcie sieciowej.` }, { d: 'Dane liczymy za okres wybrany u góry, z dokładnością do godziny.' }, { d: 'Stronę, która zaczęła rozmowę, rozpoznajemy po numerach portów: serwer ma zwykle niższy. Przy torrentach bywa to mylące.' }, { d: 'Portier widzi adresy, ilość danych i program, ale nie treść.' }])),
-    part('Dane', facts(fact('Twoja strona', nameIP(d.in_name, d.in), { open: () => openIP(d.in) }), fact('Druga strona', nameIP(d.peer_name, d.peer), { open: () => openIP(d.peer) }), fact('Ocena drugiej strony', vlabel(i.verdict)), fact('Położenie', place(i.geo)), fact('Maszyna', d.owner, { open: () => openEntity('agent', d.owner) }), fact('Port', d.port ? String(d.port) : '')))]
+      { d: 'Nie znasz? Zamknij program i zobacz, czy ruch ustał. Jeśli nie ustał, zablokuj adres.' }]))]
+  return { d, us, them, main, rest }
+}
+export const openFlow = (a, b, agent, at) => open('Przepływ danych', ['p', a, b].join('|'), async () => {
+  const { d, us, them, main, rest } = await flowParts(a, b, agent, at), i = d.info, net = agent.endsWith('(NetFlow)')
+  return [h('div', { class: 'd-head' }, h('h1', {}, us(), ' ↔ ', them()), h('p', { class: 'soft num' }, raw([d.in, d.peer].join(' ↔ '))), h('div', { class: 'acts' }, btn(admin() && !i.private ? 'Adres: oznacz lub zablokuj' : 'Pokaż adres', () => openIP(d.peer), 'main'), btn('Połączenia tego adresu', () => goTo('polaczenia', [['ip', d.peer, d.peer_name ? `${d.peer_name} (${d.peer})` : d.peer]]), 'plain'))),
+    main, rest,
+    part('Skąd to wiemy', chain([{ d: net ? `Router przysłał podsumowanie tej rozmowy (${agent}).` : `Agent na ${agent} policzył pakiety na karcie sieciowej.` }, { d: at ? 'Dane liczymy za dobę przed alarmem, z dokładnością do godziny.' : 'Dane liczymy za okres wybrany u góry, z dokładnością do godziny.' }, { d: 'Stronę, która zaczęła rozmowę, rozpoznajemy po numerach portów: serwer ma zwykle niższy. Przy torrentach bywa to mylące.' }, { d: 'Portier widzi adresy, ilość danych i program, ale nie treść.' }])),
+    part('Dane', facts(fact('Twoja strona', nameIP(d.in_name, d.in), { open: () => openIP(d.in) }), fact('Druga strona', nameIP(d.peer_name, d.peer), { open: () => openIP(d.peer) }), fact('Ocena drugiej strony', vlabel(i.verdict)), fact('Położenie', place(i.geo)), fact('Maszyna', d.owner, { open: () => openEntity('agent', d.owner) }), fact('Port', d.port ? String(d.port) : ''), fact('Port po Twojej stronie', d.local ? String(d.local) : '')))]
 })
 export const devName = d => d.custom || d.name || (d.vendor ? 'Urządzenie ' + d.vendor : 'Nieznane urządzenie')
 export const devT = d => d.custom || d.name ? raw(devName(d)) : devName(d)

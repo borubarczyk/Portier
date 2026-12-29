@@ -77,7 +77,7 @@ func runAgent() error {
 	meter := NewMeter()
 	go meter.run()
 	up := newUpdater()
-	var lastScan, lastConn, lastNeigh time.Time
+	var lastScan, lastConn, lastNeigh, lastSock time.Time
 	bad := 0
 	for {
 		scan := time.Since(lastScan) > time.Minute
@@ -97,6 +97,9 @@ func runAgent() error {
 			} else if bad == 0 {
 				log.Println("połączenia:", err)
 			}
+			if time.Since(lastSock) > 15*time.Second {
+				p.Socks, lastSock = sys.socks(), time.Now()
+			}
 			meter.setOwn(p.IPs)
 			p.Net = meter.sample(time.Now())
 			if time.Since(lastNeigh) > 30*time.Second {
@@ -106,7 +109,7 @@ func runAgent() error {
 		}
 		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
 			if l, err := sys.ports(); err == nil {
-				p.Ports, p.HasPorts = l, true
+				p.Ports, p.HasPorts, p.Paths = l, true, sys.paths()
 			} else {
 				p.PortsErr = err.Error()
 			}

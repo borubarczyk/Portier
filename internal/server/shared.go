@@ -20,6 +20,7 @@ type (
 	NetSample = proto.NetSample
 	Neigh     = proto.Neigh
 	Listen    = proto.Listen
+	Sock      = proto.Sock
 )
 
 var (

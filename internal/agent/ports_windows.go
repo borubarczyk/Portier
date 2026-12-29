@@ -42,3 +42,40 @@ func (s *system) ports() ([]proto.Listen, error) {
 	}
 	return mergePorts(raw, 49152), nil
 }
+
+func (s *system) socks() (out []proto.Sock) {
+	names := processNames()
+	for _, x := range []struct{ family, size, addr, alen, port, pid int }{{windows.AF_INET, 12, 0, 4, 4, 8}, {windows.AF_INET6, 28, 0, 16, 20, 24}} {
+		t, err := ipTable(procUDP, uint32(x.family), 1)
+		if err != nil {
+			continue
+		}
+		for _, r := range parseTable(t, x.size, x.addr, x.alen, x.port, x.pid, -1, "udp", names) {
+			if r.Proc != "" && !r.ip.IsLoopback() {
+				out = append(out, proto.Sock{Port: r.Port, Proc: r.Proc})
+			}
+		}
+	}
+	return uniqueSocks(out)
+}
+
+// paths: pliki uruchomionych programów. O części usług system nie mówi nic nawet administratorowi.
+func (s *system) paths() map[string]string {
+	out := map[string]string{}
+	for pid, name := range processNames() {
+		if out[name] != "" || pid == 0 || len(out) >= 500 {
+			continue
+		}
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+		if err != nil {
+			continue
+		}
+		buf := make([]uint16, 1024)
+		n := uint32(len(buf))
+		if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) == nil {
+			out[name] = windows.UTF16ToString(buf[:n])
+		}
+		_ = windows.CloseHandle(h)
+	}
+	return out
+}

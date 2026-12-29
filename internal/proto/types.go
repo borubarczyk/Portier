@@ -33,27 +33,36 @@ type Listen struct {
 	Inner     int      `json:"inner,omitempty"` // port w kontenerze, gdy Docker go wystawia
 }
 
+// Sock to gniazdo UDP programu. System nie mówi, z kim rozmawia, ale zna jego port.
+type Sock struct {
+	Port      int    `json:"port"`
+	Proc      string `json:"proc,omitempty"`
+	Container string `json:"container,omitempty"`
+}
+
 // Payload wysyła agent do serwera.
 type Payload struct {
-	Agent      string     `json:"agent"`
-	OS         string     `json:"os"`
-	TZ         int        `json:"tz"` // przesunięcie strefy w sekundach
-	IPs        []string   `json:"ips,omitempty"`
-	Batches    []Batch    `json:"batches,omitempty"`
-	Conns      []Conn     `json:"conns,omitempty"`
-	HasConn    bool       `json:"has_conn,omitempty"`
-	Net        *NetSample `json:"net,omitempty"`
-	Neigh      []Neigh    `json:"neigh,omitempty"`
-	Version    string     `json:"version,omitempty"`
-	Update     string     `json:"update,omitempty"`      // kto aktualizuje agenta: self | image | off
-	UpdateFor  string     `json:"update_for,omitempty"`  // której wersji dotyczy uwaga
-	UpdateNote string     `json:"update_note,omitempty"` // dlaczego się nie udało
-	UpdateBack bool       `json:"update_back,omitempty"` // nowa wersja nie działała i wróciła poprzednia
-	Ports      []Listen   `json:"ports,omitempty"`
-	HasPorts   bool       `json:"has_ports,omitempty"`
-	PortsErr   string     `json:"ports_err,omitempty"`
-	Shared     bool       `json:"-"` // przysłane ze wspólnym tokenem
-	Plain      bool       `json:"-"` // przysłane przez sieć bez szyfrowania
+	Agent      string            `json:"agent"`
+	OS         string            `json:"os"`
+	TZ         int               `json:"tz"` // przesunięcie strefy w sekundach
+	IPs        []string          `json:"ips,omitempty"`
+	Batches    []Batch           `json:"batches,omitempty"`
+	Conns      []Conn            `json:"conns,omitempty"`
+	HasConn    bool              `json:"has_conn,omitempty"`
+	Net        *NetSample        `json:"net,omitempty"`
+	Neigh      []Neigh           `json:"neigh,omitempty"`
+	Version    string            `json:"version,omitempty"`
+	Update     string            `json:"update,omitempty"`      // kto aktualizuje agenta: self | image | off
+	UpdateFor  string            `json:"update_for,omitempty"`  // której wersji dotyczy uwaga
+	UpdateNote string            `json:"update_note,omitempty"` // dlaczego się nie udało
+	UpdateBack bool              `json:"update_back,omitempty"` // nowa wersja nie działała i wróciła poprzednia
+	Ports      []Listen          `json:"ports,omitempty"`
+	HasPorts   bool              `json:"has_ports,omitempty"`
+	Socks      []Sock            `json:"socks,omitempty"`
+	Paths      map[string]string `json:"paths,omitempty"` // program albo „kontener|program” → plik na dysku
+	PortsErr   string            `json:"ports_err,omitempty"`
+	Shared     bool              `json:"-"` // przysłane ze wspólnym tokenem
+	Plain      bool              `json:"-"` // przysłane przez sieć bez szyfrowania
 }
 
 // Event to jedno rozpoznane zdarzenie dostępu.
@@ -93,7 +102,7 @@ type NetFlow struct {
 	Served bool   `json:"served"` // to In jest serwerem, a Out się do niego łączy
 	Down   int64  `json:"down"`
 	Up     int64  `json:"up"`
-	Local  int    `json:"-"` // port po stronie In; zna go tylko router
+	Local  int    `json:"lport,omitempty"` // port po stronie In: po nim poznajemy program
 }
 
 type NetSample struct {

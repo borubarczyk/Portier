@@ -45,6 +45,7 @@ type system struct {
 	a     *Agent
 	lines chan journalLine
 	procs map[string]procInfo // inode → proces
+	files map[string]string   // program → plik, zbierane od ostatniego odczytu
 }
 
 type journalLine struct {
@@ -52,10 +53,10 @@ type journalLine struct {
 	line   proto.Line
 }
 
-type procInfo struct{ name, container string }
+type procInfo struct{ name, container, path string }
 
 func newSystem(a *Agent) *system {
-	s := &system{a: a, lines: make(chan journalLine, 5000), procs: map[string]procInfo{}}
+	s := &system{a: a, lines: make(chan journalLine, 5000), procs: map[string]procInfo{}, files: map[string]string{}}
 	go s.journal()
 	return s
 }
@@ -233,6 +234,53 @@ func (s *system) conns() ([]proto.Conn, error) {
 	return all, nil
 }
 
+// socks: porty UDP zajęte przez programy, także w kontenerach. Docker zwykle
+// zostawia ten sam port na zewnątrz, więc da się po nim poznać program.
+func (s *system) socks() []proto.Sock {
+	dirs, _ := filepath.Glob("/proc/[0-9]*")
+	seenNS := map[string]bool{}
+	var list []sock
+	missing := false
+	for _, d := range dirs {
+		ns, err := os.Readlink(d + "/ns/net")
+		if err != nil || seenNS[ns] {
+			continue
+		}
+		for _, f := range []string{"/net/udp", "/net/udp6"} {
+			l, err := readTCP(d + f)
+			if err != nil {
+				continue
+			}
+			seenNS[ns] = true
+			for _, k := range l {
+				if k.lip.IsLoopback() || k.inode == "0" {
+					continue
+				}
+				list = append(list, k)
+				if _, ok := s.procs[k.inode]; !ok {
+					missing = true
+				}
+			}
+		}
+	}
+	if missing {
+		s.scanProcs(dirs)
+	}
+	var out []proto.Sock
+	for _, k := range list {
+		if p := s.procs[k.inode]; p.name != "" && p.name != "docker-proxy" {
+			out = append(out, proto.Sock{Port: k.lport, Proc: p.name, Container: p.container})
+		}
+	}
+	return uniqueSocks(out)
+}
+
+func (s *system) paths() map[string]string {
+	out := s.files
+	s.files = map[string]string{}
+	return out
+}
+
 var reCID = regexp.MustCompile(`[0-9a-f]{64}`)
 
 func (s *system) container(dir string) string {
@@ -263,6 +311,10 @@ func (s *system) scanProcs(dirs []string) {
 				info = &procInfo{}
 				b, _ := os.ReadFile(d + "/comm")
 				info.name, info.container = strings.TrimSpace(string(b)), s.container(d)
+				if x, err := os.Readlink(d + "/exe"); err == nil && len(s.files) < 500 {
+					info.path = strings.TrimSuffix(x, " (deleted)")
+					s.files[pathKey(info.container, info.name)] = info.path
+				}
 			}
 			s.procs[l[8:len(l)-1]] = *info
 		}

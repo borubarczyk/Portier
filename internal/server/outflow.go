@@ -117,7 +117,7 @@ func (s *Store) outflow(now time.Time) error {
 		if dup {
 			continue
 		}
-		sum, _, _, err := s.flowSum(p.agent, p.in, p.peer, day)
+		sum, _, _, err := s.flowSum(p.agent, p.in, p.peer, day, now.UnixMilli()+3600000)
 		if err != nil {
 			return err
 		}
@@ -164,6 +164,9 @@ func (s *Store) outflow(now time.Time) error {
 			a.Text += " Program: " + strings.Join(names, ", ") + ". Jeśli to Twoja kopia zapasowa albo udostępnianie, oznacz adres jako zaufany."
 		default:
 			a.Text += " Nie wiadomo, który program to wysyła. Jeśli to Twoja kopia zapasowa albo udostępnianie, oznacz adres jako zaufany."
+		}
+		if acts, err := s.peerActs(p.peer, since, now.UnixMilli()); err == nil && len(acts) > 0 && acts[0].Kind == "web" {
+			a.Text += " Ten adres otwierał w tym czasie Twoją stronę " + acts[0].Target + "."
 		}
 		found[p.in] = append(found[p.in], a)
 	}

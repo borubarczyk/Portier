@@ -32,6 +32,8 @@ type NetLive struct {
 	use     map[useKey]*useVal
 	trimmer flowTrim
 	scan    scanWatch
+	socks   map[string]map[int]sockSeen // adres → port UDP → program
+	progs   map[progKey]*progUse
 	local   map[[2]string]int // para adresów → ostatni port po naszej stronie
 }
 
@@ -56,7 +58,7 @@ CREATE INDEX IF NOT EXISTS nf_in ON netflow(inip,hour);
 CREATE INDEX IF NOT EXISTS nf_peer ON netflow(peer,hour);`
 
 func NewNetLive() *NetLive {
-	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*useVal{}, local: map[[2]string]int{}}
+	return &NetLive{agents: map[string]*agentNet{}, names: map[string]string{}, use: map[useKey]*useVal{}, local: map[[2]string]int{}, socks: map[string]map[int]sockSeen{}, progs: map[progKey]*progUse{}}
 }
 
 func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
@@ -101,6 +103,7 @@ func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
 			}
 			n.local[[2]string{f.In, f.Out}] = f.Local
 		}
+		n.creditProg(&f, now)
 		u := useKey{hour, agent, f.In, f.Out, f.Port, f.Served}
 		if n.use[u] == nil {
 			n.use[u] = &useVal{}
@@ -152,6 +155,9 @@ func (n *NetLive) Save(st *Store, before int64) error {
 			}
 		}
 		n.mu.Unlock()
+		return err
+	}
+	if err := n.saveProgs(st, time.Now()); err != nil {
 		return err
 	}
 	return n.trim(st, time.Now())

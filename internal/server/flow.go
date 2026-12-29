@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,8 +16,11 @@ type flowProg struct {
 	Who   string `json:"who"`
 	Agent string `json:"agent"`
 	Label string `json:"label"`
-	How   string `json:"how"` // conn: widzieliśmy połączenie | port: program czeka na tym porcie | guess
+	How   string `json:"how"` // conn: widzieliśmy połączenie | udp: port UDP programu | port: program czeka na tym porcie | guess
 	Conn  int64  `json:"conn,omitempty"`
+	Path  string `json:"path,omitempty"`
+	First int64  `json:"first,omitempty"`
+	Last  int64  `json:"last,omitempty"`
 	class string
 }
 
@@ -36,7 +40,11 @@ func (s *Server) flow(r *http.Request) (any, error) {
 	if in == "" || peer == "" {
 		return nil, fmt.Errorf("to nie jest adres IP")
 	}
-	sum, in, peer, err := s.st.flowSum(agent, in, peer, since(r)-3600000)
+	from, to := since(r)-3600000, time.Now().Add(time.Hour).UnixMilli()
+	if at, _ := strconv.ParseInt(q.Get("at"), 10, 64); at > 0 { // chwila alarmu: doba przed nim
+		from, to = at-24*3600000, at+3600000
+	}
+	sum, in, peer, err := s.st.flowSum(agent, in, peer, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +62,7 @@ func (s *Server) flow(r *http.Request) (any, error) {
 	n.mu.Unlock()
 	local := n.localPort(in, peer)
 
-	owner, prog, err := s.st.flowProgs(in, peer, local, sum, since(r))
+	owner, prog, err := s.st.flowProgs(in, peer, local, sum, from)
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +73,27 @@ func (s *Server) flow(r *http.Request) (any, error) {
 		name = s.rdns.name(peer)["name"]
 	}
 	level, title, why := judgeFlow(us, owner, prog, i, sum)
+	hist, err := s.st.flowHours2(agent, in, peer, from, to)
+	if err != nil {
+		return nil, err
+	}
+	acts, err := s.st.peerActs(peer, from, to)
+	if err != nil {
+		return nil, err
+	}
+	s.st.mu.Lock()
+	system := ""
+	if a := s.st.agents[owner]; a != nil {
+		system = a.OS
+	}
+	s.st.mu.Unlock()
 	return map[string]any{"in": in, "in_name": s.label(in), "peer": peer, "peer_name": name,
 		"sum": sum, "port": sum.port, "now": []float64{down, up}, "owner": owner, "progs": append([]flowProg{}, prog...), "info": i, "hosting": hosting(i.Geo.Org),
-		"level": level, "title": title, "why": why}, nil
+		"level": level, "title": title, "why": why, "hist": hist, "acts": acts, "os": system, "local": local, "served": sum.srv, "service": flowService(sum)}, nil
 }
 
 // flowSum liczy dane między dwoma adresami i ustala, który z nich jest nasz.
-func (s *Store) flowSum(agent, a, b string, from int64) (x flowSum, in, peer string, err error) {
+func (s *Store) flowSum(agent, a, b string, from, to int64) (x flowSum, in, peer string, err error) {
 	in, peer = a, b
 	if isPrivate(b) && !isPrivate(a) {
 		in, peer = b, a
@@ -85,7 +107,7 @@ func (s *Store) flowSum(agent, a, b string, from int64) (x flowSum, in, peer str
 			x.v, x.port, x.srv = down+up, port, srv
 		}
 	}
-	rows, err := s.db.Query(`SELECT inip,port,served,SUM(down),SUM(up) FROM netflow WHERE agent=? AND hour>=? AND ((inip=? AND peer=?) OR (inip=? AND peer=?)) GROUP BY inip,port,served`, agent, from, in, peer, peer, in)
+	rows, err := s.db.Query(`SELECT inip,port,served,SUM(down),SUM(up) FROM netflow WHERE agent=? AND hour>=? AND hour<? AND ((inip=? AND peer=?) OR (inip=? AND peer=?)) GROUP BY inip,port,served`, agent, from, to, in, peer, peer, in)
 	if err != nil {
 		return
 	}
@@ -107,7 +129,7 @@ func (s *Store) flowSum(agent, a, b string, from int64) (x flowSum, in, peer str
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for k, v := range n.use {
-		if k.agent == agent && k.hour >= from && (k.in == in && k.peer == peer || k.in == peer && k.peer == in) {
+		if k.agent == agent && k.hour >= from && k.hour < to && (k.in == in && k.peer == peer || k.in == peer && k.peer == in) {
 			add(k.in, k.port, k.served, v.down, v.up)
 		}
 	}
@@ -141,10 +163,30 @@ func (s *Store) flowProgs(in, peer string, local int, sum flowSum, from int64) (
 	}
 	for _, x := range conns {
 		if w := x.Who(); w != "" && !has(w) && len(out) < 5 {
-			out = append(out, flowProg{Who: w, Agent: owner, Label: x.Label, How: "conn", Conn: x.ID, class: x.Class})
+			out = append(out, flowProg{Who: w, Agent: owner, Label: x.Label, How: "conn", Conn: x.ID, First: x.First, Last: x.until(), Path: s.progPath(owner, x.Container, x.Proc), class: x.Class})
 		}
 	}
-	if len(out) > 0 {
+	udp, err := s.db.Query(`SELECT proc,container,first,last FROM flowprog WHERE inip=? AND peer=? AND last>=? ORDER BY down+up DESC LIMIT 5`, in, peer, from)
+	if err != nil {
+		return
+	}
+	defer udp.Close()
+	for udp.Next() {
+		var c Conn
+		p := flowProg{Agent: owner, How: "udp"}
+		if err = udp.Scan(&c.Proc, &c.Container, &p.First, &p.Last); err != nil {
+			return
+		}
+		if p.Who = c.Who(); has(p.Who) {
+			continue
+		}
+		c.Dir = "out"
+		p.class = connClass(&c)
+		p.Label, _, _ = classInfo(p.class)
+		p.Path = s.progPath(owner, c.Container, c.Proc)
+		out = append(out, p)
+	}
+	if err = udp.Err(); err != nil || len(out) > 0 {
 		return
 	}
 	if sum.srv {
@@ -159,7 +201,7 @@ func (s *Store) flowProgs(in, peer string, local int, sum flowSum, from int64) (
 			if w := p.who(); p.Agent == owner && p.Port == local && p.Gone == 0 && w != "" && !has(w) {
 				c := connClass(&Conn{Dir: "in", Proc: p.Proc, Container: p.Container, Port: p.connPort()})
 				l, _, _ := classInfo(c)
-				out = append(out, flowProg{Who: w, Agent: owner, Label: l, How: "port", class: c})
+				out = append(out, flowProg{Who: w, Agent: owner, Label: l, How: "port", Path: s.progPath(owner, p.Container, p.Proc), class: c})
 			}
 		}
 	}
@@ -217,7 +259,7 @@ func judgeFlow(us, owner string, prog []flowProg, i *IPInfo, sum flowSum) (level
 		if owner == "" {
 			why = append(why, "Na "+us+" nie ma agenta Portiera, a router podaje tylko adresy. Zainstaluj tam agenta, a zobaczysz program.")
 		} else {
-			why = append(why, "Agent na "+owner+" widzi połączenia TCP. To było bardzo krótkie albo szło przez UDP, a wtedy system nie podaje, z kim rozmawia program.")
+			why = append(why, "Agent na "+owner+" nie zauważył programu. Rozmowa była krótka albo odbyła się, zanim agent nauczył się rozpoznawać ruch UDP.")
 		}
 	}
 	return level, title, why
@@ -227,4 +269,86 @@ func judgeFlow(us, owner string, prog []flowProg, i *IPInfo, sum flowSum) (level
 func hosting(org string) bool {
 	o := strings.ToLower(org)
 	return slices.ContainsFunc([]string{"worldstream", "leaseweb", "hetzner", "ovh", "digitalocean", "m247", "datacamp", "contabo", "linode", "akamai connected", "vultr", "choopa", "scaleway", "hostinger", "online s.a.s", "host europe", "hosting", "datacenter", "data center", "server"}, func(x string) bool { return strings.Contains(o, x) })
+}
+
+type flowHist struct {
+	From  int64      `json:"from"`
+	Step  int64      `json:"step"`
+	Data  [][2]int64 `json:"data"`
+	First int64      `json:"first"` // pierwsza i ostatnia godzina z ruchem
+	Last  int64      `json:"last"`
+}
+
+// flowHours2: kiedy szły dane, godzina po godzinie.
+func (s *Store) flowHours2(agent, in, peer string, from, to int64) (*flowHist, error) {
+	const hour = int64(3600000)
+	h := &flowHist{From: from - from%hour, Step: hour}
+	n := int((to - h.From + hour - 1) / hour)
+	for n > 72 { // dłuższy okres grupujemy, żeby słupki dało się odczytać
+		h.Step *= 2
+		n = (n + 1) / 2
+	}
+	h.Data = make([][2]int64, n)
+	rows, err := s.db.Query(`SELECT hour,inip,SUM(down),SUM(up) FROM netflow WHERE agent=? AND hour>=? AND hour<? AND ((inip=? AND peer=?) OR (inip=? AND peer=?)) GROUP BY hour,inip`, agent, h.From, to, in, peer, peer, in)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t, d, u int64
+		var i string
+		if err := rows.Scan(&t, &i, &d, &u); err != nil {
+			return nil, err
+		}
+		if i != in {
+			d, u = u, d
+		}
+		if h.First == 0 || t < h.First {
+			h.First = t
+		}
+		h.Last = max(h.Last, t)
+		if k := int((t - h.From) / h.Step); k >= 0 && k < n {
+			h.Data[k][0] += d
+			h.Data[k][1] += u
+		}
+	}
+	return h, rows.Err()
+}
+
+type peerAct struct {
+	Kind   string `json:"kind"` // web | login
+	Target string `json:"target"`
+	User   string `json:"user"`
+	N      int    `json:"n"`
+	OK     int    `json:"ok"`
+	Last   int64  `json:"last"`
+}
+
+// peerActs: co ten adres robił w tym czasie na Twoich stronach i usługach.
+func (s *Store) peerActs(ip string, from, to int64) ([]peerAct, error) {
+	out := []peerAct{}
+	rows, err := s.db.Query(`SELECT CASE WHEN path!='' THEN 'web' ELSE 'login' END k,CASE WHEN path!='' THEN target ELSE service END t,CASE WHEN path!='' THEN '' ELSE user END u,COUNT(*) n,SUM(CASE WHEN path!='' THEN status<400 ELSE outcome='ok' END),MAX(ts)
+		FROM events WHERE ip=? AND ts>=? AND ts<? AND ((path!='' AND target!='') OR kind='login') GROUP BY k,t,u ORDER BY n DESC LIMIT 6`, ip, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a peerAct
+		if err := rows.Scan(&a.Kind, &a.Target, &a.User, &a.N, &a.OK, &a.Last); err != nil {
+			return nil, err
+		}
+		if a.Kind == "login" {
+			a.Target = serviceLabel(a.Target)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func flowService(sum flowSum) string {
+	if n := appPorts[sum.port]; n != "" {
+		return n
+	}
+	return ""
 }

@@ -388,6 +388,7 @@ func (s *Store) Ingest(p *Payload) error {
 			live = append(live, e)
 		}
 	}
+	s.net.setSocks(p.IPs, p.Socks, now)
 	if p.Net != nil {
 		s.net.Add(p.Agent, p.Net, now)
 		if s.metered[p.Agent] = p.Net.Error == ""; s.metered[p.Agent] {
