@@ -29,7 +29,7 @@ type mute struct {
 // ile początkowych części klucza określa sprawę; reszta to data albo szczegół
 var muteParts = map[string]int{
 	"guess": 3, "marked": 3, "newlogin": 3, "hour": 3, "leak": 3, "outbad": 3, "threat": 2, "inside": 2, "outflow": 2,
-	"exposed": 4, "port": 4, "ports": 2, "agentupd": 2, "silent": 2, "upload": 2, "device": 2, "devices": 1, "cert": 2, "backup": 1, "weekly": 1, "scan": 3,
+	"exposed": 4, "port": 4, "ports": 2, "agentupd": 2, "silent": 2, "upload": 2, "device": 2, "devices": 1, "cert": 2, "backup": 1, "weekly": 1, "scan": 3, "link": 1, "linkok": 1, "gone": 2, "newcc": 3,
 }
 
 var muteCritical = map[string]bool{"guess": true, "marked": true, "inside": true}

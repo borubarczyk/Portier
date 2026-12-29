@@ -103,6 +103,7 @@ type NetFlow struct {
 	Down   int64  `json:"down"`
 	Up     int64  `json:"up"`
 	Local  int    `json:"lport,omitempty"` // port po stronie In: po nim poznajemy program
+	Proc   string `json:"proc,omitempty"`  // program po stronie In, gdy system podaje go wprost (Windows)
 }
 
 type NetSample struct {

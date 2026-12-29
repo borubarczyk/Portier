@@ -24,6 +24,8 @@ type unifiConfig struct {
 type unifiClient struct {
 	cfg  unifiConfig
 	http *http.Client
+	mu   sync.Mutex
+	ups  map[string]upSeen
 }
 
 func newUnifi(c unifiConfig) *unifiClient {
@@ -31,7 +33,7 @@ func newUnifi(c unifiConfig) *unifiClient {
 	if c.Insecure { // konsola ma zwykle własny certyfikat
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
-	return &unifiClient{c, &http.Client{Timeout: 15 * time.Second, Transport: tr,
+	return &unifiClient{cfg: c, ups: map[string]upSeen{}, http: &http.Client{Timeout: 15 * time.Second, Transport: tr,
 		// klucz idzie we własnym nagłówku, więc nie może powędrować za przekierowaniem
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
@@ -68,6 +70,48 @@ func (u *unifiClient) get(ctx context.Context, path string, out any) error {
 	return nil
 }
 
+type unifiNode struct {
+	ID    string
+	MAC   string
+	Name  string
+	IP    string
+	Model string
+	State string
+	Up    string // identyfikator urządzenia UniFi, przez które idzie ruch
+	Dev   bool   // sprzęt UniFi, a nie klient
+}
+
+type unifiMap struct {
+	At    int64
+	Nodes []unifiNode
+}
+
+func (u *unifiClient) uplink(ctx context.Context, site, id string) string {
+	u.mu.Lock()
+	x, ok := u.ups[id]
+	u.mu.Unlock()
+	if ok && time.Since(x.at) < 10*time.Minute {
+		return x.id
+	}
+	var d struct {
+		Uplink struct {
+			ID string `json:"deviceId"`
+		} `json:"uplink"`
+	}
+	if u.get(ctx, "/sites/"+url.PathEscape(site)+"/devices/"+url.PathEscape(id), &d) != nil {
+		return x.id // mapa może poczekać, lista urządzeń jest ważniejsza
+	}
+	u.mu.Lock()
+	u.ups[id] = upSeen{d.Uplink.ID, time.Now()}
+	u.mu.Unlock()
+	return d.Uplink.ID
+}
+
+type upSeen struct {
+	id string
+	at time.Time
+}
+
 type unifiSites struct {
 	Data []struct {
 		ID string `json:"id"`
@@ -77,11 +121,15 @@ type unifiSites struct {
 // round pobiera urządzenia i zwraca, ile z nich ma nazwę.
 func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 	type client struct {
-		Name string `json:"name"`
-		IP   string `json:"ipAddress"`
-		MAC  string `json:"macAddress"`
-		Type string `json:"type"`
-		Acc  struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Model  string `json:"model"`
+		State  string `json:"state"`
+		Uplink string `json:"uplinkDeviceId"`
+		IP     string `json:"ipAddress"`
+		MAC    string `json:"macAddress"`
+		Type   string `json:"type"`
+		Acc    struct {
 			Type string `json:"type"`
 		} `json:"access"`
 	}
@@ -91,6 +139,7 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 	}
 	n := 0
 	var seen []Neigh
+	topo := &unifiMap{At: time.Now().UnixMilli()}
 	for _, s := range sites.Data {
 		for _, kind := range []string{"clients", "devices"} {
 			for off := 0; ; {
@@ -102,6 +151,13 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 					return n, err
 				}
 				for _, c := range pg.Data {
+					if mac := cleanMAC(c.MAC); mac != "" {
+						n := unifiNode{ID: c.ID, MAC: mac, Name: clip(c.Name, 80), IP: cleanIP(c.IP), Model: clip(c.Model, 80), State: clip(c.State, 40), Up: c.Uplink, Dev: kind == "devices"}
+						if n.Dev && n.Up == "" { // urządzenia podają to dopiero w szczegółach
+							n.Up = u.uplink(ctx, s.ID, c.ID)
+						}
+						topo.Nodes = append(topo.Nodes, n)
+					}
 					if c.IP != "" && c.Name != "" {
 						st.book.SetAuto(c.IP, c.Name)
 						n++
@@ -118,6 +174,7 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 		}
 	}
 	st.seeOrLog(seen, "UniFi", time.Now())
+	st.topo.Store(topo)
 	return n, nil
 }
 

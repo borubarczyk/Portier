@@ -106,3 +106,21 @@ export function speed(p) {
   svg.addEventListener('pointerleave', () => { tip.hidden = true; cross.setAttribute('hidden', '') })
   return [svg, h('div', { class: 'axis' }, h('span', { style: 'left:0' }, clock(t0)), h('span', { style: 'left:100%' }, 'teraz')), h('div', { class: 'legend' }, h('span', { class: 'end' }, `Góra wykresu: ${rate(top)}`))]
 }
+
+// Opóźnienie łącza w czasie. Czerwone pasy to przerwy, puste miejsca to brak pomiaru.
+export function latency(d) {
+  const W = 1000, H = 120, n = d.data.length, end = d.from + n * d.step, vals = d.data.map(v => v[0]).filter(v => v >= 0).sort((a, b) => a - b)
+  const top = Math.max(20, (vals[Math.floor(vals.length * .99)] || 0) * 1.25), x = t => (t - d.from) / (end - d.from) * W, y = v => H - Math.min(1, v / top) * H
+  let line = '', pen = false
+  d.data.forEach((v, i) => { if (v[0] < 0) { pen = false; return } line += `${pen ? 'L' : 'M'}${x(d.from + (i + .5) * d.step).toFixed(1)} ${y(v[0]).toFixed(1)}`; pen = true })
+  const long = end - d.from > 2 * 864e5, f = t => { const a = new Date(t); return long ? day(a) : `${p2(a.getHours())}:${p2(a.getMinutes())}` }, ticks = narrow() ? 3 : 7
+  const svg = s('svg', { class: 'net', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Opóźnienie łącza w czasie' }, [.25, .5, .75].map(g => s('line', { class: 'grid', x1: 0, x2: W, y1: H * g, y2: H * g })),
+    d.gaps.map(g => { const a = Math.max(0, x(g.start)), b = x(g.end || Date.now()); return s('rect', { x: a, y: 0, width: Math.max(3, b - a), height: H, fill: 'var(--attack)', opacity: .55 }) }), s('path', { class: 'ln', d: line, stroke: 'var(--known)' }))
+  svg.addEventListener('pointermove', e => {
+    const b = svg.getBoundingClientRect(), t = d.from + (e.clientX - b.left) / b.width * (end - d.from), v = d.data[Math.max(0, Math.min(n - 1, Math.floor((t - d.from) / d.step)))], g = d.gaps.find(q => t >= q.start - d.step && t <= (q.end || Date.now()) + d.step)
+    tip.replaceChildren(h('b', {}, g ? 'Przerwa' : v[0] < 0 ? 'Brak pomiaru' : `${v[0]} ms`), v[0] >= 0 ? h('span', {}, `Najgorzej ${v[1]} ms, bez odpowiedzi ${v[2]}%`) : '', h('span', {}, when(t))); tip.hidden = false
+    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 12)) + 'px'; tip.style.top = e.clientY + 16 + 'px'
+  })
+  svg.addEventListener('pointerleave', () => { tip.hidden = true })
+  return [svg, h('div', { class: 'axis' }, Array.from({ length: ticks }, (_, i) => h('span', { style: `left:${i / (ticks - 1) * 100}%` }, i === ticks - 1 ? 'teraz' : f(d.from + (end - d.from) * i / (ticks - 1))))), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw', style: 'background:var(--known)' }), 'Opóźnienie'), h('span', {}, h('i', { class: 'sw', style: 'background:var(--attack)' }), 'Przerwa'), h('span', { class: 'end' }, `Góra wykresu: ${Math.round(top)} ms`))]
+}

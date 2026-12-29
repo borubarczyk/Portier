@@ -27,6 +27,7 @@ type pair struct {
 type pairBytes struct {
 	toCli, toSrv int64
 	local        uint16 // port po naszej stronie
+	pid          uint32 // proces, gdy system go podaje
 }
 
 // Meter sumuje pakiety. Treści nie zapisuje: czyta tylko nagłówki oraz nazwy
@@ -122,6 +123,11 @@ func (m *Meter) packet(b []byte) {
 			m.names[ip] = name
 		}
 	}
+	m.count(src, dst, sp, dp, proto, size, 0)
+}
+
+// count dolicza dane jednej rozmowy. Wywołujący trzyma blokadę.
+func (m *Meter) count(src, dst netip.Addr, sp, dp uint16, proto uint8, size int64, pid uint32) {
 	// serwerem jest strona z niższym portem
 	k, toSrv := pair{src, dst, dp, proto}, true
 	if sp < dp || (sp == dp && dst.Less(src)) {
@@ -140,6 +146,9 @@ func (m *Meter) packet(b []byte) {
 		}
 		p = &pairBytes{}
 		m.pairs[k] = p
+	}
+	if pid > 0 {
+		p.pid = pid
 	}
 	if m.own[src] {
 		p.local = sp
@@ -161,6 +170,13 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 		return nil
 	}
 	s := &proto.NetSample{Iface: m.iface, Secs: now.Sub(m.since).Seconds(), Down: m.down, Up: m.up, Names: m.names, Error: m.err}
+	names := map[uint32]string{}
+	for _, v := range m.pairs {
+		if v.pid > 0 {
+			names = pidNames()
+			break
+		}
+	}
 	for k, v := range m.pairs {
 		f := proto.NetFlow{In: k.cli.String(), Out: k.srv.String(), Port: int(k.port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[k.proto], Down: v.toCli, Up: v.toSrv}
 		if m.inside(k.srv) && !m.inside(k.cli) {
@@ -168,6 +184,7 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 		}
 		if a := k.cli; f.Served && m.own[k.srv] || !f.Served && m.own[a] {
 			f.Local = int(v.local)
+			f.Proc = names[v.pid]
 		}
 		s.Flows = append(s.Flows, f)
 	}

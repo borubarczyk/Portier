@@ -8,6 +8,7 @@ import { settings } from './settings.js'
 import { mfaForm, field } from './forms.js'
 import { backdrop } from './net.js'
 import { popAlerts, popAttacks, clearPops } from './pop.js'
+import { styleLists } from './lista.js'
 
 const EV = ['kind', 'outcome', 'user', 'service', 'site', 'code', 'tag', 'source', 'method'], ALL = ['ip', 'verdict', 'country', 'org', 'scope', 'agent', ...EV]
 // widok: nazwa, funkcja, grupa, filtry bez zastosowania
@@ -110,4 +111,5 @@ addEventListener('popstate', () => { if (D.isOpen()) D.hide(); else if (document
 document.addEventListener('visibilitychange', () => { if (!document.hidden && document.body.classList.contains('in') && !D.isOpen() && st.view !== 'ustawienia') app.route() })
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); st.installer = e })
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
+styleLists()
 start()

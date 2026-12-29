@@ -22,6 +22,8 @@ type General struct {
 	Fade         float64 `json:"fade"`          // po ilu dniach podejrzenia tracą połowę wagi
 	UploadMB     int     `json:"upload_mb"`     // od ilu MB na godzinę dziwi wysyłanie
 	OutMB        int     `json:"out_mb"`        // od ilu MB na dobę do jednego nieznanego adresu; 0 wyłącza
+	Link         bool    `json:"link"`          // sprawdzaj łącze z internetem
+	LinkHosts    string  `json:"link_hosts"`    // z kim się wtedy łączyć
 	Silent       int     `json:"silent"`        // po ilu minutach ciszy agent alarmuje
 	Home         string  `json:"home"`          // położenie na mapie: szerokość,długość
 	AgentUpdates bool    `json:"agent_updates"` // agenci aktualizują się sami, po jednej maszynie
@@ -34,7 +36,7 @@ var general atomic.Pointer[General]
 const generalKey = "cfg|general"
 
 func defaults() General {
-	g := General{Days: 30, Fade: 3, UploadMB: 200, OutMB: 500, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, AgentUpdates: true, Lang: "pl"}
+	g := General{Days: 30, Fade: 3, UploadMB: 200, OutMB: 500, Link: true, LinkHosts: linkHosts, Silent: 5, Home: env("PORTIER_HOME", ""), Updates: true, AgentUpdates: true, Lang: "pl"}
 	if n, err := strconv.Atoi(env("PORTIER_DAYS", "30")); err == nil {
 		g.Days = n
 	}
@@ -66,6 +68,10 @@ func (g *General) check() error {
 	g.Home = strings.TrimSpace(g.Home)
 	if g.Lang != "en" {
 		g.Lang = "pl"
+	}
+	var err error
+	if g.LinkHosts, err = cleanLinkHosts(orHost(g.LinkHosts, linkHosts)); err != nil {
+		return err
 	}
 	switch {
 	case g.Days < 1 || g.Days > 3650:
@@ -131,7 +137,7 @@ type dbInfo struct {
 }
 
 var tableNames = map[string]string{"events": "Zdarzenia", "netflow": "Ruch sieciowy", "conns": "Połączenia", "dns": "Zapytania DNS", "ips": "Adresy", "alerts": "Alarmy", "devices": "Urządzenia",
-	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "certs": "Certyfikaty", "ports": "Otwarte porty", "port_agents": "Listy portów", "block_log": "Ślad blokad", "mutes": "Wyciszenia", "flowprog": "Programy w ruchu", "progpath": "Pliki programów", "own_addrs": "Chronione adresy", "kv": "Ustawienia", "audit": "Dziennik działań"}
+	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "certs": "Certyfikaty", "ports": "Otwarte porty", "port_agents": "Listy portów", "block_log": "Ślad blokad", "mutes": "Wyciszenia", "flowprog": "Programy w ruchu", "linkmin": "Pomiary łącza", "linkout": "Przerwy w łączu", "devcountry": "Kraje urządzeń", "progpath": "Pliki programów", "own_addrs": "Chronione adresy", "kv": "Ustawienia", "audit": "Dziennik działań"}
 
 var dbCache struct {
 	sync.Mutex

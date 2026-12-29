@@ -199,12 +199,16 @@ func (s *Store) watch(ctx context.Context) {
 		now := time.Now()
 		s.silent(now)
 		s.scans(now)
+		s.goneOrLog(ctx, now)
 		if err := s.saveAgents(); err != nil {
 			log.Println("agenci:", err)
 		}
 		if i%5 == 0 {
 			if err := s.unusualUpload(now); err != nil {
 				log.Println("nietypowy ruch:", err)
+			}
+			if err := s.newCountries(now); err != nil {
+				log.Println("nowe kraje:", err)
 			}
 			if err := s.outflow(now); err != nil {
 				log.Println("ruch wychodzący:", err)
