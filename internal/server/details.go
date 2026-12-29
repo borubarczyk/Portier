@@ -333,6 +333,7 @@ var alertKinds = []struct{ prefix, name, why string }{
 	{ownAlert + "agentupd|", "Nieudana aktualizacja agenta", "Nowa wersja agenta nie uruchomiła się poprawnie albo maszyna nie odezwała się w ciągu 20 minut. Agent wraca wtedy sam do poprzedniej wersji, a pozostałe maszyny czekają."},
 	{ownAlert + "silent|", "Milcząca maszyna", "Agent nie odezwał się dłużej niż ustawiony czas. Próg zmienisz w Ustawieniach."},
 	{ownAlert + "upload|", "Nietypowe wysyłanie", "W tej godzinie urządzenie wysłało więcej niż ustawiony próg, co najmniej 10 razy więcej niż typowo i 2 razy więcej niż dotychczasowy rekord z 14 dni."},
+	{ownAlert + "scan|", "Skanowanie sieci", "Jedno urządzenie z Twojej sieci w ciągu 10 minut sprawdziło co najmniej 20 portów na innym, 15 urządzeń na tym samym porcie albo 50 adresów w internecie na porcie, którego szukają wirusy, i prawie nic przy tym nie przesłało. Ruch w sieci lokalnej widzą tylko agenci na Linuksie oraz router, gdy ruch przez niego przechodzi."},
 	{ownAlert + "device|", "Nowe urządzenie", "Adresu sprzętowego (MAC) nie było wcześniej na liście urządzeń, a doba uczenia już minęła."},
 	{ownAlert + "devices|", "Wiele nowych urządzeń", "Naraz pojawiło się więcej niż 5 urządzeń, których nie było na liście."},
 	{ownAlert + "cert|", "Certyfikat strony", "Portier raz na dobę czyta certyfikat strony. Alarmuje 21, 7 i 1 dzień przed końcem, po wygaśnięciu oraz gdy certyfikat jest wystawiony na inną nazwę. Przy certyfikatach krótszych niż 84 dni progi są odpowiednio mniejsze. Każdy próg zgłasza się raz, a alarm zamyka się sam po odnowieniu."},
@@ -371,6 +372,9 @@ func (s *Store) alertRows(where string, args ...any) ([]alertRow, error) {
 			return nil, err
 		}
 		a.Kind, _ = alertKind(a.Key)
+		if a.AckBy == muteBy {
+			a.Muted = true
+		}
 		if _, trusted, _ := s.book.Find(a.IP); trusted && !strings.HasPrefix(a.Key, ownAlert) {
 			a.Muted = true
 		}
@@ -418,6 +422,9 @@ func (s *Server) alertOne(r *http.Request) (any, error) {
 	a := l[0]
 	_, why := alertKind(a.Key)
 	out := map[string]any{"alert": a, "why": why, "events": []*Event{}, "port": portOfAlert(a.Key), "flow": flowOfAlert(a.Key)}
+	if scope, critical := muteScope(a.Key); scope != "" {
+		out["mute"] = map[string]bool{"short": critical}
+	}
 	if x, ok := strings.CutPrefix(a.Key, ownAlert+"cert|"); ok {
 		out["cert"], _, _ = strings.Cut(x, "|")
 	}

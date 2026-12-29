@@ -199,6 +199,12 @@ func (st *Store) demoOutflow(now time.Time) {
 	if err == nil {
 		err = st.outflow(now)
 	}
+	var probe []NetFlow
+	for i := range 34 {
+		probe = append(probe, NetFlow{In: "192.168.1.57", Out: "192.168.1.31", Port: 20 + i*37, Proto: "TCP", Down: 40, Up: 60})
+	}
+	st.net.scan.see(probe, now)
+	st.scans(now)
 	if err != nil {
 		log.Println("demo, wysyłanie:", err)
 	}

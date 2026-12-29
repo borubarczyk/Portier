@@ -23,6 +23,7 @@ var alertTodo = []struct {
 	{"marked|", urgNow, "Jeśli to nie Ty, zmień hasło tego konta i zakończ sesję."},
 	{"leak|", urgNow, "Otwórz ten adres i sprawdź, czy naprawdę wydaje plik."},
 	{"inside|", urgNow, "Sprawdź to urządzenie i na ten czas odłącz je od sieci."},
+	{ownAlert + "scan|", urgNow, "Sprawdź, co działa na tym urządzeniu. Jeśli nic takiego nie uruchamiasz, odłącz je od sieci."},
 	{ownAlert + "exposed|", urgNow, "Usuń przekierowanie portu w routerze i łącz się przez VPN."},
 	{"newlogin|", urgSoon, "Jeśli to Ty, oznacz adres jako zaufany. Jeśli nie, zmień hasło."},
 	{"hour|", urgSoon, "Sprawdź, czy to właściciel konta. Jeśli nie, zmień hasło."},
@@ -69,7 +70,7 @@ func (s *Store) dress(a *Alert) {
 	switch p[0] {
 	case "exposed", "port", "ports", "agentupd", "silent", "outbad":
 		a.Where = at(1)
-	case "outflow", "upload":
+	case "outflow", "upload", "scan":
 		a.Where = device(at(1))
 	case "inside":
 		a.Where = device(a.IP)

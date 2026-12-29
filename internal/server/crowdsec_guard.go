@@ -194,6 +194,11 @@ func (s *Server) canBlock(r *http.Request, raw string) (netip.Prefix, error) {
 		c, _ := s.ntfy.config()
 		names = append(names, hostOf(c.URL))
 	}
+	if s.chans != nil {
+		for _, x := range s.chans.list() {
+			names = append(names, orHost(x.Host, hostOf(x.URL)))
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	for _, h := range names {

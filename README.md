@@ -22,6 +22,10 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Otwarte porty:** na czym słucha każda maszyna z agentem, jak groźne to jest, co zrobić i czy ktoś wszedł już na ten port z internetu. Szczegóły niżej.
 - **Mapa i sieć połączeń** z przybliżaniem.
 - **Co to za ruch**: kliknięcie wstęgi na wykresie mówi, który program przesyła dane, w którą stronę i czy jest się czym przejmować. Program widać na maszynach z agentem.
+- **Alarm o skanowaniu**: urządzenie z Twojej sieci zagląda po kolei do portów, innych urządzeń albo adresów w internecie. Ruch w sieci lokalnej widzą agenci na Linuksie i router, gdy ruch przez niego przechodzi.
+- **Karta urządzenia**: zużycie w czasie, najczęstsi rozmówcy, programy i alarmy w jednym miejscu.
+- **Powiadomienia**: ntfy, e-mail (SMTP), Gotify, Microsoft Teams, Slack, Discord, Telegram i własny webhook, kilka naraz.
+- **Wyciszanie** wybranej sprawy na dobę, 7 dni, 30 dni albo na stałe.
 - **Alarm o wysyłaniu**: gdy urządzenie wyśle w ciągu doby ponad 500 MB (próg zmienisz w panelu) do jednego adresu, którego nie znasz. Wymaga agenta na Linuksie albo NetFlow z routera.
 - **Eksport do XLSX** przy każdej większej liście. Liczby i daty są w Excelu liczbami i datami. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.
 - **Ustawienia** w jednym miejscu, oddzielone od podglądu, razem z rozmiarem bazy i jej przyrostem.
