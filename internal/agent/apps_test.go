@@ -65,6 +65,14 @@ func TestArrLog(t *testing.T) {
 	}
 }
 
+func TestDBURI(t *testing.T) {
+	for in, want := range map[string]string{`C:\a b\nexterm.db`: "file:///C:/a%20b/nexterm.db", "/srv/x?y/nexterm.db": "file:///srv/x%3Fy/nexterm.db"} {
+		if got := dbURI(in); got != want {
+			t.Error(got, want)
+		}
+	}
+}
+
 func TestNexterm(t *testing.T) {
 	a, dir := dockerRoot(t, "nexterm", "germannewsmaker/nexterm")
 	path := filepath.Join(dir, "nexterm.db")
@@ -88,6 +96,11 @@ func TestNexterm(t *testing.T) {
 	add("entry.ssh_connect")
 	add("entry.create")
 	a.discoverDocker()
+	defer func() {
+		for _, x := range a.tails {
+			x.f.Close()
+		}
+	}()
 	now := time.Now()
 	read := func(want int) string {
 		t.Helper()
@@ -136,8 +149,5 @@ func TestNexterm(t *testing.T) {
 	a.nexterm = nil
 	if a.findNexterm("nexterm", "", filepath.Join(dir, "logs")); len(a.nexterm) != 0 {
 		t.Fatal("dowiązanie do cudzej bazy")
-	}
-	for _, x := range a.tails {
-		x.f.Close()
 	}
 }

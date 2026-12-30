@@ -101,11 +101,20 @@ func parseDBTime(s string) int64 {
 	return 0
 }
 
+// dbURI: na Windows ścieżka zaczyna się od litery dysku, a adres musi od ukośnika.
+func dbURI(path string) string {
+	path = strings.ReplaceAll(path, `\`, "/")
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
 // readNexterm zwraca wpisy nowsze niż after i numer ostatniego przejrzanego.
 func readNexterm(path string, after int64, first bool) (lines []proto.Line, last int64, err error) {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String()+"?mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(300)")
+	db, err := sql.Open("sqlite", dbURI(path)+"?mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)&_pragma=busy_timeout(300)")
 	if err != nil {
 		return nil, after, err
 	}
