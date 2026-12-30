@@ -28,6 +28,7 @@ type pairBytes struct {
 	toCli, toSrv int64
 	local        uint16 // port po naszej stronie
 	pid          uint32 // proces, gdy system go podaje
+	sure         bool   // kierunek pewny, a nie zgadnięty
 }
 
 // Meter sumuje pakiety. Treści nie zapisuje: czyta tylko nagłówki oraz nazwy
@@ -37,6 +38,9 @@ type Meter struct {
 	own      map[netip.Addr]bool
 	pairs    map[pair]*pairBytes
 	names    map[string]string
+	dirs     map[connKey]*connDir
+	heard    map[uint16]bool // porty TCP, na których słucha ta maszyna
+	swept    time.Time
 	down, up int64
 	since    time.Time
 	iface    string
@@ -44,7 +48,7 @@ type Meter struct {
 }
 
 func NewMeter() *Meter {
-	return &Meter{own: map[netip.Addr]bool{}, pairs: map[pair]*pairBytes{}, names: map[string]string{}, since: time.Now()}
+	return &Meter{own: map[netip.Addr]bool{}, pairs: map[pair]*pairBytes{}, names: map[string]string{}, dirs: map[connKey]*connDir{}, since: time.Now()}
 }
 
 func (m *Meter) setOwn(ips []string) {
@@ -97,11 +101,13 @@ func (m *Meter) packet(b []byte) {
 	}
 	var sp, dp uint16
 	var data []byte
+	var flags byte
 	if (proto == 6 || proto == 17) && len(l4) >= 8 {
 		sp, dp = binary.BigEndian.Uint16(l4), binary.BigEndian.Uint16(l4[2:])
 		if proto == 17 {
 			data = l4[8:]
 		} else if len(l4) >= 20 {
+			flags = l4[13]
 			if o := int(l4[12]>>4) * 4; o >= 20 && o <= len(l4) {
 				data = l4[o:]
 			}
@@ -123,15 +129,27 @@ func (m *Meter) packet(b []byte) {
 			m.names[ip] = name
 		}
 	}
+	if a, b := netip.AddrPortFrom(src, sp), netip.AddrPortFrom(dst, dp); proto == 6 {
+		switch flags & 0x12 {
+		case 0x02: // SYN wysyła ten, kto zaczyna
+			m.learn(a, b)
+		case 0x12: // SYN z ACK to odpowiedź serwera
+			m.learn(b, a)
+		default:
+			if d := m.dirs[keyOf(a, b)]; d != nil && flags&0x04 == 0 {
+				d.talk = true
+			}
+		}
+	}
 	m.count(src, dst, sp, dp, proto, size, 0)
 }
 
 // count dolicza dane jednej rozmowy. Wywołujący trzyma blokadę.
 func (m *Meter) count(src, dst netip.Addr, sp, dp uint16, proto uint8, size int64, pid uint32) {
-	// serwerem jest strona z niższym portem
-	k, toSrv := pair{src, dst, dp, proto}, true
-	if sp < dp || (sp == dp && dst.Less(src)) {
-		k, toSrv = pair{dst, src, sp, proto}, false
+	k := pair{src, dst, dp, proto}
+	toSrv, sure := m.direction(netip.AddrPortFrom(src, sp), netip.AddrPortFrom(dst, dp), proto)
+	if !toSrv {
+		k = pair{dst, src, sp, proto}
 	}
 	switch in, out := m.inside(dst), m.inside(src); {
 	case in && !out, in && out && m.own[dst]:
@@ -150,6 +168,7 @@ func (m *Meter) count(src, dst netip.Addr, sp, dp uint16, proto uint8, size int6
 	if pid > 0 {
 		p.pid = pid
 	}
+	p.sure = p.sure || sure
 	if m.own[src] {
 		p.local = sp
 	} else if m.own[dst] {
@@ -169,6 +188,7 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 	if m.iface == "" && m.err == "" {
 		return nil
 	}
+	m.forget(now)
 	s := &proto.NetSample{Iface: m.iface, Secs: now.Sub(m.since).Seconds(), Down: m.down, Up: m.up, Names: m.names, Error: m.err}
 	names := map[uint32]string{}
 	for _, v := range m.pairs {
@@ -178,7 +198,7 @@ func (m *Meter) sample(now time.Time) *proto.NetSample {
 		}
 	}
 	for k, v := range m.pairs {
-		f := proto.NetFlow{In: k.cli.String(), Out: k.srv.String(), Port: int(k.port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[k.proto], Down: v.toCli, Up: v.toSrv}
+		f := proto.NetFlow{In: k.cli.String(), Out: k.srv.String(), Port: int(k.port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[k.proto], Down: v.toCli, Up: v.toSrv, Sure: v.sure}
 		if m.inside(k.srv) && !m.inside(k.cli) {
 			f.In, f.Out, f.Served, f.Down, f.Up = f.Out, f.In, true, v.toSrv, v.toCli
 		}

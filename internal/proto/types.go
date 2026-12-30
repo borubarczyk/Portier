@@ -67,6 +67,7 @@ type Payload struct {
 
 // Event to jedno rozpoznane zdarzenie dostępu.
 type Event struct {
+	Self    bool   `json:"self,omitempty"` // zwykły ruch do panelu Portiera
 	ID      int64  `json:"id"`
 	Ts      int64  `json:"ts"`
 	Agent   string `json:"agent"`
@@ -104,6 +105,7 @@ type NetFlow struct {
 	Up     int64  `json:"up"`
 	Local  int    `json:"lport,omitempty"` // port po stronie In: po nim poznajemy program
 	Proc   string `json:"proc,omitempty"`  // program po stronie In, gdy system podaje go wprost (Windows)
+	Sure   bool   `json:"sure,omitempty"`  // wiadomo, kto zaczął; inaczej to domysł z numerów portów
 }
 
 type NetSample struct {

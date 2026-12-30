@@ -28,30 +28,31 @@ const alertRow = a => h('div', { class: 'alert' }, h('button', { type: 'button',
 const addrCell = r => two(named(r.name || r.ip), r.name ? r.ip : '')
 
 /* ---------- Przegląd ---------- */
-let map, graph, stage = 'mapa', feed = [], feedAll = true
+let map, graph, stage = 'mapa', feed = [], feedAll = true, feedOwn = false
 export async function overview(ok) {
   const [d, t, g] = await Promise.all([api('state?' + params()), api('timeline?' + params({ short: 1 })), stage === 'siec' ? api('graph?' + params()) : null])
   map ||= await makeMap(openIP, openGroup); graph ||= makeGraph(openIP, a => openEntity('agent', a))
   if (!ok()) return
   feed = d.feed
   const list = h('ul', { class: 'list' }), old = main.querySelector('.feed .list')?.scrollTop || 0
-  const paint = n => list.replaceChildren(...merge(feed.filter(e => feedAll || e.verdict === 'attack' || e.verdict === 'watch' || e.sev > 0)).slice(0, 70).map((e, i) => evRow(e, i < n)))
-  const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => show(view, terms) }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, nf.format(n || 0)))
+  const paint = n => list.replaceChildren(...merge(feed.filter(e => (feedOwn || !e.self) && (feedAll || e.verdict === 'attack' || e.verdict === 'watch' || e.sev > 0))).slice(0, 70).map((e, i) => evRow(e, i < n)))
+  const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => show(view, terms) }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, n === null ? '?' : nf.format(n || 0)))
   map.set(d.points, d.home)
   main.replaceChildren(...kids([
     h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), startLink(), btn('Raport z doby', openReport)),
-    h('div', { class: 'kpis' }, kpi(d.counts.attack, 'Atakujące adresy', 'attack', [['verdict', 'attack']]), kpi(d.counts.watch, 'Podejrzane adresy', 'watch', [['verdict', 'watch']]), kpi(d.logins_ok, 'Udane logowania', '', [['kind', 'login'], ['outcome', 'ok']], 'zdarzenia'), kpi(d.logins_fail, 'Nieudane logowania', '', [['kind', 'login'], ['outcome', 'fail']], 'zdarzenia'), kpi(d.web, 'Żądania do stron', '', [], 'strony')),
+    d.blind ? h('section', { class: 'panel blind' }, mark('watch'), h('p', {}, d.blind), admin() ? btn('Jak włączyć', () => goTo('ustawienia/integracje'), 'sm') : null) : null,
+    h('div', { class: 'kpis' }, kpi(d.blind && !d.counts.attack ? null : d.counts.attack, 'Atakujące adresy', 'attack', [['verdict', 'attack']]), kpi(d.counts.watch, 'Podejrzane adresy', 'watch', [['verdict', 'watch']]), kpi(d.logins_ok, 'Udane logowania', '', [['kind', 'login'], ['outcome', 'ok']], 'zdarzenia'), kpi(d.logins_fail, 'Nieudane logowania', '', [['kind', 'login'], ['outcome', 'fail']], 'zdarzenia'), kpi(d.web, 'Żądania do stron', '', [], 'strony')),
     d.alerts.length ? panel('Alarmy do sprawdzenia', d.alerts.length > 4 ? btn(`Wszystkie: ${d.alerts.length}`, () => goTo('alarmy'), 'plain') : null, h('div', { class: 'alerts' }, d.alerts.slice(0, 4).map(alertRow))) : null,
     h('div', { class: 'now' },
       h('section', { class: 'panel' }, sec(stage === 'mapa' ? 'Skąd się łączą' : 'Kto z czym się łączy', seg(stage, [['mapa', 'Mapa'], ['siec', 'Sieć połączeń']], k => { stage = k; app.reload() }, 'Widok')), stage === 'mapa' ? map.el : graph.el,
         h('div', { class: 'legend' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), `${VERDICT[v]}: ${nf.format(d.counts[v] || 0)}`)),
           stage === 'mapa' ? h('span', { class: 'end' }, d.geo ? h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'Geolokalizacja: DB-IP') : 'Brak bazy geolokalizacji') : g?.hidden ? h('span', { class: 'end' }, `Ukryte dla czytelności: ${nf.format(g.hidden)}`) : null)),
-      h('section', { class: 'panel feed' }, sec('Na żywo', seg(feedAll, [[true, 'Wszystko'], [false, 'Ważne']], k => { feedAll = k; app.reload() }, 'Zakres')), feed.length ? list : nothing())),
+      h('section', { class: 'panel feed' }, sec('Na żywo', seg(feedAll, [[true, 'Wszystko'], [false, 'Ważne']], k => { feedAll = k; app.reload() }, 'Zakres')), feed.length ? list : nothing(), feedAll && (feedOwn || feed.some(e => e.self)) ? h('div', { class: 'feed-own' }, btn(feedOwn ? 'Ukryj ruch do panelu Portiera' : 'Pokaż ruch do panelu Portiera', () => { feedOwn = !feedOwn; app.reload() }, 'plain sm')) : null)),
     panel('Aktywność adresów', btn('Cała oś czasu', () => goTo('os'), 'plain'), lanes(t, 8, openIP))]))
   if (g) graph.set(g)
   paint(0); list.scrollTop = old
   return m => {
-    for (const e of m.events) { (stage === 'mapa' ? map : graph).fly(e); if (!active()) feed.unshift(e) }
+    for (const e of m.events) { if (e.self && !feedOwn) { if (!active()) feed.unshift(e); continue } (stage === 'mapa' ? map : graph).fly(e); if (!active()) feed.unshift(e) }
     feed.length = Math.min(feed.length, 400)
     if (m.events.length && !active() && list.isConnected && list.scrollTop < 30 && !list.matches(':focus-within')) paint(m.events.length > 5 ? 0 : 1)
     m.alerts?.length ? app.reload() : app.later()
@@ -235,7 +236,7 @@ export async function sources(ok) {
   if (!ok()) return
   const now = Date.now(), q = F.q.toLowerCase(), ag = F.terms.filter(t => t.f === 'agent'), pass = (a, ...x) => (!q || [a, ...x].join(' ').toLowerCase().includes(q)) && (!ag.length || ag.some(t => (t.v === a) !== t.not))
   const S = { all: ['Wszystkie', () => true], ok: ['Dają zdarzenia', x => x.events > 0], none: ['Nic o dostępie', x => x.state === 'none'], skipped: ['Pomijane', x => x.state === 'skipped'] }
-  const alive = a => a.os === 'syslog' ? 'Wysyła, gdy coś się dzieje' : now - a.last < (a.os === 'netflow' ? 600000 : 60000) ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Działa') : h('b', { class: 'v' }, h('i', { class: 'led bad' }), 'Milczy')
+  const alive = a => a.os === 'syslog' ? (now - a.last < 864e5 ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Przysyła logi') : h('span', { class: 'v' }, mark('watch'), 'Brak logów od doby')) : now - a.last < (a.os === 'netflow' ? 600000 : 60000) ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Działa') : h('b', { class: 'v' }, h('i', { class: 'led bad' }), 'Milczy')
   const mine = d.sources.filter(x => pass(x.agent, x.name, x.format)), l = mine.filter(S[srcSeg][1]), ms = d.agents.filter(a => pass(a.name, OS[a.os])), idle = d.sources.filter(x => x.state === 'none' && x.can_skip).length
   main.replaceChildren(head('Źródła danych', 'Skąd Portier czerpie wiedzę i co z każdego źródła rozumie.', admin() ? btn('Dodaj maszynę', () => goTo('ustawienia/maszyny')) : null),
     h('div', { class: 'stack' }, panel('Maszyny', null, ms.length ? table('ag', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Rodzaj', s: a => a.os, f: a => OS[a.os] || a.os }, { t: 'Stan', n: 1, s: a => a.last, f: alive }, { t: 'Źródła', r: 1, l: 'źródła', s: a => d.sources.filter(x => x.agent === a.name).length, f: a => nf.format(d.sources.filter(x => x.agent === a.name).length) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }], ms, a => openEntity('agent', a.name)) : d.agents.length ? nothing() : empty('Żadna maszyna jeszcze się nie zgłosiła.')),

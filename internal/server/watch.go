@@ -200,6 +200,9 @@ func (s *Store) watch(ctx context.Context) {
 		s.silent(now)
 		s.scans(now)
 		s.goneOrLog(ctx, now)
+		if err := s.cleanSelf(ctx); err != nil {
+			log.Println("własne żądania:", err)
+		}
 		if err := s.saveAgents(); err != nil {
 			log.Println("agenci:", err)
 		}

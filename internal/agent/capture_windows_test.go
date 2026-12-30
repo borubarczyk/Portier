@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/binary"
 	"io"
 	"net/http"
 	"os"
@@ -69,5 +70,27 @@ func TestKernelMeter(t *testing.T) {
 			t.Logf("%+v", f)
 		}
 		t.Fatal("licznik nie zgadza się z pobranymi danymi")
+	}
+}
+
+// Zdarzenia jądra bez flag TCP: kierunek mówi „połączono” (12) i „przyjęto” (15).
+func TestKernelDirection(t *testing.T) {
+	m := NewMeter()
+	m.iface = "Windows"
+	m.setOwn([]string{"192.168.1.50"})
+	ev := func(remote byte, rp, lp uint16, size uint32) []byte {
+		b := binary.LittleEndian.AppendUint32(nil, 4)
+		b = binary.LittleEndian.AppendUint32(b, size)
+		b = append(b, 192, 168, 1, remote, 192, 168, 1, 50)
+		return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(b, rp), lp)
+	}
+	m.kernelEvent(12, ev(8, 10051, 1137, 0)) // my zaczynamy, z niskiego portu
+	m.kernelEvent(10, ev(8, 10051, 1137, 300))
+	m.kernelEvent(15, ev(9, 1200, 8443, 0)) // ktoś zaczyna u nas
+	m.kernelEvent(11, ev(9, 1200, 8443, 200))
+	for _, f := range m.sample(time.Now()).Flows {
+		if !f.Sure || f.Out == "192.168.1.8" && (f.Port != 10051 || f.Up != 300) || f.Out == "192.168.1.50" && (f.In != "192.168.1.9" || f.Port != 8443 || f.Up != 200) {
+			t.Fatalf("%+v", f)
+		}
 	}
 }

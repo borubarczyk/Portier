@@ -405,10 +405,10 @@ func TestHints(t *testing.T) {
 		t.Fatal(x)
 	}
 	v := srv.startView().(map[string]any)
-	if v["left"].(int) != len(startSteps)-1 {
+	if v["left"].(int) != len(startSteps)-2 { // agent już działa, a krok o logach UniFi pokazujemy dopiero z UniFi
 		t.Fatal(v)
 	}
-	if err := srv.saveStart(httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"unifi","skip":true}`))); err != nil || srv.startView().(map[string]any)["left"].(int) != len(startSteps)-2 {
+	if err := srv.saveStart(httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"unifi","skip":true}`))); err != nil || srv.startView().(map[string]any)["left"].(int) != len(startSteps)-3 {
 		t.Fatal(err)
 	}
 	if err := srv.saveStart(httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"agent","skip":true}`))); err != nil || len(srv.startState().Skip) != 1 {

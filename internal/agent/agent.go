@@ -110,6 +110,7 @@ func runAgent() error {
 		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
 			if l, err := sys.ports(); err == nil {
 				p.Ports, p.HasPorts, p.Paths = l, true, sys.paths()
+				meter.setListen(l)
 			} else {
 				p.PortsErr = err.Error()
 			}

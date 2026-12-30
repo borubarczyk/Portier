@@ -176,12 +176,20 @@ func (m *Meter) trace() error {
 
 // kernelEvent: numer zdarzenia mówi, czy to TCP czy UDP i w którą stronę.
 func (m *Meter) kernelEvent(id uint16, b []byte) {
-	var send, v6 bool
+	var send, v6, open, accept bool
 	var pr uint8 = 6
 	switch id {
 	case 10:
 		send = true
 	case 11:
+	case 12:
+		open = true
+	case 15:
+		accept = true
+	case 28:
+		open, v6 = true, true
+	case 31:
+		accept, v6 = true, true
 	case 26:
 		send, v6 = true, true
 	case 27:
@@ -209,7 +217,7 @@ func (m *Meter) kernelEvent(id uint16, b []byte) {
 	c, _ := netip.AddrFromSlice(b[8+n : 8+2*n])
 	ap, cp := binary.BigEndian.Uint16(b[8+2*n:]), binary.BigEndian.Uint16(b[10+2*n:])
 	a, c = a.Unmap(), c.Unmap()
-	if size <= 0 || size > 1<<30 || a.IsLoopback() || c.IsLoopback() || a.IsMulticast() || c.IsMulticast() || a.IsUnspecified() || c.IsUnspecified() {
+	if !open && !accept && (size <= 0 || size > 1<<30) || a.IsLoopback() || c.IsLoopback() || a.IsMulticast() || c.IsMulticast() || a.IsUnspecified() || c.IsUnspecified() {
 		return
 	}
 	m.mu.Lock()
@@ -221,6 +229,21 @@ func (m *Meter) kernelEvent(id uint16, b []byte) {
 			return // rozmowa maszyny z samą sobą
 		}
 		remote, rp, local, lp = c, cp, a, ap
+	}
+	if open || accept { // nawiązanie połączenia: tylko kierunek, bez danych
+		l, r := netip.AddrPortFrom(local, lp), netip.AddrPortFrom(remote, rp)
+		if !m.own[local] {
+			return
+		}
+		if open {
+			m.learn(l, r)
+		} else {
+			m.learn(r, l)
+		}
+		if d := m.dirs[keyOf(l, r)]; d != nil {
+			d.talk = true
+		}
+		return
 	}
 	if send {
 		m.count(local, remote, lp, rp, pr, size, pid)

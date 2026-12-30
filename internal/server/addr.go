@@ -32,6 +32,7 @@ type Book struct {
 	list  []Address
 	auto  map[string]string // nazwy podpowiedziane przez UniFi i agentów
 	dns   map[string]bool   // nazwę podał wskazany serwer DNS
+	own   map[string]int64  // publiczne adresy własnego łącza → kiedy potwierdzone
 	weak  map[string]bool   // te z AdGuarda, Pi-hole i DNS; pewniejsze źródło je zastąpi
 }
 

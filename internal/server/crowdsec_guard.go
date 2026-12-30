@@ -130,6 +130,9 @@ func (s *Server) canBlock(r *http.Request, raw string) (netip.Prefix, error) {
 	if s.book.Rating(a.String()) == "known" {
 		return deny("ten adres jest oznaczony jako znany")
 	}
+	if s.book.Own(a.String()) {
+		return deny("to publiczny adres Twojego łącza")
+	}
 	if !p.IsSingleIP() {
 		for _, x := range s.book.All() {
 			if x.Trusted && x.prefix.Overlaps(p) {

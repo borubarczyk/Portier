@@ -172,6 +172,7 @@ func (s *Store) portsOrLog(p *Payload, now time.Time) {
 	if err := s.seePorts(p, now); err != nil {
 		log.Println("otwarte porty:", err)
 	}
+	s.loadServesOrLog()
 }
 
 // cleanPorts sprawdza listę agenta i skleja ją do jednego wpisu na port. Gdy na

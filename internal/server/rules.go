@@ -97,6 +97,8 @@ func serviceLabel(s string) string {
 		return "Windows (RDP lub udziały)"
 	case "unifi":
 		return "UniFi"
+	case "vpn":
+		return "VPN"
 	case "vnc":
 		return "VNC"
 	case "qbittorrent":
@@ -152,7 +154,11 @@ func enrich(e *Event) {
 			e.Sev = 1
 		} else if e.Tag == "threat" {
 			e.Sev = 2
-			e.Text = "Zagrożenie: " + e.Text
+			if e.Outcome == "fail" {
+				e.Sev, e.Text = 1, "Zapora zatrzymała zagrożenie: "+e.Text
+			} else {
+				e.Text = "Zagrożenie: " + e.Text
+			}
 		} else if e.Service == "zapora" {
 			e.Text = "Ruch przez zaporę"
 			if e.Tag == "fw_block" {

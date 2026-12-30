@@ -79,7 +79,7 @@ export function unifiPanel(c, hint) {
       h('label', { class: 'chk' }, h('input', { type: 'checkbox', name: 'insecure', checked: c.from ? !!c.insecure : true }), 'Zaakceptuj własny certyfikat konsoli')
     ], 'Sprawdź i zapisz', async v => { await post('config/unifi', { url: v.get('url'), key: v.get('key'), insecure: v.has('insecure') }); toast('UniFi podłączone') }, cancel), () => api('config/unifi', { method: 'DELETE' })),
     h('details', { style: 'margin-top:14px' }, h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Co jeszcze włączyć w UniFi'), h('ol', { class: 'steps' },
-      h('li', {}, `Logowania, zagrożenia i zapora: wysyłanie logów do serwera SIEM, adres ${location.hostname}, port 5514.`),
+      h('li', {}, `Zapora, zagrożenia, VPN i logowania: Settings, CyberSecure, Traffic Logging, Activity Logging (Syslog). Wybierz SIEM Server zamiast Internally Stored, adres ${location.hostname}, port 5514.`),
       h('li', {}, `Ruch całej sieci: NetFlow (IPFIX) w Settings, CyberSecure, Traffic Logging, adres ${location.hostname}, port 2055, wersja 10, próbkowanie wyłączone.`)))]
 }
 export function ntfyPanel(c, hint) {
