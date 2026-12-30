@@ -250,3 +250,63 @@ func (s *Server) hints(r *http.Request) any {
 	}
 	return out
 }
+
+type dnsFound struct {
+	URL   string `json:"url"`
+	Agent string `json:"agent"`
+	Who   string `json:"who"`
+}
+
+// adguardsFound: serwery AdGuard i Pi-hole widoczne na maszynach z agentem,
+// których panel nie jest jeszcze podłączony.
+func (s *Server) adguardsFound() ([]dnsFound, error) {
+	out := []dnsFound{}
+	have := map[string]bool{}
+	if s.adguards != nil {
+		for _, a := range s.adguards.List() {
+			have[strings.TrimPrefix(strings.TrimPrefix(a.URL, "http://"), "https://")] = true
+		}
+	}
+	rows, err := s.st.db.Query(`SELECT agent,port,inner,proc,container,addrs FROM ports WHERE proto='tcp' AND gone=0 ORDER BY agent,port`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type box struct{ agent, who string }
+	best, order, done := map[box]int{}, []box{}, map[box]bool{}
+	ips := map[string]netip.Addr{}
+	for rows.Next() {
+		p, addrs := PortRow{}, ""
+		if err := rows.Scan(&p.Agent, &p.Port, &p.Inner, &p.Proc, &p.Container, &addrs); err != nil {
+			return nil, err
+		}
+		p.Addrs = strings.Fields(addrs)
+		if p.local() || !reAdGuard.MatchString(p.who()) || slices.Contains([]int{53, 443, 784, 853, 5443, 6060, 8853}, p.connPort()) {
+			continue
+		}
+		k := box{p.Agent, p.who()}
+		if _, ok := ips[p.Agent]; !ok {
+			s.st.mu.Lock()
+			ips[p.Agent] = lanIP(s.st.agentIPs[p.Agent])
+			s.st.mu.Unlock()
+		}
+		ip := ips[p.Agent]
+		if !ip.IsValid() {
+			continue
+		}
+		at := netip.AddrPortFrom(ip, uint16(p.Port)).String()
+		if have[at] || p.Port == 80 && have[ip.String()] {
+			done[k] = true
+		}
+		if best[k] == 0 {
+			order = append(order, k)
+			best[k] = p.Port
+		}
+	}
+	for _, k := range order {
+		if !done[k] {
+			out = append(out, dnsFound{strings.TrimSuffix(fmt.Sprintf("http://%s:%d", ips[k.agent], best[k]), ":80"), k.agent, k.who})
+		}
+	}
+	return out, rows.Err()
+}

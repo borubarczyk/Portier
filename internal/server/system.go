@@ -137,7 +137,7 @@ type dbInfo struct {
 }
 
 var tableNames = map[string]string{"events": "Zdarzenia", "netflow": "Ruch sieciowy", "conns": "Połączenia", "dns": "Zapytania DNS", "ips": "Adresy", "alerts": "Alarmy", "devices": "Urządzenia",
-	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "certs": "Certyfikaty", "ports": "Otwarte porty", "port_agents": "Listy portów", "block_log": "Ślad blokad", "mutes": "Wyciszenia", "flowprog": "Programy w ruchu", "linkmin": "Pomiary łącza", "linkout": "Przerwy w łączu", "devcountry": "Kraje urządzeń", "progpath": "Pliki programów", "own_addrs": "Chronione adresy", "kv": "Ustawienia", "audit": "Dziennik działań"}
+	"users": "Konta", "sessions": "Sesje", "agent_tokens": "Tokeny maszyn", "adguards": "AdGuard", "certs": "Certyfikaty", "ports": "Otwarte porty", "port_agents": "Listy portów", "block_log": "Ślad blokad", "mutes": "Wyciszenia", "flowprog": "Programy w ruchu", "linkmin": "Pomiary łącza", "linkout": "Przerwy w łączu", "devcountry": "Kraje urządzeń", "p2phour": "Torrenty, sumy", "progpath": "Pliki programów", "own_addrs": "Chronione adresy", "kv": "Ustawienia", "audit": "Dziennik działań"}
 
 var dbCache struct {
 	sync.Mutex

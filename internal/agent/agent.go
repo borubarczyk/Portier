@@ -31,6 +31,7 @@ type Agent struct {
 	skip             *regexp.Regexp
 	http             *http.Client
 	containers       map[string]string // id → nazwa
+	quiet            map[string]int    // źródło → linie bez adresu IP
 	published        []published
 	off              map[string]bool // źródła wyłączone w panelu
 	offer            string          // wersja, którą proponuje serwer
@@ -53,7 +54,7 @@ func runAgent() error {
 	host, _ := os.Hostname()
 	a := &Agent{name: proto.Env("PORTIER_NAME", host), url: strings.TrimRight(proto.Env("PORTIER_URL", ""), "/"), token: proto.Env("PORTIER_TOKEN", ""),
 		root: strings.TrimRight(proto.Env("PORTIER_ROOT", ""), "/"), stateFile: proto.Env("PORTIER_STATE", defaultState()),
-		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, off: map[string]bool{},
+		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, quiet: map[string]int{}, off: map[string]bool{},
 		http: &http.Client{Timeout: 30 * time.Second}}
 	if a.url == "" || a.token == "" {
 		return errors.New("ustaw PORTIER_URL i PORTIER_TOKEN")
@@ -107,6 +108,11 @@ func runAgent() error {
 			}
 			lastConn = time.Now()
 		}
+		if scan {
+			for n, k := range a.quiet {
+				p.Quiet = append(p.Quiet, proto.Quiet{Name: n, N: k})
+			}
+		}
 		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
 			if l, err := sys.ports(); err == nil {
 				p.Ports, p.HasPorts, p.Paths = l, true, sys.paths()
@@ -127,6 +133,9 @@ func runAgent() error {
 				log.Println("Połączenie z serwerem wróciło")
 			}
 			bad = 0
+			if scan {
+				clear(a.quiet)
+			}
 			if len(p.Batches) > 0 {
 				commitSys()
 				for _, t := range a.tails {
@@ -391,6 +400,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 			more = true
 		}
 		total += end
+		quiet := 0
 		b := proto.Batch{Source: t.src.kind, Name: t.src.name, Image: t.src.image}
 		for _, s := range strings.Split(string(buf[:end-1]), "\n") {
 			ln := proto.Line{S: s}
@@ -403,6 +413,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 					ln = proto.Line{T: d.Time.UnixMilli(), S: d.Log}
 				}
 				if !ReWorth.MatchString(ln.S) { // bez adresu nie ma o czym mówić
+					quiet++
 					continue
 				}
 			}
@@ -410,6 +421,9 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 				continue
 			}
 			b.Lines = append(b.Lines, ln)
+		}
+		if quiet > 0 && len(b.Lines) == 0 { // przy ponowieniu wysyłki te same linie czytamy tylko raz
+			a.quiet[t.src.name] += quiet
 		}
 		if len(b.Lines) > 0 {
 			p.Batches = append(p.Batches, b)

@@ -36,23 +36,23 @@ export async function overview(ok) {
   feed = d.feed
   const list = h('ul', { class: 'list' }), old = main.querySelector('.feed .list')?.scrollTop || 0
   const paint = n => list.replaceChildren(...merge(feed.filter(e => (feedOwn || !e.self) && (feedAll || e.verdict === 'attack' || e.verdict === 'watch' || e.sev > 0))).slice(0, 70).map((e, i) => evRow(e, i < n)))
-  const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => show(view, terms) }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, n === null ? '?' : nf.format(n || 0)))
-  map.set(d.points, d.home)
+  const kpi = (n, l, v, terms, view = 'adresy') => h('button', { type: 'button', class: 'kpi', onclick: () => { ipSide = 'in'; show(view, terms) } }, h('span', {}, v ? mark(v) : null, l), h('strong', {}, n === null ? '?' : nf.format(n || 0)))
+  map.set(d.points.filter(p => stage === 'cele' ? p.out : p.in), d.home)
   main.replaceChildren(...kids([
     h('section', { class: 'status ' + d.mood }, h('i', { class: 'beacon', 'aria-hidden': 'true' }), h('div', {}, h('h1', {}, d.head), h('p', {}, (d.demo ? 'Tryb demo, dane są zmyślone. ' : '') + d.sub)), startLink(), btn('Raport z doby', openReport)),
     d.blind ? h('section', { class: 'panel blind' }, mark('watch'), h('p', {}, d.blind), admin() ? btn('Jak włączyć', () => goTo('ustawienia/integracje'), 'sm') : null) : null,
     h('div', { class: 'kpis' }, kpi(d.blind && !d.counts.attack ? null : d.counts.attack, 'Atakujące adresy', 'attack', [['verdict', 'attack']]), kpi(d.counts.watch, 'Podejrzane adresy', 'watch', [['verdict', 'watch']]), kpi(d.logins_ok, 'Udane logowania', '', [['kind', 'login'], ['outcome', 'ok']], 'zdarzenia'), kpi(d.logins_fail, 'Nieudane logowania', '', [['kind', 'login'], ['outcome', 'fail']], 'zdarzenia'), kpi(d.web, 'Żądania do stron', '', [], 'strony')),
     d.alerts.length ? panel('Alarmy do sprawdzenia', d.alerts.length > 4 ? btn(`Wszystkie: ${d.alerts.length}`, () => goTo('alarmy'), 'plain') : null, h('div', { class: 'alerts' }, d.alerts.slice(0, 4).map(alertRow))) : null,
     h('div', { class: 'now' },
-      h('section', { class: 'panel' }, sec(stage === 'mapa' ? 'Skąd się łączą' : 'Kto z czym się łączy', seg(stage, [['mapa', 'Mapa'], ['siec', 'Sieć połączeń']], k => { stage = k; app.reload() }, 'Widok')), stage === 'mapa' ? map.el : graph.el,
-        h('div', { class: 'legend' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), `${VERDICT[v]}: ${nf.format(d.counts[v] || 0)}`)),
-          stage === 'mapa' ? h('span', { class: 'end' }, d.geo ? h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'Geolokalizacja: DB-IP') : 'Brak bazy geolokalizacji') : g?.hidden ? h('span', { class: 'end' }, `Ukryte dla czytelności: ${nf.format(g.hidden)}`) : null)),
+      h('section', { class: 'panel' }, sec({ mapa: 'Kto wchodzi', cele: 'Dokąd łączą się moje maszyny', siec: 'Kto z czym się łączy' }[stage], seg(stage, [['mapa', 'Wchodzą'], ['cele', 'Wychodzą'], ['siec', 'Sieć']], k => { stage = k; app.reload() }, 'Widok')), stage === 'siec' ? graph.el : map.el,
+        h('div', { class: 'legend' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), stage === 'mapa' ? `${VERDICT[v]}: ${nf.format(d.counts[v] || 0)}` : VERDICT[v])),
+          stage !== 'siec' ? h('span', { class: 'end' }, d.geo ? h('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, 'Geolokalizacja: DB-IP') : 'Brak bazy geolokalizacji') : g?.hidden ? h('span', { class: 'end' }, `Ukryte dla czytelności: ${nf.format(g.hidden)}`) : null)),
       h('section', { class: 'panel feed' }, sec('Na żywo', seg(feedAll, [[true, 'Wszystko'], [false, 'Ważne']], k => { feedAll = k; app.reload() }, 'Zakres')), feed.length ? list : nothing(), feedAll && (feedOwn || feed.some(e => e.self)) ? h('div', { class: 'feed-own' }, btn(feedOwn ? 'Ukryj ruch do panelu Portiera' : 'Pokaż ruch do panelu Portiera', () => { feedOwn = !feedOwn; app.reload() }, 'plain sm')) : null)),
     panel('Aktywność adresów', btn('Cała oś czasu', () => goTo('os'), 'plain'), lanes(t, 8, openIP))]))
   if (g) graph.set(g)
   paint(0); list.scrollTop = old
   return m => {
-    for (const e of m.events) { if (e.self && !feedOwn) { if (!active()) feed.unshift(e); continue } (stage === 'mapa' ? map : graph).fly(e); if (!active()) feed.unshift(e) }
+    for (const e of m.events) { if (e.self && !feedOwn) { if (!active()) feed.unshift(e); continue } const out = e.kind === 'conn' && e.method === 'out'; if (stage === 'siec') graph.fly(e); else if (out === (stage === 'cele')) map.fly(e); if (!active()) feed.unshift(e) }
     feed.length = Math.min(feed.length, 400)
     if (m.events.length && !active() && list.isConnected && list.scrollTop < 30 && !list.matches(':focus-within')) paint(m.events.length > 5 ? 0 : 1)
     m.alerts?.length ? app.reload() : app.later()
@@ -107,16 +107,18 @@ export async function timeline(ok) {
 }
 
 /* ---------- Adresy ---------- */
+let ipSide = 'in'
 export async function addresses(ok, sub) {
   if (sub === 'blokady' && admin()) return blocksView(ok)
-  const l = await api('ips?' + params())
+  const all = await api('ips?' + params())
   if (!ok()) return
+  const l = all.filter(i => ipSide === 'out' ? i.out : i.in)
   l.sort((a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.last - a.last)
   const blk = blocksLink()
-  main.replaceChildren(head('Adresy', 'Kto się łączył i jak się zachowywał. Liczby dotyczą okresu wybranego u góry.'), hoist(h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
+  main.replaceChildren(head('Adresy', ipSide === 'out' ? 'Z jakimi adresami łączyły się Twoje maszyny.' : 'Kto się łączył i jak się zachowywał. Liczby dotyczą okresu wybranego u góry.', seg(ipSide, [['in', 'Wchodzą'], ['out', 'Wychodzą']].map(([k, n]) => [k, `${n}: ${nf.format(all.filter(i => i[k]).length)}`]), k => { ipSide = k; app.reload() }, 'Kierunek')), hoist(h('section', { class: 'panel' }, h('div', { class: 'tools-row' }, ['attack', 'watch', 'normal', 'known'].map(v => h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('verdict', v)), onclick: () => toggleTerm('verdict', v) }, mark(v), VERDICT[v])), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'wan')), onclick: () => toggleTerm('scope', 'wan') }, 'Internet'), h('button', { type: 'button', class: 'tog', 'aria-pressed': String(hasTerm('scope', 'lan')), onclick: () => toggleTerm('scope', 'lan') }, 'Sieć lokalna'), blk, h('span', { class: 'soft num end' }, `Adresy: ${nf.format(l.length)}`)),
     l.length ? table('ips', [
       { t: 'Adres', s: i => i.name || i.ip, f: i => h('span', { class: 'v' }, addrCell(i), blockMark(i.ip)) }, { t: 'Ocena', s: i => i.score, f: i => h('span', { class: 'score' }, vlabel(i.verdict), h('small', { class: 'num soft' }, i.manual ? 'ręcznie' : `${i.score}/100`)) }, { t: 'Skąd', s: i => i.private ? '' : country(i.geo.cc), f: i => i.private ? 'Sieć lokalna' : place(i.geo) || 'Nieznane' }, { t: 'Operator', s: i => i.geo.org, f: i => raw(i.geo.org) },
-      { t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }, { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
+      ...ipSide === 'out' ? [] : [{ t: 'Strony', r: 1, l: 'strony', s: i => i.web, f: i => nf.format(i.web) }, { t: 'Udane logowania', r: 1, l: 'udane', s: i => i.login_ok, f: i => nf.format(i.login_ok) }, { t: 'Nieudane', r: 1, l: 'nieudane', s: i => i.login_fail, f: i => nf.format(i.login_fail) }], { t: 'Ostatnio', s: i => i.last, f: i => when(i.last) }
     ], l, i => openIP(i.ip)) : nothing())))
   if (admin()) loadMarks(blk)
   return null
@@ -158,7 +160,7 @@ export async function connections(ok) {
   main.replaceChildren(head('Połączenia', 'Kto się połączył, z czym, kiedy i na jak długo oraz czy się zalogował.'), h('div', { class: 'stack' },
     panel('Historia połączeń', h('span', { class: 'soft' }, d.total > d.rows.length ? `Widać ${d.rows.length} z ${nf.format(d.total)}` : HOURS[F.h]), h('div', { class: 'tools-row' }, seg(side, Object.entries(SIDE).map(([k, t]) => [k, `${t}: ${n(d.sides, k)}`]), k => { side = k; app.reload() }, 'Kierunek'), seg(cstate, Object.entries(CSTATE).map(([k, t]) => [k, `${t}: ${n(d.states, k)}`]), k => { cstate = k; app.reload() }, 'Stan')),
       d.rows.length ? table('conn', connCols(), d.rows, c => openConn(c.id), 50, { all: async () => (await api('conns?all=1&' + params({ side, state: cstate }))).rows }) : active() && !any ? nothing() : empty('Brak takich połączeń w tym okresie. Historia zbiera się od chwili aktualizacji Portiera.')),
-    d.groups.length ? panel('Programy torrent', h('span', { class: 'soft' }, 'zebrane razem, żeby nie zasypały listy'), table('p2pg', [{ t: 'Program', s: g => g.who, f: g => two(raw(g.who), raw(g.agent)) }, { t: 'Trwa', r: 1, l: 'trwa', s: g => g.live, f: g => nf.format(g.live) }, { t: 'Zakończone', r: 1, l: 'zakończone', s: g => g.ended, f: g => nf.format(g.ended) }, { t: 'Adresy', r: 1, l: 'adresy', s: g => g.ips, f: g => nf.format(g.ips) }, { t: 'Dane', s: g => g.down + g.up, f: g => g.down < 0 ? h('span', { class: 'soft' }, 'Nie zmierzono') : `↓ ${size(g.down)}  ↑ ${size(g.up)}` }, { t: 'Ostatnio', s: g => g.last, f: g => when(g.last) }], d.groups, openP2P)) : null))
+    d.groups.length ? panel('Programy torrent', h('span', { class: 'soft' }, 'zebrane razem, żeby nie zasypały listy'), table('p2pg', [{ t: 'Program', s: g => g.who, f: g => two(raw(g.who), raw(g.agent)) }, { t: 'Trwa', r: 1, l: 'trwa', s: g => g.live, f: g => nf.format(g.live) }, { t: 'Zakończone', r: 1, l: 'zakończone', s: g => g.ended, f: g => nf.format(g.ended) }, { t: 'Adresy', r: 1, l: 'adresy', s: g => g.ips, f: g => nf.format(g.ips) }, { t: 'Dane', s: g => g.down + g.up, f: g => g.down < 0 ? h('span', { class: 'soft' }, 'Nie zmierzono') : `↓ ${size(g.down)}  ↑ ${size(g.up)}` }, { t: 'Ostatnio', s: g => g.last, f: g => when(g.last) }], d.groups, openP2P), h('p', { class: 'soft note-s tools-row' }, 'Liczba adresów to najwięcej w jednej godzinie. Osobno zapisujemy tylko połączenia, które przesłały ponad 20 MB, i adresy z list zagrożeń.')) : null))
   clearTimeout(ctimer)
   ctimer = setTimeout(() => st.view === 'polaczenia' && !document.hidden && !isOpen() && !document.querySelector('.pop') && !document.activeElement?.closest?.('.tbl') && !String(getSelection()) && scrollY < 200 && app.reload(), 5000)
   return null
@@ -217,7 +219,7 @@ export async function traffic(ok) {
 }
 
 /* ---------- Urządzenia ---------- */
-const devTabs = cur => seg(cur, [['', 'Lista'], ['mapa', 'Mapa']], k => { location.hash = hash('urzadzenia') + (k ? '/mapa' : '') }, 'Widok')
+const devTabs = cur => seg(cur, [['', 'Lista'], ['mapa', 'Mapa']], k => { location.hash = hash('urzadzenia' + (k ? '/mapa' : '')) }, 'Widok')
 export async function devices(ok, sub) {
   if (sub === 'mapa') return topology(ok, devTabs('mapa'))
   const { devices: all, learning } = await api('devices')
@@ -235,7 +237,7 @@ export async function sources(ok) {
   const d = await api('sources')
   if (!ok()) return
   const now = Date.now(), q = F.q.toLowerCase(), ag = F.terms.filter(t => t.f === 'agent'), pass = (a, ...x) => (!q || [a, ...x].join(' ').toLowerCase().includes(q)) && (!ag.length || ag.some(t => (t.v === a) !== t.not))
-  const S = { all: ['Wszystkie', () => true], ok: ['Dają zdarzenia', x => x.events > 0], none: ['Nic o dostępie', x => x.state === 'none'], skipped: ['Pomijane', x => x.state === 'skipped'] }
+  const S = { all: ['Wszystkie', () => true], ok: ['Dają zdarzenia', x => x.events > 0], none: ['Nic o dostępie', x => x.state === 'none' || x.state === 'noip'], skipped: ['Pomijane', x => x.state === 'skipped'] }
   const alive = a => a.os === 'syslog' ? (now - a.last < 864e5 ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Przysyła logi') : h('span', { class: 'v' }, mark('watch'), 'Brak logów od doby')) : now - a.last < (a.os === 'netflow' ? 600000 : 60000) ? h('span', { class: 'v' }, h('i', { class: 'led ok' }), 'Działa') : h('b', { class: 'v' }, h('i', { class: 'led bad' }), 'Milczy')
   const mine = d.sources.filter(x => pass(x.agent, x.name, x.format)), l = mine.filter(S[srcSeg][1]), ms = d.agents.filter(a => pass(a.name, OS[a.os])), idle = d.sources.filter(x => x.state === 'none' && x.can_skip).length
   main.replaceChildren(head('Źródła danych', 'Skąd Portier czerpie wiedzę i co z każdego źródła rozumie.', admin() ? btn('Dodaj maszynę', () => goTo('ustawienia/maszyny')) : null),

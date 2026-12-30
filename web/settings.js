@@ -64,8 +64,8 @@ const SECTIONS = {
       old.length ? card('Milczące maszyny', 'Usuń te, których już nie używasz, żeby nie wywoływały alarmu.', table('dead', [{ t: 'Maszyna', s: a => a.name, f: a => h('b', {}, raw(a.name)) }, { t: 'Ostatnio', s: a => a.last, f: a => when(a.last) }, { t: '', f: a => btn('Usuń', guard(async () => { if (!confirm(`Usunąć ${a.name} z listy? Zebrane zdarzenia zostaną.`)) return; await api('agents?name=' + encodeURIComponent(a.name), { method: 'DELETE' }); app.reload() }), 'plain') }], old)) : null]
   }],
   integracje: ['Integracje', true, async () => {
-    const [ags, c, hi, dn, ch] = await Promise.all([api('adguard'), api('config'), hints(), api('resolvers'), api('channels')])
-    return [h('section', { class: 'panel pad', style: 'margin-bottom:16px' }, channelPanel(ch)), h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard), dnsPanel(dn), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
+    const [ags, c, hi, dn, ch, agf] = await Promise.all([api('adguard'), api('config'), hints(), api('resolvers'), api('channels'), api('adguard/found')])
+    return [h('section', { class: 'panel pad', style: 'margin-bottom:16px' }, channelPanel(ch)), h('div', { class: 'cards' }, [adguardPanel(ags, hi.adguard, agf), dnsPanel(dn), unifiPanel(c.unifi, hi.unifi), ntfyPanel(c.ntfy, hi.ntfy), crowdsecPanel(c.crowdsec)].map(x => h('section', { class: 'panel pad' }, x)))]
   }],
   certyfikaty: ['Certyfikaty', true, async () => (await certSettings()).map(x => card(...x))],
   adresy: ['Książka adresowa', true, async () => {

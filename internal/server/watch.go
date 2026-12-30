@@ -200,6 +200,9 @@ func (s *Store) watch(ctx context.Context) {
 		s.silent(now)
 		s.scans(now)
 		s.goneOrLog(ctx, now)
+		if err := s.foldP2P(ctx); err != nil {
+			log.Println("torrenty:", err)
+		}
 		if err := s.cleanSelf(ctx); err != nil {
 			log.Println("własne żądania:", err)
 		}

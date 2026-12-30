@@ -32,6 +32,8 @@ type rdnsServer struct {
 	State string `json:"state"`
 	OK    bool   `json:"ok"`
 	Names int    `json:"names"` // ile nazw podał
+	Blank bool   `json:"blank"` // odpowiada, ale nie zna żadnej nazwy
+	asked int    // odpowiedzi „nie znam”
 }
 
 type rdnsName struct {
@@ -164,6 +166,9 @@ func (d *RDNS) lookup(ctx context.Context, ip string) (name, server string) {
 		for i := range d.servers {
 			if x := &d.servers[i]; x.Addr == s.Addr {
 				x.OK, x.State = err == nil || errors.Is(err, errNoName), "Działa"
+				if errors.Is(err, errNoName) {
+					x.asked++
+				}
 				if !x.OK {
 					x.State = titleCase(err.Error())
 				}
@@ -281,6 +286,9 @@ func (d *RDNS) view() map[string]any {
 	have := map[string]bool{}
 	for i := range l {
 		l[i].Names = n[l[i].Addr]
+		if l[i].Blank = l[i].OK && l[i].Names == 0 && l[i].asked >= 3; l[i].Blank {
+			l[i].State = "Odpowiada, ale nie zna żadnej nazwy. Zwykle brakuje strefy wyszukiwania wstecznego"
+		}
 		have[l[i].Addr] = true
 	}
 	return map[string]any{"servers": l, "found": d.found(have)}

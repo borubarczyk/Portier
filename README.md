@@ -29,6 +29,7 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Pilnowane urządzenia**: alarm, gdy NAS, kamera albo drukarka znika z sieci na 10 minut.
 - **Nowy kraj**: alarm, gdy urządzenie, które łączy się stale z kilkoma krajami, nagle rozmawia z innym.
 - **Mapa sieci** z UniFi: co jest podłączone do którego przełącznika i punktu Wi-Fi.
+- **Wchodzące i wychodzące osobno**: kto łączy się z Tobą, a z kim łączą się Twoje maszyny.
 - **Wyciszanie** wybranej sprawy na dobę, 7 dni, 30 dni albo na stałe.
 - **Alarm o wysyłaniu**: gdy urządzenie wyśle w ciągu doby ponad 500 MB (próg zmienisz w panelu) do jednego adresu, którego nie znasz. Wymaga agenta albo NetFlow z routera.
 - **Eksport do XLSX** przy każdej większej liście. Liczby i daty są w Excelu liczbami i datami. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.

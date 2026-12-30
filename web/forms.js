@@ -20,11 +20,11 @@ export function addrForm(a, askIP, done, lan) {
   }))
   return f
 }
-export function adguardPanel(list, hint) {
+export function adguardPanel(list, hint, found = []) {
   const box = h('div', {}), warn = h('p', { class: 'note', role: 'status', hidden: true })
-  const edit = c => {
+  const edit = (c, at) => {
     const f = h('form', { class: 'form' },
-      h('label', { style: 'grid-column:1/-1' }, 'Adres', hinted(h('input', { type: 'text', name: 'url', required: true, value: c?.url || '', readonly: !!c, placeholder: 'np. http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
+      h('label', { style: 'grid-column:1/-1' }, 'Adres', hinted(h('input', { type: 'text', name: 'url', required: true, value: c?.url || at || '', readonly: !!c, placeholder: 'np. http://192.168.1.5:3000', inputmode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' }), hint)),
       h('label', {}, 'Login (tylko AdGuard)', h('input', { type: 'text', name: 'user', ...NOFILL, value: c?.user || '', autocapitalize: 'off' })),
       h('label', {}, 'Hasło', h('input', { type: 'password', name: 'password', ...NOFILL, autocomplete: 'new-password', placeholder: c ? 'Bez zmian' : '' })),
       h('label', { style: 'grid-column:1/-1' }, 'Nazwa (nieobowiązkowa)', h('input', { type: 'text', name: 'name', maxlength: 40, value: c?.name || '', placeholder: 'serwer-dom' })),
@@ -39,14 +39,15 @@ export function adguardPanel(list, hint) {
       } catch (e) { if (e.message === 'auth') throw e; bad.textContent = T((e.message === 'Failed to fetch' ? 'Brak połączenia z serwerem' : e.message.replace(/^./, x => x.toUpperCase())) + '.'); bad.hidden = false
       } finally { go1.disabled = false; go1.textContent = T('Sprawdź i zapisz') }
     })
-    box.replaceChildren(f); f.querySelector(c ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
+    box.replaceChildren(f); f.querySelector(c || at ? '[name=user]' : '[name=url]').focus({ preventScroll: true })
   }
   const addBtn = () => h('button', { class: 'btn', onclick: () => edit() }, 'Dodaj AdGuard lub Pi-hole')
   if (agNote) { warn.textContent = T(agNote); warn.hidden = false; agNote = '' }
   box.append(addBtn())
   return [h('h3', {}, 'AdGuard Home i Pi-hole'), h('p', { class: 'soft', style: 'margin:10px 0 12px' }, 'Nazwy stron zamiast adresów i kto o co pytał. Portier sam rozpozna, co jest pod adresem. Użyj hasła do tamtego panelu. Pi-hole nie ma loginu i musi być w wersji 6 lub nowszej.'), warn,
     list.length ? h('ul', { class: 'kv', style: 'margin-bottom:12px' }, list.map(c => h('li', { style: 'align-items:center' }, h('span', {}, raw(c.name || c.url.replace(/^https?:\/\//, '')), h('small', { class: 'soft', style: 'display:block;font-weight:400' }, raw(c.name ? c.url + ' · ' : ''), [c.kind === 'pihole' ? 'Pi-hole' : 'AdGuard', c.state, c.env && 'z pliku .env'].filter(Boolean).join(' · '))),
-      c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); app.reload() }) }, 'Odłącz'))))) : '', box]
+      c.env ? '' : h('span', { class: 'rowacts' }, h('button', { class: 'btn plain', onclick: () => edit(c) }, 'Zmień'), h('button', { class: 'btn plain', 'aria-label': 'Odłącz ' + (c.name || c.url), onclick: guard(async () => { if (!confirm(`Odłączyć ${c.name || c.url}?`)) return; await api('adguard?url=' + encodeURIComponent(c.url), { method: 'DELETE' }); toast('Odłączono'); app.reload() }) }, 'Odłącz'))))) : '',
+    found.length ? h('div', { style: 'margin-bottom:12px' }, h('p', { class: 'soft' }, 'Wykryte w Twojej sieci, jeszcze niepodłączone:'), h('div', { class: 'acts', style: 'margin-top:6px' }, found.map(x => btn([raw(`${x.url.replace(/^https?:\/\//, '')} (${x.agent}, ${x.who})`)], () => edit(null, x.url))))) : '', box]
 }
 let agNote = ''
 export function connectForm(fields, label, send, cancel) {

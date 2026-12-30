@@ -34,6 +34,7 @@ var (
 	reSyslog     = regexp.MustCompile(`^(?:<\d+>)?(?:1 )?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([\w./@()-]+?)(?:\[(\d+)\])?(?::| \S+ \S+ (?:-|\[.*?\])) ?(.*)$`)
 	reSyslogHead = regexp.MustCompile(`^(?:<\d+>)?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d (?:\S+ )?haproxy(?:\[\d+\])?: `)
 	rePri        = regexp.MustCompile(`^<\d+>`)
+	reCrowdBox   = regexp.MustCompile(`(?i)crowdsec`)
 	reANSI       = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
 	reAccepted   = regexp.MustCompile(`^Accepted (\S+) for (.*) from (\S+) port \d+(?: ssh2)?(?:: (.*))?$`)
@@ -152,7 +153,7 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 			return mk(&Event{Kind: "net", Service: "crowdsec", IP: ip, Outcome: "fail", Tag: "crowdsec", Text: "CrowdSec zablokował adres na " + m[3] + " za " + m[1]}, "CrowdSec")
 		}
 	}
-	if b.Source == "container" && strings.Contains(s, "/v1/") && (p.noteBouncer(s, ts) || strings.Contains(s, "bouncer")) {
+	if b.Source == "container" && strings.Contains(s, "/v1/") && (p.noteBouncer(s, ts) || strings.Contains(s, "bouncer") || reCrowdBox.MatchString(b.Name+" "+b.Image) && reHTTPLine.MatchString(s)) {
 		return nil, "CrowdSec (odpytywanie przez bouncery)"
 	}
 	body, ident, pid := s, "", ""

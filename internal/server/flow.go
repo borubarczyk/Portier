@@ -149,6 +149,9 @@ func (s *Store) flowProgs(in, peer string, local int, sum flowSum, from int64) (
 		if x.Class == "p2p" || x.Class == "p2ppanel" {
 			torrent = x.Who()
 		}
+		if x.Class == "p2p" && x.IP == peer && x.ID == 0 && len(out) == 0 { // małe torrenty nie mają wiersza w bazie
+			out = append(out, flowProg{Who: x.Who(), Agent: owner, Label: "Torrent", How: "conn", First: x.First, Last: x.until(), Path: "", class: x.Class})
+		}
 	}
 	s.mu.Unlock()
 	if owner == "" {

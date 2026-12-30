@@ -75,11 +75,17 @@ func (s *SourceStat) view(skipped bool) sourceView {
 	switch {
 	case skipped:
 		v.State, v.Why = "skipped", "Pomijane na Twoje życzenie. Agent nie wysyła stąd danych."
+	case s.Lines == 0 && s.Read > 0:
+		v.State, v.Skip = "noip", false
+		v.Why = "Kontener pisze logi, ale w żadnej linii nie ma adresu IP, więc nie wiadomo, kto się łączy. Agent takich linii nie wysyła."
 	case s.Lines == 0:
 		v.State, v.Why = "silent", "Od uruchomienia serwera nie przyszła stąd żadna linia."
 	case s.Events == 0 && s.Dup > 0:
 		v.State, v.Hint, v.Skip = "dup", "", false
 		v.Why = "To żądania WWW do aplikacji. Zwykle te same widać już w logach proxy, np. Nginx Proxy Manager, więc Portier ich nie liczy, żeby nie pokazywać wszystkiego dwa razy."
+	case s.Events == 0 && miss == 0:
+		v.State, v.Skip = "ok", false
+		v.Why = "Źródło jest rozpoznawane. Były w nim dotąd tylko wpisy techniczne, a nie logowania ani blokady, dlatego nie ma zdarzeń."
 	case s.Events == 0:
 		v.State, v.Why = "none", "Czytam to źródło, ale żadna linia nie mówi, kto się łączył ani logował. Zdarzenie powstaje, gdy w linii jest adres IP oraz żądanie WWW albo słowa o udanym lub nieudanym logowaniu."
 		if v.Hint == "" {

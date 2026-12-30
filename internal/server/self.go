@@ -49,6 +49,18 @@ func (s *Store) ownNoise(e *Event) bool {
 	return slices.Contains(noisePaths, p)
 }
 
+// ownLogin: wynik logowania do własnego panelu znamy, bo sami go daliśmy.
+func (s *Store) ownLogin(e *Event) {
+	if e == nil || e.Kind != "login" || e.Outcome != "" || e.Status != 200 || e.Path != "/api/login" || !s.self[e.Target] {
+		return
+	}
+	e.Service, e.Text = "portier", "Poprawne hasło do panelu Portiera, wejście jeszcze niepotwierdzone"
+	var who string
+	if s.db.QueryRow(`SELECT who FROM audit WHERE kind=? AND ip=? AND ts BETWEEN ? AND ? ORDER BY ABS(ts-?) LIMIT 1`, auditIn, e.IP, e.Ts-15000, e.Ts+15000, e.Ts).Scan(&who) == nil {
+		e.Outcome, e.User, e.Text = "ok", who, "Zalogowanie do panelu Portiera na konto "+who
+	}
+}
+
 // noteSelf zapamiętuje nazwę, pod którą odezwał się agent z ważnym tokenem.
 func (s *Store) noteSelf(hosts ...string) {
 	s.mu.Lock()
