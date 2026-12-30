@@ -91,6 +91,8 @@ type Store struct {
 	portMu   sync.Mutex
 	muteMu   sync.RWMutex
 	link     linkState
+	self     map[string]bool // nazwy, pod którymi działa ten Portier
+	unifiLog atomic.Int64    // kiedy przyszedł ostatni log z UniFi
 	topo     atomic.Pointer[unifiMap]
 	mutes    map[string]int64 // sprawa → do kiedy (0 = na stałe)
 	mu       sync.Mutex
@@ -153,6 +155,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		return nil, err
 	}
 	s.loadMutesOrLog()
+	s.loadSelf()
 	s.parser.web = s.marks(webKey)
 	if _, err := db.Exec(`PRAGMA optimize=0x10002`); err != nil { // statystyki dla planisty zapytań
 		return nil, err
@@ -278,6 +281,7 @@ func (s *Store) view(i *IPInfo) IPInfo {
 }
 
 func (s *Store) decorate(e *Event) {
+	e.Self = e.Kind == "web" && e.Tag == "" && e.Status < 400 && s.self[e.Target]
 	if e.Status > 0 && e.Path != "" && (e.Kind == "web" || e.Kind == "login") {
 		e.Code = codeName(e.Status)
 	}
@@ -318,6 +322,7 @@ func (s *Store) Ingest(p *Payload) error {
 	var evs []*Event
 	var alerts []*Alert
 	var results []res
+	cef := false
 	for bi := range p.Batches {
 		b := &p.Batches[bi]
 		k := p.Agent + "|" + b.Name
@@ -331,6 +336,12 @@ func (s *Store) Ingest(p *Payload) error {
 				continue
 			}
 			e, f := s.parser.Parse(p.Agent, b, ln, p.TZ, now)
+			if s.ownNoise(e) {
+				e = nil
+			}
+			if f == "CEF: UniFi Network" {
+				cef = true
+			}
 			r := res{stat: st, format: f, event: e != nil}
 			if f == "" {
 				r.sample = clip(strings.ToValidUTF8(ln.S, "?"), 300)
@@ -368,6 +379,9 @@ func (s *Store) Ingest(p *Payload) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if cef {
+		s.noteUnifiLog(now)
 	}
 	for _, r := range results {
 		r.stat.Lines++
@@ -487,7 +501,7 @@ func (s *Store) judge(e *Event) []*Alert {
 			add(3, "marked|"+k+"|"+day, "Zalogował się adres, który uważasz za groźny", fmt.Sprintf("%s: konto %s, %s na %s. Jeśli to nie Ty, zmień hasło i zakończ sesję.", who, orHost(e.User, "nieznane"), svc, e.Agent))
 		} else if failsBefore >= 5 {
 			add(3, "guess|"+k+"|"+day, "Udane logowanie po serii nieudanych prób", fmt.Sprintf("%s: konto %s, %s na %s. Wcześniej z tego adresu: %s. Jeśli to nie Ty, zmień hasło i zakończ sesję.", who, orHost(e.User, "nieznane"), svc, e.Agent, plural(failsBefore, "nieudana próba", "nieudane próby", "nieudanych prób")))
-		} else if !s.logins[k] && !isPrivate(e.IP) && !labelled {
+		} else if !s.logins[k] && !isPrivate(e.IP) && !labelled && !s.book.Own(e.IP) {
 			add(2, "newlogin|"+k, "Logowanie z nowego miejsca", fmt.Sprintf("%s: konto %s, %s na %s. Jeśli to Ty, oznacz ten adres jako zaufany.", who, orHost(e.User, "nieznane"), svc, e.Agent))
 		}
 		s.logins[k] = true
@@ -509,7 +523,16 @@ func (s *Store) judge(e *Event) []*Alert {
 		add(3, "outbad|"+e.Agent+"|"+e.IP+"|"+day, "Twój serwer łączy się z podejrzanym adresem", fmt.Sprintf("%s na %s połączył się z adresem %s, który wcześniej zachowywał się jak napastnik.", orHost(e.Service, "Program"), e.Agent, who))
 	}
 	if e.Tag == "threat" {
-		add(2, "threat|"+e.IP+"|"+day, "UniFi wykryło zagrożenie", who+": "+e.Text)
+		// Zapora zatrzymuje dziesiątki takich prób dziennie. Budzić warto dopiero wtedy,
+		// gdy coś przeszło, zaczęło się u nas albo ten adres już się gdzieś zalogował.
+		switch {
+		case e.Outcome != "fail":
+			add(2, "threat|"+e.IP+"|"+day, "UniFi wykryło zagrożenie", who+": "+e.Text)
+		case isPrivate(e.IP):
+			add(2, "threat|"+e.IP+"|"+day, "Zapora zatrzymała zagrożenie z Twojej sieci", who+": "+e.Text)
+		case i.LoginOK > 0:
+			add(3, "threat|"+e.IP+"|"+day, "Atakuje adres, który wcześniej się zalogował", who+": "+e.Text)
+		}
 	}
 	if after := verdict(i, manual, e.Ts); after == "attack" && before != "attack" && isPrivate(e.IP) {
 		add(3, "inside|"+e.IP+"|"+day, "Podejrzane zachowanie w Twojej sieci", who+" zachowuje się jak napastnik. Sprawdź to urządzenie.")
@@ -638,7 +661,9 @@ func (s *Store) Alerts() ([]Alert, error) {
 			return nil, err
 		}
 		// adres oznaczony później jako zaufany przestaje alarmować
-		if _, trusted, _ := s.book.Find(a.IP); !trusted || strings.HasPrefix(a.Key, ownAlert) {
+		if _, trusted, _ := s.book.Find(a.IP); strings.HasPrefix(a.Key, "newlogin|") && s.book.Own(a.IP) {
+			continue // własny adres domu poznaliśmy dopiero po alarmie
+		} else if !trusted || strings.HasPrefix(a.Key, ownAlert) {
 			out = append(out, a)
 		}
 	}

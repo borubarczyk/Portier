@@ -38,7 +38,7 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 
 - **Serwer** zbiera zdarzenia, ocenia je i pokazuje panel. Wystarczy jeden.
 - **Agent** działa na każdej maszynie z Linuksem lub Windows, sam znajduje logi i wysyła je do serwera.
-- **UniFi, router, NAS** wysyłają logi przez syslog, bez agenta.
+- **UniFi, router, NAS** wysyłają logi przez syslog, bez agenta. W UniFi wybierz: Settings → CyberSecure → Traffic Logging → Activity Logging (Syslog) → SIEM Server, adres Portiera, port 5514. Bez tego Portier nie wie, co zatrzymuje zapora.
 
 Dane zostają u Ciebie, w katalogu `data`.
 

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,7 +33,8 @@ type NetLive struct {
 	use     map[useKey]*useVal
 	trimmer flowTrim
 	scan    scanWatch
-	socks   map[string]map[int]sockSeen // adres → port UDP → program
+	serves  atomic.Pointer[map[svc]bool] // usługi na maszynach z agentem
+	socks   map[string]map[int]sockSeen  // adres → port UDP → program
 	progs   map[progKey]*progUse
 	local   map[[2]string]int // para adresów → ostatni port po naszej stronie
 }
@@ -62,6 +64,7 @@ func NewNetLive() *NetLive {
 }
 
 func (n *NetLive) Add(agent string, s *NetSample, now time.Time) {
+	s.Flows = n.orient(s.Flows)
 	n.scan.see(s.Flows, now)
 	n.mu.Lock()
 	defer n.mu.Unlock()

@@ -23,7 +23,7 @@ export function popAlerts(list) {
 }
 // Boty pukają bez przerwy, więc ataki mają jedną kartę, która się odświeża.
 export function popAttacks(events) {
-  const bad = events.filter(e => e.verdict === 'attack' && e.ip && (e.outcome === 'fail' || e.sev > 0))
+  const bad = events.filter(e => e.verdict === 'attack' && e.ip && !(e.outcome === 'fail' && ['threat', 'fw_block'].includes(e.tag)) && (e.outcome === 'fail' || e.sev > 0))
   if (!bad.length || !on('attacks')) return
   if (attack && !attack.card.el.isConnected) attack = null
   if (!attack && (Date.now() < quietUntil || document.hidden)) return

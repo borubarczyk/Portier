@@ -139,6 +139,7 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 	}
 	n := 0
 	var seen []Neigh
+	var wan []string
 	topo := &unifiMap{At: time.Now().UnixMilli()}
 	for _, s := range sites.Data {
 		for _, kind := range []string{"clients", "devices"} {
@@ -158,6 +159,9 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 						}
 						topo.Nodes = append(topo.Nodes, n)
 					}
+					if kind == "devices" { // brama podaje tu adres od dostawcy
+						wan = append(wan, c.IP)
+					}
 					if c.IP != "" && c.Name != "" {
 						st.book.SetAuto(c.IP, c.Name)
 						n++
@@ -175,6 +179,9 @@ func (u *unifiClient) round(ctx context.Context, st *Store) (int, error) {
 	}
 	st.seeOrLog(seen, "UniFi", time.Now())
 	st.topo.Store(topo)
+	if err := st.setWAN(wan, time.Now()); err != nil {
+		log.Println("adres łącza:", err)
+	}
 	return n, nil
 }
 
@@ -245,7 +252,7 @@ func (u *Unifi) load() error {
 		}
 	}
 	if u.from == "" {
-		return nil
+		return u.st.setWAN(nil, time.Now())
 	}
 	ctx, stop := context.WithCancel(u.ctx)
 	done := make(chan struct{})

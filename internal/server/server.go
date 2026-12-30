@@ -722,6 +722,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 	s.st.seeOrLog(p.Neigh, p.Agent, time.Now())
 	s.st.portsOrLog(&p, time.Now())
 	s.noteAgent(p.Agent, p.IPs, r)
+	s.noteSelf(r)
 	if s.rollout != nil {
 		if v := s.rollout.offer(&p, time.Now()); v != "" {
 			w.Header().Set("X-Portier-Update", v)
@@ -939,7 +940,15 @@ func (s *Server) stateFor(f *Filter) (map[string]any, error) {
 		sub = append(sub, fmt.Sprintf("%s, w tym %s.", plural(len(ips), "adres w tym okresie", "adresy w tym okresie", "adresów w tym okresie"), plural(unknown, "nieznany", "nieznane", "nieznanych")))
 		sub = append(sub, fmt.Sprintf("Logowania: %s, %s.", plural(okN, "udane", "udane", "udanych"), plural(failN, "nieudane", "nieudane", "nieudanych")))
 	}
-	return map[string]any{"mood": mood, "head": head, "sub": strings.Join(sub, " "), "alerts": alerts, "feed": feed, "points": points,
+	blind := s.blind(time.Now())
+	var stopped, from int
+	if err := s.st.db.QueryRow(`SELECT COUNT(*),COUNT(DISTINCT ip) FROM events WHERE `+w+` AND kind='net' AND outcome='fail' AND tag IN('fw_block','threat')`, wargs...).Scan(&stopped, &from); err != nil {
+		return nil, err
+	}
+	if stopped > 0 {
+		sub = append(sub, fmt.Sprintf("Zapora zatrzymała %s z %s.", plural(stopped, "próbę", "próby", "prób"), plural(from, "adresu", "adresów", "adresów")))
+	}
+	return map[string]any{"blind": blind, "mood": mood, "head": head, "sub": strings.Join(sub, " "), "alerts": alerts, "feed": feed, "points": points,
 		"counts": count, "logins_ok": okN, "logins_fail": failN, "web": web, "home": cfg().point(), "demo": s.demo, "geo": s.st.geo.Ready()}, nil
 }
 

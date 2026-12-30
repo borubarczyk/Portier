@@ -409,6 +409,13 @@ func (p *Parser) parseSSH(agent, pid, msg string, now time.Time) *Event {
 	return nil
 }
 
+var (
+	reCEFBlock  = regexp.MustCompile(`(?i)\b(?:block(?:ed)?|den(?:y|ied)|drop(?:ped)?|reject(?:ed)?)\b`)
+	reCEFThreat = regexp.MustCompile(`\b(?:threat|intrusion|ips|ids)\b`)
+	reCEFVPN    = regexp.MustCompile(`(?i)\bvpn\b.*\b(?:connect|disconnect|login|auth)`)
+	reCEFWho    = regexp.MustCompile(`(?i)^(?:vpn (?:client|user) )?(\S.{0,60}?) (?:has |was )?(?:dis)?connected\b`)
+)
+
 func parseCEF(s string) (*Event, string) {
 	var parts []string
 	var cur strings.Builder
@@ -440,16 +447,48 @@ func parseCEF(s string) (*Event, string) {
 	}
 	name, product := parts[5], parts[2]
 	format := "CEF: " + product
-	ip := usableIP(pick(kv, "src", "unificlientip", "sourcetranslatedaddress", "dst"))
+	src, dst := usableIP(kv["src"]), usableIP(kv["dst"])
+	ip := orHost(src, usableIP(pick(kv, "unificlientip", "sourcetranslatedaddress", "dst")))
 	e := &Event{IP: ip, Kind: "net", Service: strings.ToLower(strings.Fields(product + " cef")[0]),
 		User: pick(kv, "unifiadmin", "suser", "duser"), Text: pick(kv, "msg"), Target: product}
 	if e.Text == "" {
 		e.Text = name
 	}
 	l := strings.ToLower(name + " " + kv["unifisubcategory"] + " " + kv["unificategory"])
+	blocked := reCEFBlock.MatchString(pick(kv, "act", "unifiaction")) || reCEFBlock.MatchString(name)
+	threat := reCEFThreat.MatchString(l)
+	if src != "" && (blocked || threat) { // zapora: kto, dokąd i na jaki port
+		e.Target, e.Method = orHost(dst, product), strings.ToUpper(pick(kv, "proto"))
+		e.Status, _ = strconv.Atoi(pick(kv, "dpt"))
+		if blocked {
+			e.Outcome = "fail"
+		}
+	}
 	switch {
-	case strings.Contains(l, "threat") || strings.Contains(l, "intrusion") || strings.Contains(l, "ips"):
+	case threat:
 		e.Tag = "threat"
+	case blocked && src != "":
+		e.Tag, e.Service = "fw_block", "zapora"
+	case reCEFVPN.MatchString(name):
+		e.Service = "vpn"
+		if e.User == "" {
+			e.User = pick(kv, "unifivpnuser", "unifivpnusername", "unifiusername", "unifiuser", "unificlientalias", "unificlientname", "unificlienthostname", "shost")
+		}
+		if m := reCEFWho.FindStringSubmatch(e.Text); e.User == "" && m != nil {
+			e.User = m[1]
+		}
+		if x := usableIP(e.User); x != "" {
+			e.User = ""
+		}
+		e.IP = orHost(src, usableIP(pick(kv, "unifiremoteip", "unificlientremoteip", "unificlientpublicip", "unificlientwanip", "unificlientip")))
+		switch e.Kind = "login"; {
+		case strings.Contains(strings.ToLower(name), "disconnect"):
+			e.Kind = "logout"
+		case reFailWord.MatchString(name):
+			e.Outcome = "fail"
+		default:
+			e.Outcome = "ok"
+		}
 	case kv["unifiadmin"] != "" && (strings.Contains(l, "access") || strings.Contains(l, "login") || strings.Contains(l, "logged")),
 		reAuthCtx.MatchString(name):
 		e.Kind, e.Outcome = "login", "ok"

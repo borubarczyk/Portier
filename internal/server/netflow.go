@@ -33,6 +33,9 @@ type nfRecord struct {
 	bytes    int64 // od src do dst
 	back     int64 // od dst do src (tylko rekordy dwukierunkowe)
 	dur      time.Duration
+	flags    uint8 // flagi TCP zebrane z całego przepływu
+	first    bool  // router wie, że zaczął src
+	turned   bool  // router wie, że zaczął dst
 }
 
 type nfPending struct {
@@ -59,11 +62,13 @@ type exporter struct {
 	bad      int
 	err      string
 	version  string
+	live     *NetLive // nil w testach
 }
 
 type NetFlowIn struct {
-	mu  sync.Mutex
-	exp map[string]*exporter
+	live *NetLive
+	mu   sync.Mutex
+	exp  map[string]*exporter
 }
 
 func num(b []byte) int64 {
@@ -113,9 +118,16 @@ func ipfixRecord(v []netflow.DataField) (r nfRecord, ok bool) {
 	}
 	r.sp, r.dp, r.proto = uint16(num(m[7])), uint16(num(m[11])), uint8(num(m[4]))
 	if m[231] != nil || m[232] != nil {
-		r.bytes, r.back = num(m[231]), num(m[232])
+		r.bytes, r.back, r.first = num(m[231]), num(m[232]), m[231] != nil && m[232] != nil
 	} else {
 		r.bytes = num(first(1, 85, 23))
+	}
+	r.flags = uint8(num(m[6]))
+	switch num(m[239]) { // biflowDirection
+	case 1:
+		r.first = true
+	case 2:
+		r.first, r.turned = false, true
 	}
 	switch {
 	case m[152] != nil && m[153] != nil:
@@ -162,7 +174,7 @@ func (e *exporter) decode(b []byte) (out []nfRecord, err error) {
 			return netip.AddrFrom4([4]byte{byte(x >> 24), byte(x >> 16), byte(x >> 8), byte(x)})
 		}
 		for _, r := range p.Records {
-			out = append(out, nfRecord{src: v4(r.SrcAddr), dst: v4(r.DstAddr), sp: r.SrcPort, dp: r.DstPort, proto: r.Proto, bytes: int64(r.DOctets), dur: time.Duration(int32(r.Last-r.First)) * time.Millisecond})
+			out = append(out, nfRecord{src: v4(r.SrcAddr), dst: v4(r.DstAddr), sp: r.SrcPort, dp: r.DstPort, proto: r.Proto, flags: r.TCPFlags, bytes: int64(r.DOctets), dur: time.Duration(int32(r.Last-r.First)) * time.Millisecond})
 		}
 		return out, nil
 	}
@@ -197,6 +209,25 @@ func (e *exporter) decode(b []byte) (out []nfRecord, err error) {
 	return out, err
 }
 
+// fromServer: czy przepływ idzie od serwera do klienta i czy to pewne.
+func (e *exporter) fromServer(r nfRecord) (yes, sure bool) {
+	switch {
+	case r.turned:
+		return true, true
+	case r.first || r.back > 0:
+		return false, true
+	case r.proto == 6 && r.flags&0x12 == 0x02: // SYN bez ACK: ktoś zaczął i nie dostał odpowiedzi
+		return false, true
+	}
+	if e.live != nil && r.proto == 6 {
+		s, d := e.live.isServer(r.src.String(), int(r.sp)), e.live.isServer(r.dst.String(), int(r.dp))
+		if s != d {
+			return s, true
+		}
+	}
+	return r.sp < r.dp || r.sp == r.dp && r.dst.Less(r.src), false
+}
+
 func (e *exporter) add(r nfRecord, now time.Time) {
 	if r.src.IsMulticast() || r.dst.IsMulticast() {
 		return
@@ -218,11 +249,12 @@ func (e *exporter) add(r nfRecord, now time.Time) {
 	mul := max(1, e.sampling)
 	r.bytes, r.back = r.bytes*mul, r.back*mul
 	cli, srv, port, toSrv, toCli := r.src, r.dst, r.dp, r.bytes, r.back
-	if r.back == 0 && (r.sp < r.dp || (r.sp == r.dp && r.dst.Less(r.src))) {
+	fromSrv, sure := e.fromServer(r)
+	if fromSrv {
 		cli, srv, port, toSrv, toCli = r.dst, r.src, r.sp, r.back, r.bytes
 	}
 	p := nfPending{ticks: int64(max(nfTick, min(r.dur, nfMaxSpan)) / nfTick)}
-	p.f = NetFlow{In: cli.String(), Out: srv.String(), Port: int(port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[r.proto]}
+	p.f = NetFlow{In: cli.String(), Out: srv.String(), Port: int(port), Proto: map[uint8]string{6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMP"}[r.proto], Sure: sure}
 	p.down, p.up = toCli, toSrv
 	p.f.Local = int(r.sp) + int(r.dp) - int(port)
 	if privateAddr(srv) && !privateAddr(cli) {
@@ -253,6 +285,7 @@ func (e *exporter) tick() *NetSample {
 			f := p.f
 			sum[k] = &f
 		}
+		sum[k].Sure = sum[k].Sure || p.f.Sure
 		sum[k].Down += d
 		sum[k].Up += u
 		if !isPrivate(p.f.Out) {
@@ -278,7 +311,7 @@ func (n *NetFlowIn) packet(ip string, b []byte, now time.Time) {
 		if len(n.exp) >= 20 {
 			return
 		}
-		e = &exporter{ip: ip, tpl: netflow.CreateTemplateSystem(), seen: map[nfSeenKey]time.Time{}}
+		e = &exporter{ip: ip, live: n.live, tpl: netflow.CreateTemplateSystem(), seen: map[nfSeenKey]time.Time{}}
 		n.exp[ip] = e
 	}
 	rec, err := e.decode(b)
@@ -337,7 +370,7 @@ func listenNetFlow(ctx context.Context, listen string, st *Store) error {
 	if u, ok := pc.(*net.UDPConn); ok {
 		_ = u.SetReadBuffer(4 << 20)
 	}
-	n := &NetFlowIn{exp: map[string]*exporter{}}
+	n := &NetFlowIn{live: st.net, exp: map[string]*exporter{}}
 	go func() { <-ctx.Done(); pc.Close() }()
 	go func() {
 		buf := make([]byte, 65536)

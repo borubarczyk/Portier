@@ -22,10 +22,11 @@ type startStep struct {
 	Link  string `json:"link"` // dokąd prowadzi
 	Skip  bool   `json:"skip"` // nie każdy tego używa, więc można pominąć
 	check func(*Server) (bool, string)
+	show  func(*Server) bool // nil = zawsze
 }
 
 var startSteps = []startStep{
-	{"agent", "Agent działa", "Bez agenta nie widać logowań, stron ani połączeń.", "Dodaj maszynę", "ustawienia/maszyny", false, func(s *Server) (bool, string) {
+	{ID: "agent", Name: "Agent działa", Why: "Bez agenta nie widać logowań, stron ani połączeń.", Act: "Dodaj maszynę", Link: "ustawienia/maszyny", Skip: false, check: func(s *Server) (bool, string) {
 		_, l := s.st.Sources()
 		n := 0
 		for _, a := range l {
@@ -35,7 +36,7 @@ var startSteps = []startStep{
 		}
 		return n > 0, plural(n, "maszyna wysyła dane", "maszyny wysyłają dane", "maszyn wysyła dane")
 	}},
-	{"siec", "Własna sieć opisana", "Portier odróżni domowników od obcych i nie będzie alarmował o swoich.", "Opisz sieć", "ustawienia/adresy", false, func(s *Server) (bool, string) {
+	{ID: "siec", Name: "Własna sieć opisana", Why: "Portier odróżni domowników od obcych i nie będzie alarmował o swoich.", Act: "Opisz sieć", Link: "ustawienia/adresy", Skip: false, check: func(s *Server) (bool, string) {
 		for _, a := range s.book.All() {
 			if p, err := parsePrefix(a.IP); err == nil && !p.IsSingleIP() && privateAddr(p.Addr()) {
 				return true, strings.Trim(a.Name+", "+a.IP, ", ")
@@ -43,14 +44,22 @@ var startSteps = []startStep{
 		}
 		return false, ""
 	}},
-	{"unifi", "UniFi podłączone", "Nazwy urządzeń i powiadomienia o nowych.", "Podłącz UniFi", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{ID: "unifi", Name: "UniFi podłączone", Why: "Nazwy urządzeń i powiadomienia o nowych.", Act: "Podłącz UniFi", Link: "ustawienia/integracje", Skip: true, check: func(s *Server) (bool, string) {
 		if s.unifi == nil {
 			return false, ""
 		}
 		i := s.unifi.Info()
 		return i["ok"].(bool), i["state"].(string)
 	}},
-	{"adguard", "AdGuard lub Pi-hole podłączony", "Nazwy stron zamiast adresów i kto o co pytał.", "Podłącz", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{ID: "unifilog", Name: "Logi z UniFi (SIEM)", Why: "Co zatrzymuje zapora, wykryte zagrożenia i VPN. Sam klucz API tego nie daje.", Act: "Jak włączyć", Link: "ustawienia/integracje", Skip: true, check: func(s *Server) (bool, string) {
+		if x := s.blind(time.Now()); x != "" {
+			return false, x
+		}
+		return s.st.unifiLog.Load() > 0, ""
+	}, show: func(s *Server) bool {
+		return s.unifi != nil && s.unifi.Info()["ok"] == true || s.st.unifiLog.Load() > 0
+	}},
+	{ID: "adguard", Name: "AdGuard lub Pi-hole podłączony", Why: "Nazwy stron zamiast adresów i kto o co pytał.", Act: "Podłącz", Link: "ustawienia/integracje", Skip: true, check: func(s *Server) (bool, string) {
 		if s.adguards == nil {
 			return false, ""
 		}
@@ -62,7 +71,7 @@ var startSteps = []startStep{
 		}
 		return false, state
 	}},
-	{"ntfy", "Alarmy na telefon", "Powiadomienie, gdy trzeba zareagować: ntfy, e-mail, Teams, Slack i inne.", "Podłącz powiadomienia", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{ID: "ntfy", Name: "Alarmy na telefon", Why: "Powiadomienie, gdy trzeba zareagować: ntfy, e-mail, Teams, Slack i inne.", Act: "Podłącz powiadomienia", Link: "ustawienia/integracje", Skip: true, check: func(s *Server) (bool, string) {
 		if s.chans != nil && len(s.chans.list()) > 0 {
 			return true, ""
 		}
@@ -72,14 +81,14 @@ var startSteps = []startStep{
 		_, from := s.ntfy.config()
 		return from != "", ""
 	}},
-	{"crowdsec", "CrowdSec podłączony", "Blokowanie adresu jednym kliknięciem.", "Podłącz CrowdSec", "ustawienia/integracje", true, func(s *Server) (bool, string) {
+	{ID: "crowdsec", Name: "CrowdSec podłączony", Why: "Blokowanie adresu jednym kliknięciem.", Act: "Podłącz CrowdSec", Link: "ustawienia/integracje", Skip: true, check: func(s *Server) (bool, string) {
 		return s.cs != nil && s.cs.client() != nil, ""
 	}},
-	{"https", "Panel tylko przez HTTPS", "Hasło i sesja nie idą przez sieć otwartym tekstem.", "Ustaw HTTPS", "ustawienia/bezpieczenstwo", true, func(s *Server) (bool, string) {
+	{ID: "https", Name: "Panel tylko przez HTTPS", Why: "Hasło i sesja nie idą przez sieć otwartym tekstem.", Act: "Ustaw HTTPS", Link: "ustawienia/bezpieczenstwo", Skip: true, check: func(s *Server) (bool, string) {
 		c := s.auth.sec.get()
 		return c.HTTPS, c.URL
 	}},
-	{"kopia", "Kopia zapasowa", "Codzienna kopia ustawień robi się sama.", "Zobacz kopie", "ustawienia/dane", false, func(s *Server) (bool, string) {
+	{ID: "kopia", Name: "Kopia zapasowa", Why: "Codzienna kopia ustawień robi się sama.", Act: "Zobacz kopie", Link: "ustawienia/dane", Skip: false, check: func(s *Server) (bool, string) {
 		l, _ := os.ReadDir(backupDir())
 		for _, e := range l {
 			if i, err := e.Info(); err == nil && reBackup.MatchString(e.Name()) && time.Since(i.ModTime()) < 49*time.Hour {
@@ -114,6 +123,9 @@ func (s *Server) startView() any {
 	}
 	st, out, left := s.startState(), []view{}, 0
 	for _, x := range startSteps {
+		if x.show != nil && !x.show(s) {
+			continue
+		}
 		v := view{startStep: x, Skipped: slices.Contains(st.Skip, x.ID)}
 		if v.Done, v.State = x.check(s); !v.Done && !v.Skipped {
 			left++
