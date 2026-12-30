@@ -40,6 +40,7 @@ type Agent struct {
 type source struct {
 	kind, name, image, path string
 	want                    *regexp.Regexp // wysyłaj tylko takie linie
+	rank                    int            // jak pewne jest, że to ten program pisze plik
 }
 
 type tail struct {
@@ -248,7 +249,10 @@ func (a *Agent) save() {
 }
 
 func (a *Agent) add(s source) {
-	if _, ok := a.tails[s.path]; ok {
+	if t, ok := a.tails[s.path]; ok {
+		if s.rank > t.src.rank && !a.off[s.name] { // znalazł się właściwy autor pliku
+			t.src.name, t.src.image, t.src.rank = s.name, s.image, s.rank
+		}
 		return
 	}
 	if a.skip != nil && (a.skip.MatchString(s.name) || a.skip.MatchString(s.path)) {
@@ -269,6 +273,9 @@ func (a *Agent) add(s source) {
 	for _, t := range a.tails { // ten sam plik widoczny dwiema ścieżkami
 		if o, err := t.f.Stat(); err == nil && os.SameFile(o, st) {
 			f.Close()
+			if s.rank > t.src.rank && !a.off[s.name] {
+				t.src.name, t.src.image, t.src.rank = s.name, s.image, s.rank
+			}
 			return
 		}
 	}
@@ -310,10 +317,25 @@ func (a *Agent) glob(kind, name, pat string) {
 	}
 }
 
+var reWebServer = regexp.MustCompile(`(?i)nginx|\bnpm\b|traefik|caddy|httpd|apache|haproxy|swag|envoy`)
+
+// writerRank: plik pisze raczej serwer WWW niż program, który go tylko czyta.
+func writerRank(name string, rw bool) int {
+	n := 1
+	if rw {
+		n++
+	}
+	if reWebServer.MatchString(name) {
+		n += 2
+	}
+	return n
+}
+
 func (a *Agent) discoverDocker() {
 	dir := a.root + proto.Env("PORTIER_DOCKER", "/var/lib/docker")
 	cfgs, _ := filepath.Glob(dir + "/containers/*/config.v2.json")
 	a.published = nil
+	var files []source
 	for _, c := range cfgs {
 		b, err := os.ReadFile(c)
 		if err != nil {
@@ -324,8 +346,11 @@ func (a *Agent) discoverDocker() {
 			Name   string
 			State  struct{ Running bool }
 			Config struct{ Image string }
-			Mounts map[string]struct{ Source string } `json:"MountPoints"`
-			Net    struct{ Ports dockerPorts }        `json:"NetworkSettings"`
+			Mounts map[string]struct {
+				Source string
+				RW     bool
+			} `json:"MountPoints"`
+			Net struct{ Ports dockerPorts } `json:"NetworkSettings"`
 		}
 		if json.Unmarshal(b, &d) != nil {
 			continue
@@ -346,11 +371,21 @@ func (a *Agent) discoverDocker() {
 			for _, sub := range []string{"/*access*.log", "/logs/*access*.log", "/log/*access*.log", "/nginx/*access*.log", "/log/nginx/*access*.log", "/nextcloud.log", "/data/nextcloud.log"} {
 				ms, _ := filepath.Glob(a.root + m.Source + sub)
 				for _, p := range ms {
-					a.add(source{kind: "file", name: "Logi " + name, path: p})
+					files = append(files, source{kind: "file", name: "Logi " + name, image: d.Config.Image, path: p, rank: writerRank(name+" "+d.Config.Image, m.RW)})
 				}
 			}
 			a.qbittorrent("Panel "+name, a.root+m.Source, "/qBittorrent/logs", "/qBittorrent/data/logs", "/data/qBittorrent/logs")
 		}
+	}
+	// te same logi montuje kilka kontenerów, np. proxy i program do statystyk
+	sort.SliceStable(files, func(i, j int) bool {
+		if files[i].rank != files[j].rank {
+			return files[i].rank > files[j].rank
+		}
+		return files[i].name < files[j].name
+	})
+	for _, f := range files {
+		a.add(f)
 	}
 }
 

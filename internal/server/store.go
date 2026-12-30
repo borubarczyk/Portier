@@ -63,6 +63,7 @@ type Alert struct {
 }
 
 type SourceStat struct {
+	Had      bool   `json:"had"`  // w bazie są zdarzenia z tego źródła
 	Read     int64  `json:"read"` // linie bez adresu IP, których agent nie wysłał
 	Agent    string `json:"agent"`
 	Name     string `json:"name"`
@@ -91,36 +92,38 @@ type AgentStat struct {
 }
 
 type Store struct {
-	skipMu   sync.Mutex
-	busy     atomic.Bool // trwa porządkowanie bazy
-	devMu    sync.Mutex
-	portMu   sync.Mutex
-	muteMu   sync.RWMutex
-	link     linkState
-	self     map[string]bool // nazwy, pod którymi działa ten Portier
-	unifiLog atomic.Int64    // kiedy przyszedł ostatni log z UniFi
-	topo     atomic.Pointer[unifiMap]
-	mutes    map[string]int64 // sprawa → do kiedy (0 = na stałe)
-	mu       sync.Mutex
-	db       *sql.DB
-	book     *Book
-	geo      *GeoDB
-	parser   *Parser
-	ips      map[string]*IPInfo
-	sources  map[string]*SourceStat
-	agents   map[string]*AgentStat
-	conns    map[string]map[string]*ConnRow // agent → klucz → połączenie, także niedawno zakończone
-	connQ    []*ConnRow                     // zastąpione nowszymi, czekają na zapis
-	agentIPs map[string]map[string]bool
-	metered  map[string]bool  // agent sam mierzy ruch
-	seen     map[string]int64 // ostatnie zgłoszenie połączenia
-	logins   map[string]bool  // ip|konto, z których już się logowano
-	onLive   func([]*Event, []*Alert)
-	started  time.Time
-	net      *NetLive
-	p2p      map[p2pKey]*p2pHour // połączenia torrentów, zbiorczo
-	p2pTop   int64               // ostatni wiersz połączeń sprzed uruchomienia
-	lists    *Threats            // nil w testach
+	skipMu    sync.Mutex
+	busy      atomic.Bool // trwa porządkowanie bazy
+	devMu     sync.Mutex
+	portMu    sync.Mutex
+	muteMu    sync.RWMutex
+	link      linkState
+	self      map[string]bool // nazwy, pod którymi działa ten Portier
+	unifiLog  atomic.Int64    // kiedy przyszedł ostatni log z UniFi
+	topo      atomic.Pointer[unifiMap]
+	mutes     map[string]int64 // sprawa → do kiedy (0 = na stałe)
+	mu        sync.Mutex
+	db        *sql.DB
+	book      *Book
+	geo       *GeoDB
+	parser    *Parser
+	ips       map[string]*IPInfo
+	sources   map[string]*SourceStat
+	agents    map[string]*AgentStat
+	conns     map[string]map[string]*ConnRow // agent → klucz → połączenie, także niedawno zakończone
+	connQ     []*ConnRow                     // zastąpione nowszymi, czekają na zapis
+	agentIPs  map[string]map[string]bool
+	metered   map[string]bool  // agent sam mierzy ruch
+	seen      map[string]int64 // ostatnie zgłoszenie połączenia
+	logins    map[string]bool  // ip|konto, z których już się logowano
+	onLive    func([]*Event, []*Alert)
+	started   time.Time
+	net       *NetLive
+	p2p       map[p2pKey]*p2pHour // połączenia torrentów, zbiorczo
+	hadEvents map[string]bool     // „maszyna|źródło” ze zdarzeniami w bazie
+	proxies   map[string]*proxySeen
+	p2pTop    int64    // ostatni wiersz połączeń sprzed uruchomienia
+	lists     *Threats // nil w testach
 }
 
 const schema = `
@@ -188,6 +191,12 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.fixUsers(); err != nil {
+		return nil, err
+	}
+	if err := s.loadHad(); err != nil {
 		return nil, err
 	}
 	lr, err := db.Query(`SELECT DISTINCT ip,user FROM events WHERE kind='login' AND outcome='ok'`)
@@ -350,6 +359,9 @@ func (s *Store) Ingest(p *Payload) error {
 				continue
 			}
 			e, f := s.parser.Parse(p.Agent, b, ln, p.TZ, now)
+			if s.viaProxy(p.Agent, b, e) {
+				e, f = nil, webDup
+			}
 			s.ownLogin(e)
 			if s.ownNoise(e) {
 				e = nil
@@ -425,6 +437,7 @@ func (s *Store) Ingest(p *Payload) error {
 			r.stat.note(r.sample, now.UnixMilli())
 		}
 		if r.event {
+			s.hadEvents[r.stat.Agent+"|"+r.stat.Name] = true
 			r.stat.Events++
 		}
 	}

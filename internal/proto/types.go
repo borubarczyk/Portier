@@ -74,6 +74,7 @@ type Payload struct {
 
 // Event to jedno rozpoznane zdarzenie dostępu.
 type Event struct {
+	Via     string `json:"-"`              // dokąd proxy przekazało żądanie
 	Self    bool   `json:"self,omitempty"` // zwykły ruch do panelu Portiera
 	ID      int64  `json:"id"`
 	Ts      int64  `json:"ts"`

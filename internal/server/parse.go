@@ -47,7 +47,8 @@ var (
 	reCEFKey     = regexp.MustCompile(`(?:^| )([A-Za-z][\w.]*)=`)
 	reIPAny      = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}`)
 	reIPKey      = regexp.MustCompile(`(?i)(?:x-forwarded-for|remote[_ ]?(?:addr|ip|host)|client[_ ]?(?:ip|addr|host)?|src(?:[_ ]?ip)?|source|from|rhost|ip[_ ]?address|\bip|addr(?:ess)?)["']?\s*[:=]?\s*["'\[(]*((?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7})`)
-	reUserKey    = regexp.MustCompile(`(?i)\b(?:user ?name|preferred_username|suser|duser|user|login|account|email)["']?(?:\s*[:=]\s*|\s+)["']?([^\s"',;\]()]+)`)
+	reUserEq     = regexp.MustCompile(`(?i)\b(?:user ?name|preferred_username|uname|suser|duser|user|login|account|email)["']?(?:=|\s*:\s*|\s=\s)["']?([^\s"',;\]()=]+)`)
+	reUserKey    = regexp.MustCompile(`(?i)\b(?:user ?name|preferred_username|suser|duser|user|login|account|email)["']?\s+["']?([^\s"',;\]()=]+)(?:[\s"',;\]()]|$)`)
 	reFailColon  = regexp.MustCompile(`(?i)login failed: '?([^\s'"(]+)'?`)
 	reAuthCtx    = regexp.MustCompile(`(?i)log[- _]?in|logon|logged[- ]in|authent|\bauth\b|password|credential|sign[- _]?in|access denied|unauthori[sz]ed|zalogowa`)
 	reFailWord   = regexp.MustCompile(`(?i)fail|invalid|denied|incorrect|bad password|unauthori[sz]ed|reject|wrong|login_error|nieudan|not allowed|locked`)
@@ -200,6 +201,12 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 			body = body[:i] + kvString(flat)
 		}
 	}
+	if e := logfmtAccess(body); e != nil {
+		if b.Source == "container" && p.skipContainerWeb(agent, b, e) {
+			return nil, webDup
+		}
+		return mk(e, "Dostęp WWW (logfmt)")
+	}
 	if e := parseGeneric(body, serviceName(b, base)); e != nil {
 		return mk(e, "Rozpoznane automatycznie")
 	}
@@ -256,7 +263,7 @@ func parseAccess(s string) (*Event, bool) {
 			return nil, false
 		}
 		st, _ := strconv.Atoi(m[3])
-		return &Event{Ts: t.UnixMilli(), Kind: "web", IP: ip, Method: m[4], Target: m[6], Path: m[7], Status: st, UA: m[11]}, true
+		return &Event{Ts: t.UnixMilli(), Kind: "web", IP: ip, Method: m[4], Target: m[6], Path: m[7], Status: st, UA: m[11], Via: m[10]}, true
 	}
 	if m := reCombined.FindStringSubmatch(s); m != nil {
 		ip := cleanIP(m[2])
@@ -335,6 +342,18 @@ func jsonAccess(m map[string]string) *Event {
 		}
 	}
 	return e
+}
+
+// logfmtAccess czyta żądania zapisane jako klucz=wartość, np. z Grafany.
+func logfmtAccess(s string) *Event {
+	if !strings.Contains(s, "status=") || !strings.Contains(s, "method=") || !strings.Contains(s, "path=") {
+		return nil
+	}
+	m := map[string]string{}
+	for _, x := range reKV.FindAllStringSubmatch(s, -1) {
+		m[strings.ToLower(x[1])] = strings.Trim(x[2], `"`)
+	}
+	return jsonAccess(m)
 }
 
 func kvString(m map[string]string) string {
@@ -464,6 +483,7 @@ func parseCEF(s string) (*Event, string) {
 		if blocked {
 			e.Outcome = "fail"
 		}
+		e.UA = pick(kv, "unifipolicyname", "unififirewallpolicy") // nazwa reguły albo listy
 	}
 	switch {
 	case threat:
@@ -558,11 +578,12 @@ func parseGeneric(s, service string) *Event {
 	if fail {
 		e.Outcome = "fail"
 	}
-	if m := reFailColon.FindStringSubmatch(s); m != nil {
+	if m := reFailColon.FindStringSubmatch(s); m != nil && !strings.ContainsAny(m[1], ":=") {
 		e.User = m[1]
 		return e
 	}
-	for _, m := range reUserKey.FindAllStringSubmatch(s, -1) {
+	// „login user=ola”: zapis klucz=wartość jest pewniejszy niż dwa słowa obok siebie
+	for _, m := range append(reUserEq.FindAllStringSubmatch(s, -1), reUserKey.FindAllStringSubmatch(s, -1)...) {
 		switch u := strings.TrimRight(m[1], ".:"); strings.ToLower(u) {
 		case "", "-", "--", "null", "none", "from", "failed", "failure", "success", "successful", "successfully", "not", "is", "or", "and", "for", "attempt", "has", "was", "with", "error", "name", "id", "denied", "true", "false", "in", "logged", "authentication", "password", "to", "by":
 		default:
@@ -600,6 +621,9 @@ var winReason = map[string]string{
 	"0xc0000064": "no_user", "0xc000006a": "bad_password", "0xc0000234": "locked",
 	"0xc0000072": "disabled", "0xc0000071": "expired",
 }
+
+// Rodzaj logowania z pola LogonType.
+var winLogon = map[string]string{"2": "konsola", "3": "sieć", "4": "zadanie", "5": "usługa", "7": "odblokowanie", "8": "sieć", "9": "inne konto", "10": "pulpit zdalny", "11": "konsola"}
 
 func (p *Parser) parseWindows(agent, s string) (*Event, string) {
 	var w winEvent
@@ -651,9 +675,7 @@ func (p *Parser) parseWindows(agent, s string) (*Event, string) {
 		}
 		return e, "Windows: RDP"
 	case id == 4625:
-		if e.IP = usableIP(d["IpAddress"]); e.IP == "" {
-			return nil, "Windows: logowania"
-		}
+		e.IP = usableIP(d["IpAddress"])
 		e.Outcome, e.User = "fail", d["TargetUserName"]
 		if dom := d["TargetDomainName"]; dom != "" && dom != "-" && e.User != "" {
 			e.User = dom + `\` + e.User
@@ -661,6 +683,21 @@ func (p *Parser) parseWindows(agent, s string) (*Event, string) {
 		e.Service = "windows"
 		if d["LogonType"] == "10" {
 			e.Service = "rdp"
+		}
+		val := func(k string) string {
+			if x := strings.TrimSpace(d[k]); x != "-" {
+				return x
+			}
+			return ""
+		}
+		if e.IP == "" { // próba na samej maszynie albo Windows nie podał skąd
+			e.Method, e.UA = orHost(winLogon[d["LogonType"]], "inny"), val("ProcessName")
+			if d["LogonType"] != "10" {
+				e.Service = "windows-local"
+			}
+			if ws := val("WorkstationName"); ws != "" {
+				e.Target = ws
+			}
 		}
 		if e.Tag = winReason[strings.ToLower(d["SubStatus"])]; e.Tag == "" {
 			e.Tag = winReason[strings.ToLower(d["Status"])]

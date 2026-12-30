@@ -45,8 +45,9 @@ var sourceHints = []struct {
 	text string
 	skip bool // logi czysto techniczne, można pominąć
 }{
-	{regexp.MustCompile(`(?i)adguard`), "To techniczne logi AdGuarda, bez zapytań DNS. Zapytania Portier pobiera przez API: podłącz AdGuard w Ustawieniach, w sekcji Integracje.", true},
-	{regexp.MustCompile(`(?i)cadvisor|prometheus|exporter|grafana|loki|promtail|telegraf|watchtower|portainer.agent|uptime|speedtest`), "Narzędzie do monitorowania. Jego logi opisują własną pracę, a nie to, kto się łączy.", true},
+	{regexp.MustCompile(`(?i)adguard`), "Stąd Portier bierze logowania do panelu AdGuarda. Zapytania DNS pobiera osobno, przez API: podłącz AdGuard w Ustawieniach, w sekcji Integracje.", false},
+	{regexp.MustCompile(`(?i)grafana`), "Stąd Portier bierze logowania do Grafany. Reszta wpisów opisuje jej własną pracę.", false},
+	{regexp.MustCompile(`(?i)cadvisor|prometheus|exporter|loki|promtail|telegraf|watchtower|portainer.agent|uptime|speedtest`), "Narzędzie do monitorowania. Jego logi opisują własną pracę, a nie to, kto się łączy.", true},
 	{regexp.MustCompile(`(?i)crowdsec`), "Portier czyta stąd blokady (decyzje „ban”). Pozostałe wpisy to wewnętrzne odpytywanie przez bouncery i są pomijane.", false},
 	{regexp.MustCompile(`(?i)socket-proxy|haproxy`), "Pośrednik HAProxy. Portier czyta stąd, kto i o co pytał.", false},
 	{regexp.MustCompile(`(?i)keycloak$|keycloak[^-]*$`), "Keycloak zapisuje nieudane logowania jako ostrzeżenia. Udane domyślnie pomija: włączysz je w Keycloak ustawieniem KC_SPI_EVENTS_LISTENER_JBOSS_LOGGING_SUCCESS_LEVEL=info.", false},
@@ -61,6 +62,16 @@ type sourceView struct {
 	Hint  string `json:"hint"`
 	Skip  bool   `json:"can_skip"`
 	Web   bool   `json:"web"` // włączone czytanie żądań WWW z aplikacji
+}
+
+// security: źródła, w których cisza to dobra wiadomość. Nigdy nie radzimy ich pomijać.
+func (s *SourceStat) security() bool {
+	for _, p := range []string{"Windows: ", "Logowania systemowe", "Syslog z "} {
+		if strings.HasPrefix(s.Name, p) {
+			return true
+		}
+	}
+	return reCrowdBox.MatchString(s.Name)
 }
 
 func (s *SourceStat) view(skipped bool) sourceView {
@@ -101,6 +112,15 @@ func (s *SourceStat) view(skipped bool) sourceView {
 		v.State, v.Why = "partial", "Część linii to zdarzenia, a reszta nie dotyczy dostępu. To normalne, gdy aplikacja miesza różne wpisy w jednym logu."
 	default:
 		v.State, v.Why = "ok", "Źródło działa i jest rozpoznawane."
+	}
+	if s.security() || s.Had {
+		v.Skip = false
+		if !skipped && s.Events == 0 && s.Dup == 0 && v.State != "noip" {
+			v.State, v.Why = "ok", "Działa, na razie nic się nie wydarzyło."
+			if s.Had {
+				v.Why = "Działa. Od restartu serwera nic się nie wydarzyło, ale starsze zdarzenia z tego źródła są w historii."
+			}
+		}
 	}
 	return v
 }
@@ -170,6 +190,11 @@ func (s *Store) sourceViews() ([]sourceView, []AgentStat) {
 	src, agents := s.Sources()
 	skip, web := s.skipped(), s.marks(webKey)
 	out := []sourceView{}
+	s.mu.Lock()
+	for i := range src {
+		src[i].Had = s.hadEvents[src[i].Agent+"|"+src[i].Name]
+	}
+	s.mu.Unlock()
 	for i := range src {
 		k := src[i].Agent + "|" + src[i].Name
 		v := src[i].view(skip[k])

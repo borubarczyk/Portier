@@ -114,6 +114,8 @@ func explain(e *Event) []string {
 	}
 	if e.Kind == "login" {
 		switch {
+		case e.Service == "windows-local":
+			add("Windows odrzucił logowanie, które zaczęło się na tej samej maszynie albo bez podanego adresu. Tak wyglądają pomyłki przy klawiaturze, usługi i zadania ze starym hasłem, ale też próba przejęcia wyższych uprawnień.")
 		case e.Outcome == "fail":
 			if e.Service == "vnc" {
 				add("Program VNC odrzucił hasło lub konto. Samo połączenie bez podania hasła nie jest liczone jako logowanie.")
