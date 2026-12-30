@@ -64,6 +64,8 @@ type Payload struct {
 	UpdateBack bool              `json:"update_back,omitempty"` // nowa wersja nie działała i wróciła poprzednia
 	Ports      []Listen          `json:"ports,omitempty"`
 	HasPorts   bool              `json:"has_ports,omitempty"`
+	Offers     []string          `json:"offers,omitempty"` // źródła, które czekają na zgodę
+	Boxes      map[string]string `json:"boxes,omitempty"`  // adres w sieci Dockera → kontener
 	Quiet      []Quiet           `json:"quiet,omitempty"`
 	Socks      []Sock            `json:"socks,omitempty"`
 	Paths      map[string]string `json:"paths,omitempty"` // program albo „kontener|program” → plik na dysku
@@ -75,6 +77,7 @@ type Payload struct {
 // Event to jedno rozpoznane zdarzenie dostępu.
 type Event struct {
 	Via     string `json:"-"`              // dokąd proxy przekazało żądanie
+	Held    bool   `json:"-"`              // adres należy do proxy, prawdziwego jeszcze szukamy
 	Self    bool   `json:"self,omitempty"` // zwykły ruch do panelu Portiera
 	ID      int64  `json:"id"`
 	Ts      int64  `json:"ts"`

@@ -9,10 +9,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"portier/internal/proto"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,7 +33,13 @@ type Agent struct {
 	skip             *regexp.Regexp
 	http             *http.Client
 	containers       map[string]string // id → nazwa
-	quiet            map[string]int    // źródło → linie bez adresu IP
+	boxes            map[string]string // adres w sieci Dockera → kontener
+	dockerNets       []netip.Prefix
+	read             map[string]bool // źródła, na których czytanie trzeba zgody w panelu
+	nexterm          []nextermDB
+	nextermAt        time.Time
+	nextermErr       string
+	quiet            map[string]int // źródło → linie bez adresu IP
 	published        []published
 	off              map[string]bool // źródła wyłączone w panelu
 	offer            string          // wersja, którą proponuje serwer
@@ -55,7 +63,7 @@ func runAgent() error {
 	host, _ := os.Hostname()
 	a := &Agent{name: proto.Env("PORTIER_NAME", host), url: strings.TrimRight(proto.Env("PORTIER_URL", ""), "/"), token: proto.Env("PORTIER_TOKEN", ""),
 		root: strings.TrimRight(proto.Env("PORTIER_ROOT", ""), "/"), stateFile: proto.Env("PORTIER_STATE", defaultState()),
-		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, quiet: map[string]int{}, off: map[string]bool{},
+		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, quiet: map[string]int{}, read: map[string]bool{}, off: map[string]bool{},
 		http: &http.Client{Timeout: 30 * time.Second}}
 	if a.url == "" || a.token == "" {
 		return errors.New("ustaw PORTIER_URL i PORTIER_TOKEN")
@@ -91,6 +99,7 @@ func runAgent() error {
 		p := &proto.Payload{Agent: a.name, OS: osName, TZ: tz, IPs: localIPs(), Version: proto.Version}
 		up.fill(p)
 		more := a.collect(p)
+		commitSessions := a.sessions(p, time.Now())
 		sysBatches, commitSys, sysMore := sys.logs()
 		p.Batches = append(p.Batches, sysBatches...)
 		if time.Since(lastConn) >= 3*time.Second {
@@ -113,6 +122,15 @@ func runAgent() error {
 			for n, k := range a.quiet {
 				p.Quiet = append(p.Quiet, proto.Quiet{Name: n, N: k})
 			}
+			for _, t := range a.tails { // także kontenery, które nic nie piszą
+				if _, ok := a.quiet[t.src.name]; !ok && t.src.kind == "container" {
+					p.Quiet = append(p.Quiet, proto.Quiet{Name: t.src.name})
+				}
+			}
+			for _, x := range a.nexterm {
+				p.Offers = append(p.Offers, x.name)
+			}
+			p.Boxes = a.boxes
 		}
 		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
 			if l, err := sys.ports(); err == nil {
@@ -139,6 +157,7 @@ func runAgent() error {
 			}
 			if len(p.Batches) > 0 {
 				commitSys()
+				commitSessions()
 				for _, t := range a.tails {
 					t.off = t.next
 				}
@@ -185,6 +204,12 @@ func (a *Agent) send(p *proto.Payload) error {
 		return errors.New(rs.Status)
 	}
 	a.offer = rs.Header.Get("X-Portier-Update")
+	if h := rs.Header.Get("X-Portier-Read"); h != "" {
+		a.read = map[string]bool{}
+		for _, n := range proto.ParseSkipHeader(h) {
+			a.read[n] = true
+		}
+	}
 	if h := rs.Header.Get("X-Portier-Skip"); h != "" {
 		a.applySkip(proto.ParseSkipHeader(h))
 	}
@@ -334,7 +359,7 @@ func writerRank(name string, rw bool) int {
 func (a *Agent) discoverDocker() {
 	dir := a.root + proto.Env("PORTIER_DOCKER", "/var/lib/docker")
 	cfgs, _ := filepath.Glob(dir + "/containers/*/config.v2.json")
-	a.published = nil
+	a.published, a.boxes, a.dockerNets, a.nexterm = nil, map[string]string{}, nil, nil
 	var files []source
 	for _, c := range cfgs {
 		b, err := os.ReadFile(c)
@@ -350,7 +375,13 @@ func (a *Agent) discoverDocker() {
 				Source string
 				RW     bool
 			} `json:"MountPoints"`
-			Net struct{ Ports dockerPorts } `json:"NetworkSettings"`
+			Net struct {
+				Ports    dockerPorts
+				Networks map[string]struct {
+					IPAddress   string
+					IPPrefixLen int
+				}
+			} `json:"NetworkSettings"`
 		}
 		if json.Unmarshal(b, &d) != nil {
 			continue
@@ -359,6 +390,16 @@ func (a *Agent) discoverDocker() {
 		a.containers[d.ID] = name
 		if d.State.Running {
 			a.published = append(a.published, d.Net.Ports.list(name)...)
+			for _, n := range d.Net.Networks {
+				ip, err := netip.ParseAddr(n.IPAddress)
+				if err != nil || !dockerAny.Contains(ip) { // macvlan daje adres ze zwykłej sieci
+					continue
+				}
+				a.boxes[ip.String()] = name
+				if p, err := ip.Prefix(n.IPPrefixLen); err == nil && n.IPPrefixLen >= 12 && !slices.Contains(a.dockerNets, p) {
+					a.dockerNets = append(a.dockerNets, p)
+				}
+			}
 		}
 		if !d.State.Running || strings.Contains(name, "portier") {
 			continue
@@ -374,6 +415,8 @@ func (a *Agent) discoverDocker() {
 					files = append(files, source{kind: "file", name: "Logi " + name, image: d.Config.Image, path: p, rank: writerRank(name+" "+d.Config.Image, m.RW)})
 				}
 			}
+			a.arr(name, d.Config.Image, a.root+m.Source)
+			a.findNexterm(name, d.Config.Image, a.root+m.Source)
 			a.qbittorrent("Panel "+name, a.root+m.Source, "/qBittorrent/logs", "/qBittorrent/data/logs", "/data/qBittorrent/logs")
 		}
 	}
@@ -388,8 +431,6 @@ func (a *Agent) discoverDocker() {
 		a.add(f)
 	}
 }
-
-var ReWorth = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){3,7}`) // co najmniej 3 dwukropki, bo godzina ma dwa
 
 // collect czyta nowe linie. Pozycję przesuwamy dopiero po potwierdzeniu serwera.
 func (a *Agent) collect(p *proto.Payload) (more bool) {
@@ -447,7 +488,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 				if json.Unmarshal([]byte(s), &d) == nil && d.Log != "" {
 					ln = proto.Line{T: d.Time.UnixMilli(), S: d.Log}
 				}
-				if !ReWorth.MatchString(ln.S) { // bez adresu nie ma o czym mówić
+				if !Worth(ln.S, a.dockerNets) { // bez adresu nie ma o czym mówić
 					quiet++
 					continue
 				}

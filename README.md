@@ -30,6 +30,8 @@ Zrzuty pochodzą z trybu demo, dane są zmyślone.
 - **Nowy kraj**: alarm, gdy urządzenie, które łączy się stale z kilkoma krajami, nagle rozmawia z innym.
 - **Mapa sieci** z UniFi: co jest podłączone do którego przełącznika i punktu Wi-Fi.
 - **Wchodzące i wychodzące osobno**: kto łączy się z Tobą, a z kim łączą się Twoje maszyny.
+- **Logowania do aplikacji**: Sonarr, Radarr i Prowlarr z ich plików logów, a prawdziwy adres gościa Portier dopasowuje po czasie do logu proxy. Sesje z Nexterma włączasz w „Źródłach”: agent czyta wtedy z jego bazy tylko tabelę `audit_logs`.
+- **Sterowanie Dockerem**: alarm, gdy przez docker-socket-proxy przejdzie polecenie inne niż odczyt.
 - **Wyciszanie** wybranej sprawy na dobę, 7 dni, 30 dni albo na stałe.
 - **Alarm o wysyłaniu**: gdy urządzenie wyśle w ciągu doby ponad 500 MB (próg zmienisz w panelu) do jednego adresu, którego nie znasz. Wymaga agenta albo NetFlow z routera.
 - **Eksport do XLSX** przy każdej większej liście. Liczby i daty są w Excelu liczbami i datami. Zdarzenia i połączenia zapisują się w całości według ustawionych filtrów, najwyżej 20 000 najnowszych.

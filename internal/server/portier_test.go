@@ -1142,7 +1142,7 @@ func TestRealWorldLogs(t *testing.T) {
 		return p.Parse("t", &Batch{Source: "container", Name: "Kontener " + name, Image: name}, Line{S: line}, 3600, tNow)
 	}
 	e, _ := con("docker-socket-proxy", `::ffff:192.168.1.58:35512 [27/Dec/2026:07:17:15.075] dockerfrontend dockerbackend/dockersocket 0/0/0/117/117 200 29042 - - ---- 5/5/0/0/0 0/0 "GET /containers/json?all=true HTTP/1.1"`)
-	if e == nil || e.IP != "192.168.1.58" || e.Status != 200 || e.Path != "/containers/json?all=true" || e.Target != "dockerfrontend" || time.UnixMilli(e.Ts).UTC().Hour() != 6 {
+	if e == nil || e.IP != "192.168.1.58" || e.Status != 200 || e.Path != "/containers/json?all=true" || e.Target != dockerAPI || time.UnixMilli(e.Ts).UTC().Hour() != 6 {
 		t.Fatalf("%+v", e)
 	}
 	e, _ = con("crowdsec", `time="2026-12-27T17:09:03+01:00" level=info msg="(localhost/crowdsec) crowdsecurity/http-probing by ip 203.0.113.9 (NL/64500) : 4h ban on Ip 203.0.113.9"`)
@@ -1157,12 +1157,12 @@ func TestRealWorldLogs(t *testing.T) {
 		if e, _ := con(name, l); e != nil {
 			t.Errorf("%s → %+v", name, e)
 		}
-		if name != "crowdsec" && agent.ReWorth.MatchString(l) {
+		if name != "crowdsec" && agent.Worth(l, nil) {
 			t.Errorf("agent wysłałby linię bez adresu: %s", l)
 		}
 	}
 	for _, l := range []string{"from 2001:db8::7 port 5", "a 10.0.0.1 b", "[::ffff:10.0.0.1]"} {
-		if !agent.ReWorth.MatchString(l) {
+		if !agent.Worth(l, nil) {
 			t.Errorf("agent pominąłby %q", l)
 		}
 	}

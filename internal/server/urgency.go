@@ -23,6 +23,7 @@ var alertTodo = []struct {
 	{"marked|", urgNow, "Jeśli to nie Ty, zmień hasło tego konta i zakończ sesję."},
 	{"leak|", urgNow, "Otwórz ten adres i sprawdź, czy naprawdę wydaje plik."},
 	{"inside|", urgNow, "Sprawdź to urządzenie i na ten czas odłącz je od sieci."},
+	{ownAlert + "dockerctl|", urgSoon, "Sprawdź, czy to Twój program, np. Portainer albo Watchtower. Jeśli nie, zamknij ten port i sprawdź listę kontenerów."},
 	{ownAlert + "scan|", urgNow, "Sprawdź, co działa na tym urządzeniu. Jeśli nic takiego nie uruchamiasz, odłącz je od sieci."},
 	{ownAlert + "exposed|", urgNow, "Usuń przekierowanie portu w routerze i łącz się przez VPN."},
 	{"newlogin|", urgSoon, "Jeśli to Ty, oznacz adres jako zaufany. Jeśli nie, zmień hasło."},
@@ -72,7 +73,7 @@ func (s *Store) dress(a *Alert) {
 		return ip
 	}
 	switch p[0] {
-	case "exposed", "port", "ports", "agentupd", "silent", "outbad":
+	case "dockerctl", "exposed", "port", "ports", "agentupd", "silent", "outbad":
 		a.Where = at(1)
 	case "gone":
 		if d, err := scanDevice(s.db.QueryRow(`SELECT `+devCols+` FROM devices WHERE mac=?`, at(1))); err == nil {

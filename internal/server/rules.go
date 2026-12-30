@@ -93,6 +93,8 @@ func serviceLabel(s string) string {
 		return "Strony WWW"
 	case "rdp":
 		return "RDP"
+	case "docker":
+		return "Sterowanie Dockerem"
 	case "windows-local":
 		return "Windows (na samej maszynie)"
 	case "windows":
@@ -115,6 +117,10 @@ func enrich(e *Event) {
 	case "web":
 		enrichWeb(e)
 	case "login":
+		if e.Service == "nexterm" {
+			e.Sev, e.Text = 1, nextermText(e)
+			return
+		}
 		if e.Service == "windows-local" {
 			e.Sev, e.Text = 1, "Nieudane logowanie na samej maszynie"
 			if e.User != "" {
@@ -194,6 +200,16 @@ func enrich(e *Event) {
 }
 
 func enrichWeb(e *Event) {
+	if e.Target == dockerAPI {
+		e.Service, e.Text = "docker", "Odczyt z Dockera"
+		if e.Method != "GET" && e.Method != "HEAD" {
+			e.Sev, e.Text = 1, "Polecenie dla Dockera"
+		}
+		if e.Status >= 400 {
+			e.Text += ", odrzucone"
+		}
+		return
+	}
 	site := siteName(e.Target)
 	e.Service = "www"
 	raw, query, _ := strings.Cut(e.Path, "?")

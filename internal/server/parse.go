@@ -34,6 +34,7 @@ var (
 	reSyslog     = regexp.MustCompile(`^(?:<\d+>)?(?:1 )?(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([\w./@()-]+?)(?:\[(\d+)\])?(?::| \S+ \S+ (?:-|\[.*?\])) ?(.*)$`)
 	reSyslogHead = regexp.MustCompile(`^(?:<\d+>)?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d (?:\S+ )?haproxy(?:\[\d+\])?: `)
 	rePri        = regexp.MustCompile(`^<\d+>`)
+	rePHPFPM     = regexp.MustCompile(`^\S+ -\s+\S*\s*\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4} "[A-Z]+ \S+" \d{3}\s*$`)
 	reCrowdBox   = regexp.MustCompile(`(?i)crowdsec`)
 	reANSI       = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
@@ -117,7 +118,16 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 		e, f := p.parseWindows(agent, s)
 		return mk(e, f)
 	}
+	if b.Source == "nexterm" {
+		return mk(parseNexterm(s), "Nexterm")
+	}
 	s = reANSI.ReplaceAllString(s, "")
+	if reArrAuth.MatchString(s) {
+		return mk(parseArr(s, strings.ToLower(strings.TrimPrefix(b.Name, appSource)), tz), "Sonarr i pokrewne")
+	}
+	if rePHPFPM.MatchString(s) {
+		return nil, webDup // to samo żądanie zapisał już serwer WWW, który je przekazał
+	}
 	if e, f := parseQBittorrent(s, tz); f != "" {
 		return mk(e, f)
 	}
@@ -142,6 +152,9 @@ func (p *Parser) Parse(agent string, b *Batch, ln Line, tz int, now time.Time) (
 				return nil, "HAProxy (ruch między kontenerami pominięty)"
 			}
 			e := &Event{Kind: "web", IP: ip, Target: strings.TrimSuffix(m[3], "~"), Method: m[7], Path: m[8]}
+			if e.Target == "dockerfrontend" {
+				e.Target = dockerAPI
+			}
 			e.Status, _ = strconv.Atoi(m[6])
 			if t, err := time.ParseInLocation("02/Jan/2006:15:04:05", m[2], time.FixedZone("", tz)); err == nil {
 				e.Ts = t.UnixMilli()

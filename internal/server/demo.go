@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"portier/internal/proto"
 	"slices"
 	"time"
 )
@@ -128,6 +129,9 @@ func runDemo(ctx context.Context, st *Store, book *Book) {
 	st.demoConns(now)
 	st.demoPorts(now)
 	st.demoLink(now)
+	if err := st.Ingest(&Payload{Agent: "serwer-dom", OS: "linux", Offers: []string{"Sesje nexterm"}, Quiet: []proto.Quiet{{Name: "Kontener keycloak", N: 5563}, {Name: "Kontener outline"}}}); err != nil {
+		log.Println(err)
+	}
 	st.topo.Store(&unifiMap{At: now.Add(300 * 24 * time.Hour).UnixMilli(), Nodes: []unifiNode{
 		{ID: "gw", MAC: "00:00:5e:00:53:01", Name: "Brama", Model: "UCG Max", IP: "192.168.1.1", State: "ONLINE", Dev: true},
 		{ID: "sw", MAC: "00:00:5e:00:53:02", Name: "Przełącznik piwnica", Model: "USW Pro 24", IP: "192.168.1.2", State: "ONLINE", Up: "gw", Dev: true},
