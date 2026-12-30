@@ -93,6 +93,8 @@ func serviceLabel(s string) string {
 		return "Strony WWW"
 	case "rdp":
 		return "RDP"
+	case "windows-local":
+		return "Windows (na samej maszynie)"
 	case "windows":
 		return "Windows (RDP lub udziały)"
 	case "unifi":
@@ -113,6 +115,20 @@ func enrich(e *Event) {
 	case "web":
 		enrichWeb(e)
 	case "login":
+		if e.Service == "windows-local" {
+			e.Sev, e.Text = 1, "Nieudane logowanie na samej maszynie"
+			if e.User != "" {
+				e.Text += " na konto " + e.User
+			}
+			e.Text += ", rodzaj: " + e.Method
+			if e.UA != "" {
+				e.Text += ", program " + e.UA
+			}
+			if e.Target != "" {
+				e.Text += ", komputer " + e.Target
+			}
+			return
+		}
 		svc := serviceLabel(e.Service)
 		who := ""
 		if e.User != "" {
@@ -155,7 +171,10 @@ func enrich(e *Event) {
 		} else if e.Tag == "threat" {
 			e.Sev = 2
 			if e.Outcome == "fail" {
-				e.Sev, e.Text = 1, "Zapora zatrzymała zagrożenie: "+e.Text
+				e.Sev, e.Text = 1, "Zapora zatrzymała zagrożenie: "+orHost(e.UA, e.Text)
+				if e.Status > 0 {
+					e.Text += ", próba dojścia do " + portName(e.Status)
+				}
 			} else {
 				e.Text = "Zagrożenie: " + e.Text
 			}
@@ -166,6 +185,9 @@ func enrich(e *Event) {
 			}
 			if e.Status > 0 {
 				e.Text += " do " + portName(e.Status)
+			}
+			if e.UA != "" {
+				e.Text += ", reguła " + e.UA
 			}
 		}
 	}

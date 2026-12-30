@@ -92,7 +92,7 @@ func (p *PortRow) classify() {
 }
 
 // W sieci lokalnej te usługi są zwyczajne i pytają o hasło, więc sam nasłuch to jeszcze nie alarm.
-var lanRisk = map[string]string{"smb": "mid", "nfs": "mid", "winrm": "mid", "rdp": "mid", "ftp": "mid", "p2ppanel": "mid", "rpc": "low"}
+var lanRisk = map[string]string{"smb": "mid", "nfs": "mid", "winrm": "mid", "rdp": "mid", "ftp": "mid", "p2ppanel": "mid", "rpc": "low", "dc": "low", "hyperv": "low", "veeam": "low"}
 
 // judge ocenia ryzyko i podaje powód oraz radę, po jednym zdaniu.
 func (p *PortRow) judge() {
@@ -132,6 +132,8 @@ func (p *PortRow) judge() {
 		return
 	case open && p.Class == "web":
 		p.Risk, p.Why = "mid", "To strona lub panel poza zwykłym portem 443, a "+short+"."
+	case open && p.Class != "":
+		p.Risk, p.Why = "mid", "Ta usługa jest przeznaczona dla sieci lokalnej, a "+short+"."
 	case open:
 		p.Risk, p.Why = "mid", "Portier nie zna tej usługi, a "+short+"."
 	default:
@@ -147,6 +149,8 @@ func (p *PortRow) judge() {
 		p.Todo = "Nic nie trzeba robić, dopóki port nie jest przekierowany w routerze."
 	case p.Class == "telnet":
 		p.Todo = "Wyłącz Telnet i używaj SSH."
+	case p.Class == "docker" && p.Container != "":
+		p.Todo = fmt.Sprintf("Usuń mapowanie portu %d w docker-compose.yml. Jeśli korzysta z niego inna maszyna, ogranicz je do adresu w sieci lokalnej i wpuść w zaporze tylko tę maszynę.", p.Port)
 	case p.Class == "docker":
 		p.Todo = "Usuń adres tcp:// z ustawień Dockera i łącz się przez SSH."
 	case p.Inner > 0:

@@ -31,6 +31,7 @@ type Agent struct {
 	skip             *regexp.Regexp
 	http             *http.Client
 	containers       map[string]string // id → nazwa
+	quiet            map[string]int    // źródło → linie bez adresu IP
 	published        []published
 	off              map[string]bool // źródła wyłączone w panelu
 	offer            string          // wersja, którą proponuje serwer
@@ -39,6 +40,7 @@ type Agent struct {
 type source struct {
 	kind, name, image, path string
 	want                    *regexp.Regexp // wysyłaj tylko takie linie
+	rank                    int            // jak pewne jest, że to ten program pisze plik
 }
 
 type tail struct {
@@ -53,7 +55,7 @@ func runAgent() error {
 	host, _ := os.Hostname()
 	a := &Agent{name: proto.Env("PORTIER_NAME", host), url: strings.TrimRight(proto.Env("PORTIER_URL", ""), "/"), token: proto.Env("PORTIER_TOKEN", ""),
 		root: strings.TrimRight(proto.Env("PORTIER_ROOT", ""), "/"), stateFile: proto.Env("PORTIER_STATE", defaultState()),
-		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, off: map[string]bool{},
+		tails: map[string]*tail{}, state: map[string]int64{}, cursors: map[string]string{}, containers: map[string]string{}, quiet: map[string]int{}, off: map[string]bool{},
 		http: &http.Client{Timeout: 30 * time.Second}}
 	if a.url == "" || a.token == "" {
 		return errors.New("ustaw PORTIER_URL i PORTIER_TOKEN")
@@ -107,6 +109,11 @@ func runAgent() error {
 			}
 			lastConn = time.Now()
 		}
+		if scan {
+			for n, k := range a.quiet {
+				p.Quiet = append(p.Quiet, proto.Quiet{Name: n, N: k})
+			}
+		}
 		if scan { // zaraz po odczytaniu kontenerów, żeby znać ich porty
 			if l, err := sys.ports(); err == nil {
 				p.Ports, p.HasPorts, p.Paths = l, true, sys.paths()
@@ -127,6 +134,9 @@ func runAgent() error {
 				log.Println("Połączenie z serwerem wróciło")
 			}
 			bad = 0
+			if scan {
+				clear(a.quiet)
+			}
 			if len(p.Batches) > 0 {
 				commitSys()
 				for _, t := range a.tails {
@@ -239,7 +249,10 @@ func (a *Agent) save() {
 }
 
 func (a *Agent) add(s source) {
-	if _, ok := a.tails[s.path]; ok {
+	if t, ok := a.tails[s.path]; ok {
+		if s.rank > t.src.rank && !a.off[s.name] { // znalazł się właściwy autor pliku
+			t.src.name, t.src.image, t.src.rank = s.name, s.image, s.rank
+		}
 		return
 	}
 	if a.skip != nil && (a.skip.MatchString(s.name) || a.skip.MatchString(s.path)) {
@@ -260,6 +273,9 @@ func (a *Agent) add(s source) {
 	for _, t := range a.tails { // ten sam plik widoczny dwiema ścieżkami
 		if o, err := t.f.Stat(); err == nil && os.SameFile(o, st) {
 			f.Close()
+			if s.rank > t.src.rank && !a.off[s.name] {
+				t.src.name, t.src.image, t.src.rank = s.name, s.image, s.rank
+			}
 			return
 		}
 	}
@@ -301,10 +317,25 @@ func (a *Agent) glob(kind, name, pat string) {
 	}
 }
 
+var reWebServer = regexp.MustCompile(`(?i)nginx|\bnpm\b|traefik|caddy|httpd|apache|haproxy|swag|envoy`)
+
+// writerRank: plik pisze raczej serwer WWW niż program, który go tylko czyta.
+func writerRank(name string, rw bool) int {
+	n := 1
+	if rw {
+		n++
+	}
+	if reWebServer.MatchString(name) {
+		n += 2
+	}
+	return n
+}
+
 func (a *Agent) discoverDocker() {
 	dir := a.root + proto.Env("PORTIER_DOCKER", "/var/lib/docker")
 	cfgs, _ := filepath.Glob(dir + "/containers/*/config.v2.json")
 	a.published = nil
+	var files []source
 	for _, c := range cfgs {
 		b, err := os.ReadFile(c)
 		if err != nil {
@@ -315,8 +346,11 @@ func (a *Agent) discoverDocker() {
 			Name   string
 			State  struct{ Running bool }
 			Config struct{ Image string }
-			Mounts map[string]struct{ Source string } `json:"MountPoints"`
-			Net    struct{ Ports dockerPorts }        `json:"NetworkSettings"`
+			Mounts map[string]struct {
+				Source string
+				RW     bool
+			} `json:"MountPoints"`
+			Net struct{ Ports dockerPorts } `json:"NetworkSettings"`
 		}
 		if json.Unmarshal(b, &d) != nil {
 			continue
@@ -337,11 +371,21 @@ func (a *Agent) discoverDocker() {
 			for _, sub := range []string{"/*access*.log", "/logs/*access*.log", "/log/*access*.log", "/nginx/*access*.log", "/log/nginx/*access*.log", "/nextcloud.log", "/data/nextcloud.log"} {
 				ms, _ := filepath.Glob(a.root + m.Source + sub)
 				for _, p := range ms {
-					a.add(source{kind: "file", name: "Logi " + name, path: p})
+					files = append(files, source{kind: "file", name: "Logi " + name, image: d.Config.Image, path: p, rank: writerRank(name+" "+d.Config.Image, m.RW)})
 				}
 			}
 			a.qbittorrent("Panel "+name, a.root+m.Source, "/qBittorrent/logs", "/qBittorrent/data/logs", "/data/qBittorrent/logs")
 		}
+	}
+	// te same logi montuje kilka kontenerów, np. proxy i program do statystyk
+	sort.SliceStable(files, func(i, j int) bool {
+		if files[i].rank != files[j].rank {
+			return files[i].rank > files[j].rank
+		}
+		return files[i].name < files[j].name
+	})
+	for _, f := range files {
+		a.add(f)
 	}
 }
 
@@ -391,6 +435,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 			more = true
 		}
 		total += end
+		quiet := 0
 		b := proto.Batch{Source: t.src.kind, Name: t.src.name, Image: t.src.image}
 		for _, s := range strings.Split(string(buf[:end-1]), "\n") {
 			ln := proto.Line{S: s}
@@ -403,6 +448,7 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 					ln = proto.Line{T: d.Time.UnixMilli(), S: d.Log}
 				}
 				if !ReWorth.MatchString(ln.S) { // bez adresu nie ma o czym mówić
+					quiet++
 					continue
 				}
 			}
@@ -410,6 +456,9 @@ func (a *Agent) collect(p *proto.Payload) (more bool) {
 				continue
 			}
 			b.Lines = append(b.Lines, ln)
+		}
+		if quiet > 0 && len(b.Lines) == 0 { // przy ponowieniu wysyłki te same linie czytamy tylko raz
+			a.quiet[t.src.name] += quiet
 		}
 		if len(b.Lines) > 0 {
 			p.Batches = append(p.Batches, b)

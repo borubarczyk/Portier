@@ -569,6 +569,7 @@ func (s *Server) routes() http.Handler {
 		}
 		return s.adguards.List(), nil
 	})
+	admin("GET /api/adguard/found", func(*http.Request, *Session) (any, error) { return s.adguardsFound() })
 	admin("POST /api/adguard", func(r *http.Request, _ *Session) (any, error) {
 		var c agConfig
 		if err := decode(r, &c); err != nil {
@@ -895,15 +896,21 @@ func (s *Server) stateFor(f *Filter) (map[string]any, error) {
 	}
 	now := time.Now().UnixMilli()
 	count := map[string]int{}
-	nowAttack, unknown := 0, 0
+	nowAttack, unknown, guests, targets := 0, 0, 0, 0
 	points := []map[string]any{}
 	for _, i := range ips {
-		count[i.Verdict]++
-		if !i.Private && !i.Labelled && i.Name == "" {
-			unknown++
+		if i.Out {
+			targets++
+		}
+		if i.In {
+			guests++
+			count[i.Verdict]++
+			if !i.Private && !i.Labelled && i.Name == "" {
+				unknown++
+			}
 		}
 		if (i.Geo.Lat != 0 || i.Geo.Lon != 0) && len(points) < 3000 {
-			points = append(points, map[string]any{"ip": i.IP, "lat": i.Geo.Lat, "lon": i.Geo.Lon, "v": i.Verdict, "last": i.Last, "name": i.Name, "city": i.Geo.City, "cc": i.Geo.CC})
+			points = append(points, map[string]any{"ip": i.IP, "lat": i.Geo.Lat, "lon": i.Geo.Lon, "v": i.Verdict, "last": i.Last, "name": i.Name, "city": i.Geo.City, "cc": i.Geo.CC, "in": i.In, "out": i.Out})
 		}
 	}
 	for _, i := range f.allIPs() {
@@ -937,7 +944,10 @@ func (s *Server) stateFor(f *Filter) (map[string]any, error) {
 	if len(f.allIPs()) == 0 {
 		head, sub = "Czekam na pierwsze dane", []string{"Dodaj maszynę w Ustawieniach albo skieruj tu syslog."}
 	} else {
-		sub = append(sub, fmt.Sprintf("%s, w tym %s.", plural(len(ips), "adres w tym okresie", "adresy w tym okresie", "adresów w tym okresie"), plural(unknown, "nieznany", "nieznane", "nieznanych")))
+		sub = append(sub, fmt.Sprintf("Wchodzące: %s, w tym %s.", plural(guests, "adres", "adresy", "adresów"), plural(unknown, "nieznany", "nieznane", "nieznanych")))
+		if targets > 0 {
+			sub = append(sub, fmt.Sprintf("Wychodzące: %s.", plural(targets, "adres", "adresy", "adresów")))
+		}
 		sub = append(sub, fmt.Sprintf("Logowania: %s, %s.", plural(okN, "udane", "udane", "udanych"), plural(failN, "nieudane", "nieudane", "nieudanych")))
 	}
 	blind := s.blind(time.Now())

@@ -480,3 +480,4 @@ select:hover{border-color:var(--soft)}select[data-open]{border-color:var(--accen
 
 .blind{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;margin-bottom:16px}.blind p{flex:1 1 240px}
 .feed-own{padding:4px 10px 8px;border-top:1px solid var(--line)}.blind p{min-width:0}
+@media (max-width:560px){.now>.panel>.sec{flex-wrap:wrap}.now>.panel>.sec .wire{display:none}.now>.panel>.sec h2{flex:1 1 auto}}

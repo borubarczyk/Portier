@@ -87,7 +87,13 @@ var connClasses = []struct {
 	{"rpc", "Usługi systemowe Windows (RPC)", true, nil, []int{135, 593}, "RPC służy komputerom w sieci lokalnej, a nie z internetu."},
 	{"dns", "DNS", false, []string{"named", "unbound", "dnsmasq", "systemd-resolve", "pihole-ftl", "coredns"}, []int{53, 853}, ""},
 	{"mail", "Poczta", false, []string{"dovecot", "exim"}, []int{25, 110, 143, 465, 587, 993, 995}, ""},
-	{"vpn", "VPN", false, []string{"openvpn", "tailscaled"}, []int{1194, 51820}, ""},
+	{"vpn", "VPN", false, []string{"openvpn", "tailscaled"}, []int{500, 1194, 4500, 51820}, ""},
+	{"dc", "Kontroler domeny (Active Directory)", true, []string{"lsass", "ntds", "samba-ad"}, []int{88, 389, 464, 636, 3268, 3269, 9389}, "Przez te porty komputery logują się do domeny, więc nie powinny być dostępne z internetu."},
+	{"hyperv", "Hyper-V", true, []string{"vmms"}, []int{2179}, "Tędy steruje się maszynami wirtualnymi."},
+	{"veeam", "Kopie zapasowe Veeam", true, []string{"veeam"}, []int{6160, 6161, 6162, 6163, 6164, 6165, 6166, 6167, 6168, 6169, 6170}, "Kto przejmie kopie zapasowe, może je usunąć."},
+	{"radius", "RADIUS (logowanie do Wi-Fi i VPN)", false, []string{"radiusd", "freeradius"}, []int{1812, 1813}, ""},
+	{"ntp", "Czas (NTP)", false, []string{"ntpd", "chronyd"}, []int{123}, ""},
+	{"names", "Nazwy w sieci lokalnej", false, []string{"avahi-daemon", "nmbd"}, []int{137, 138, 5353, 5355}, ""},
 	{"print", "Drukowanie", false, []string{"cupsd"}, []int{631, 9100}, ""},
 	{"web", "Strony WWW", false, []string{"nginx", "caddy", "traefik", "apache2", "httpd", "haproxy", "w3wp"}, []int{80, 443, 8080, 8443}, ""},
 }
@@ -202,6 +208,7 @@ func (s *Store) updateConns(p *Payload, now time.Time) ([]*Event, []*Alert) {
 		x.Last, x.Open, x.Peak, x.touched = ms, c.Open, max(x.Peak, c.Open), true
 
 		if x.Class == "p2p" {
+			s.p2pSeen(x, ms, fresh)
 			continue // setki przypadkowych adresów: są w historii połączeń, nie w zdarzeniach
 		}
 		if a := s.exposed(x, ms); fresh && a != nil {
@@ -277,6 +284,9 @@ func (s *Store) creditConns(agent string, n *NetSample, now time.Time) {
 		}
 		if x := pickConn(by[out], f.Port, served); x != nil {
 			x.Down, x.Up, x.touched = max(x.Down, 0)+down, max(x.Up, 0)+up, true
+			if x.Class == "p2p" {
+				s.p2pBytes(x, now.UnixMilli(), down, up)
+			}
 		}
 	}
 }
@@ -316,15 +326,25 @@ const connCols = `id,agent,dir,proc,container,ip,port,class,first,last,ended,n,p
 
 // saveConns zapisuje zmiany. Bez all tylko początki i końce, żeby nie pisać co 3 sekundy.
 func (s *Store) saveConns(all bool) error {
-	l := slices.Clone(s.connQ)
+	var l []*ConnRow
+	for _, x := range s.connQ {
+		if s.apart(x) {
+			l = append(l, x)
+		}
+	}
 	for _, m := range s.conns {
 		for _, x := range m {
-			if x.dirty || (all && x.touched) {
+			switch {
+			case !x.dirty && !(all && x.touched):
+			case s.apart(x):
 				l = append(l, x)
+			default: // policzone zbiorczo
+				x.dirty, x.touched = false, false
 			}
 		}
 	}
-	if len(l) == 0 {
+	if len(l) == 0 && !all {
+		s.connQ = nil
 		return nil
 	}
 	tx, err := s.db.Begin()
@@ -348,8 +368,16 @@ func (s *Store) saveConns(all bool) error {
 			return err
 		}
 	}
+	if all {
+		if err := s.saveP2P(tx); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if all {
+		s.savedP2P(time.Now())
 	}
 	for i, x := range l {
 		x.ID, x.dirty, x.touched = ids[i], false, false
@@ -415,6 +443,27 @@ func (s *Store) Conns(where string, args ...any) ([]*ConnRow, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.dressConns(l), nil
+}
+
+// livePeers: torrenty znane tylko z pamięci, bo nie mają własnego wiersza.
+func (s *Store) livePeers(from int64) []*ConnRow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var l []*ConnRow
+	for _, m := range s.conns {
+		for _, x := range m {
+			if x.Class == "p2p" && x.ID == 0 && x.Last >= from {
+				c := *x
+				l = append(l, &c)
+			}
+		}
+	}
+	return s.dressConns(l)
+}
+
+// dressConns dokłada nazwy, oceny i stan. Wywołujący trzyma blokadę.
+func (s *Store) dressConns(l []*ConnRow) []*ConnRow {
 	fresh := map[int64]*ConnRow{}
 	for _, m := range s.conns {
 		for _, x := range m {
@@ -424,7 +473,7 @@ func (s *Store) Conns(where string, args ...any) ([]*ConnRow, error) {
 	now := time.Now().UnixMilli()
 	info := map[string]*IPInfo{}
 	for i, x := range l {
-		if f := fresh[x.ID]; f != nil {
+		if f := fresh[x.ID]; f != nil && x.ID > 0 {
 			c := *f
 			x, l[i] = &c, &c
 		}
@@ -448,7 +497,7 @@ func (s *Store) Conns(where string, args ...any) ([]*ConnRow, error) {
 			}
 		}
 	}
-	return l, nil
+	return l
 }
 
 func (x *ConnRow) until() int64 {
@@ -599,6 +648,7 @@ func (s *Server) connList(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	all = append(all, s.st.livePeers(f.from)...)
 	var out []*ConnRow
 	groups := map[string]*p2pGroup{}
 	sides, states := map[string]int{}, map[string]int{}
@@ -665,9 +715,23 @@ func (s *Server) connList(r *http.Request) (any, error) {
 	if err := s.st.fillLogins(out); err != nil {
 		return nil, err
 	}
-	gl := []*p2pGroup{}
 	for _, g := range groups {
 		g.IPs = len(g.seen)
+	}
+	if !f.hasIPTerms() && f.q == "" { // sumy nie znają adresów, więc przy takim filtrze zostają same wiersze
+		sums, err := s.st.p2pGroups(f.from)
+		if err != nil {
+			return nil, err
+		}
+		clear(groups)
+		for k, g := range sums {
+			if f.row(info, g.Agent, g.Who) {
+				groups[k] = g
+			}
+		}
+	}
+	gl := []*p2pGroup{}
+	for _, g := range groups {
 		gl = append(gl, g)
 	}
 	sort.Slice(gl, func(a, b int) bool { return gl[a].Agent+gl[a].Who < gl[b].Agent+gl[b].Who })

@@ -32,6 +32,11 @@ type IPInfo struct {
 	WAt       int64              `json:"wat,omitempty"`
 	LastBad   int64              `json:"last_bad,omitempty"`
 
+	LastIn  int64 `json:"last_in,omitempty"`  // ostatnio łączył się z nami
+	LastOut int64 `json:"last_out,omitempty"` // ostatnio łączyła się z nim nasza maszyna
+	In      bool  `json:"in,omitempty"`       // w wybranym okresie
+	Out     bool  `json:"out,omitempty"`
+
 	Name     string   `json:"name"`
 	Trusted  bool     `json:"trusted"`
 	Labelled bool     `json:"labelled"`
@@ -58,6 +63,8 @@ type Alert struct {
 }
 
 type SourceStat struct {
+	Had      bool   `json:"had"`  // w bazie są zdarzenia z tego źródła
+	Read     int64  `json:"read"` // linie bez adresu IP, których agent nie wysłał
 	Agent    string `json:"agent"`
 	Name     string `json:"name"`
 	Format   string `json:"format"`
@@ -85,34 +92,38 @@ type AgentStat struct {
 }
 
 type Store struct {
-	skipMu   sync.Mutex
-	busy     atomic.Bool // trwa porządkowanie bazy
-	devMu    sync.Mutex
-	portMu   sync.Mutex
-	muteMu   sync.RWMutex
-	link     linkState
-	self     map[string]bool // nazwy, pod którymi działa ten Portier
-	unifiLog atomic.Int64    // kiedy przyszedł ostatni log z UniFi
-	topo     atomic.Pointer[unifiMap]
-	mutes    map[string]int64 // sprawa → do kiedy (0 = na stałe)
-	mu       sync.Mutex
-	db       *sql.DB
-	book     *Book
-	geo      *GeoDB
-	parser   *Parser
-	ips      map[string]*IPInfo
-	sources  map[string]*SourceStat
-	agents   map[string]*AgentStat
-	conns    map[string]map[string]*ConnRow // agent → klucz → połączenie, także niedawno zakończone
-	connQ    []*ConnRow                     // zastąpione nowszymi, czekają na zapis
-	agentIPs map[string]map[string]bool
-	metered  map[string]bool  // agent sam mierzy ruch
-	seen     map[string]int64 // ostatnie zgłoszenie połączenia
-	logins   map[string]bool  // ip|konto, z których już się logowano
-	onLive   func([]*Event, []*Alert)
-	started  time.Time
-	net      *NetLive
-	lists    *Threats // nil w testach
+	skipMu    sync.Mutex
+	busy      atomic.Bool // trwa porządkowanie bazy
+	devMu     sync.Mutex
+	portMu    sync.Mutex
+	muteMu    sync.RWMutex
+	link      linkState
+	self      map[string]bool // nazwy, pod którymi działa ten Portier
+	unifiLog  atomic.Int64    // kiedy przyszedł ostatni log z UniFi
+	topo      atomic.Pointer[unifiMap]
+	mutes     map[string]int64 // sprawa → do kiedy (0 = na stałe)
+	mu        sync.Mutex
+	db        *sql.DB
+	book      *Book
+	geo       *GeoDB
+	parser    *Parser
+	ips       map[string]*IPInfo
+	sources   map[string]*SourceStat
+	agents    map[string]*AgentStat
+	conns     map[string]map[string]*ConnRow // agent → klucz → połączenie, także niedawno zakończone
+	connQ     []*ConnRow                     // zastąpione nowszymi, czekają na zapis
+	agentIPs  map[string]map[string]bool
+	metered   map[string]bool  // agent sam mierzy ruch
+	seen      map[string]int64 // ostatnie zgłoszenie połączenia
+	logins    map[string]bool  // ip|konto, z których już się logowano
+	onLive    func([]*Event, []*Alert)
+	started   time.Time
+	net       *NetLive
+	p2p       map[p2pKey]*p2pHour // połączenia torrentów, zbiorczo
+	hadEvents map[string]bool     // „maszyna|źródło” ze zdarzeniami w bazie
+	proxies   map[string]*proxySeen
+	p2pTop    int64    // ostatni wiersz połączeń sprzed uruchomienia
+	lists     *Threats // nil w testach
 }
 
 const schema = `
@@ -150,7 +161,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
 		agents: map[string]*AgentStat{}, conns: map[string]map[string]*ConnRow{}, agentIPs: map[string]map[string]bool{}, metered: map[string]bool{}, seen: map[string]int64{}, logins: map[string]bool{},
-		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive()}
+		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive(), p2p: map[p2pKey]*p2pHour{}}
 	if err := s.loadGeneral(); err != nil {
 		return nil, err
 	}
@@ -182,6 +193,12 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.fixUsers(); err != nil {
+		return nil, err
+	}
+	if err := s.loadHad(); err != nil {
+		return nil, err
+	}
 	lr, err := db.Query(`SELECT DISTINCT ip,user FROM events WHERE kind='login' AND outcome='ok'`)
 	if err != nil {
 		return nil, err
@@ -201,6 +218,12 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 		if err := json.Unmarshal([]byte(v), &s.agents); err != nil {
 			log.Println("agenci:", err)
 		}
+	}
+	if err := db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM conns`).Scan(&s.p2pTop); err != nil {
+		return nil, err
+	}
+	if err := s.loadSides(); err != nil {
+		return nil, err
 	}
 	if err := s.loadConns(); err != nil {
 		return nil, err
@@ -336,6 +359,10 @@ func (s *Store) Ingest(p *Payload) error {
 				continue
 			}
 			e, f := s.parser.Parse(p.Agent, b, ln, p.TZ, now)
+			if s.viaProxy(p.Agent, b, e) {
+				e, f = nil, webDup
+			}
+			s.ownLogin(e)
 			if s.ownNoise(e) {
 				e = nil
 			}
@@ -351,6 +378,19 @@ func (s *Store) Ingest(p *Payload) error {
 				evs = append(evs, e)
 			}
 		}
+	}
+	for _, q := range p.Quiet[:min(len(p.Quiet), 300)] {
+		if q.Name = clip(q.Name, 200); q.Name == "" || q.N <= 0 {
+			continue
+		}
+		k := p.Agent + "|" + q.Name
+		if s.sources[k] == nil {
+			if len(s.sources) > 5000 {
+				break
+			}
+			s.sources[k] = &SourceStat{Agent: p.Agent, Name: q.Name}
+		}
+		s.sources[k].Read += int64(q.N)
 	}
 	if p.HasConn {
 		var ev []*Event
@@ -397,6 +437,7 @@ func (s *Store) Ingest(p *Payload) error {
 			r.stat.note(r.sample, now.UnixMilli())
 		}
 		if r.event {
+			s.hadEvents[r.stat.Agent+"|"+r.stat.Name] = true
 			r.stat.Events++
 		}
 	}
@@ -439,6 +480,7 @@ func (s *Store) judge(e *Event) []*Alert {
 		return nil
 	}
 	i := s.info(e.IP, e.Ts)
+	i.side(e)
 	i.Lists = s.lists.hits(e.IP)
 	name, trusted, labelled := s.book.Find(e.IP)
 	manual := s.book.Rating(e.IP)
@@ -606,6 +648,9 @@ func (s *Store) Flush(retention time.Duration) error {
 	if _, err := tx.Exec(`DELETE FROM conns WHERE last<?1 OR (last<?2 AND class='p2p') OR (last<?3 AND lan=1)`, cut, now.Add(-keepP2P).UnixMilli(), now.Add(-keepLAN).UnixMilli()); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM p2phour WHERE hour<?`, cut); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM ports WHERE gone>0 AND gone<? AND ok_by=''`, cut); err != nil {
 		return err
 	}
@@ -682,7 +727,10 @@ func (s *Store) IPs(since int64) []IPInfo {
 	out := []IPInfo{}
 	for _, i := range s.ips {
 		if i.Last >= since {
-			out = append(out, s.view(i))
+			v := s.view(i)
+			v.Out = v.LastOut >= since && v.LastOut > 0
+			v.In = v.LastIn >= since && v.LastIn > 0 || !v.Out
+			out = append(out, v)
 		}
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Last > out[b].Last })
