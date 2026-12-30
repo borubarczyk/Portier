@@ -367,10 +367,13 @@ func (s *Server) routes() http.Handler {
 		var in struct {
 			Agent, Name string
 			Skip        bool
-			Web         *bool
+			Web, Read   *bool
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
+		}
+		if in.Read != nil {
+			return "ok", s.st.setRead(in.Agent, in.Name, *in.Read)
 		}
 		if in.Web != nil {
 			return "ok", s.st.setWeb(in.Agent, in.Name, *in.Web)
@@ -729,6 +732,7 @@ func (s *Server) ingest(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Portier-Update", v)
 		}
 	}
+	w.Header().Set("X-Portier-Read", skipHeader(s.st.readFor(p.Agent)))
 	w.Header().Set("X-Portier-Skip", skipHeader(s.st.skipFor(p.Agent)))
 	w.WriteHeader(204)
 }

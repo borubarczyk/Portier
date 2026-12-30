@@ -1,5 +1,5 @@
 // Formularze konfiguracji: książka adresowa, integracje, maszyny, konta.
-import { h, st, app, api, post, guard, toast, admin, when, vlabel, $, main, kids, raw, T, lang, NOFILL } from './ui.js'
+import { h, st, app, api, post, guard, toast, admin, when, vlabel, btn, $, main, kids, raw, T, lang, NOFILL } from './ui.js'
 import { hinted } from './hint.js'
 
 export const RATINGS = [['', 'Automatyczna: Portier ocenia sam'], ['known', 'Znany: ufam, nie alarmuj'], ['normal', 'Zwykły: to nic groźnego'], ['watch', 'Podejrzany: miej na oku'], ['attack', 'Atakuje: traktuj jak napastnika']]

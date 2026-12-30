@@ -63,6 +63,10 @@ type Alert struct {
 }
 
 type SourceStat struct {
+	Box      bool `json:"-"`     // agent widzi ten kontener
+	On       bool `json:"on"`    // włączone w panelu
+	Offer    bool `json:"offer"` // można czytać po włączeniu w panelu
+	probes   map[string]*probe
 	Had      bool   `json:"had"`  // w bazie są zdarzenia z tego źródła
 	Read     int64  `json:"read"` // linie bez adresu IP, których agent nie wysłał
 	Agent    string `json:"agent"`
@@ -119,8 +123,10 @@ type Store struct {
 	onLive    func([]*Event, []*Alert)
 	started   time.Time
 	net       *NetLive
-	p2p       map[p2pKey]*p2pHour // połączenia torrentów, zbiorczo
-	hadEvents map[string]bool     // „maszyna|źródło” ze zdarzeniami w bazie
+	p2p       map[p2pKey]*p2pHour          // połączenia torrentów, zbiorczo
+	boxes     map[string]map[string]string // maszyna → adres w sieci Dockera → kontener
+	held      []*Event                     // logowania z adresem proxy, szukamy gościa
+	hadEvents map[string]bool              // „maszyna|źródło” ze zdarzeniami w bazie
 	proxies   map[string]*proxySeen
 	p2pTop    int64    // ostatni wiersz połączeń sprzed uruchomienia
 	lists     *Threats // nil w testach
@@ -161,7 +167,7 @@ func OpenStore(path string, book *Book, geo *GeoDB) (*Store, error) {
 	}
 	s := &Store{db: db, book: book, geo: geo, parser: NewParser(), ips: map[string]*IPInfo{}, sources: map[string]*SourceStat{},
 		agents: map[string]*AgentStat{}, conns: map[string]map[string]*ConnRow{}, agentIPs: map[string]map[string]bool{}, metered: map[string]bool{}, seen: map[string]int64{}, logins: map[string]bool{},
-		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive(), p2p: map[p2pKey]*p2pHour{}}
+		onLive: func([]*Event, []*Alert) {}, started: time.Now(), net: NewNetLive(), p2p: map[p2pKey]*p2pHour{}, boxes: map[string]map[string]string{}}
 	if err := s.loadGeneral(); err != nil {
 		return nil, err
 	}
@@ -303,6 +309,13 @@ func (s *Store) view(i *IPInfo) IPInfo {
 	return v
 }
 
+func orTime(ms int64, now time.Time) int64 {
+	if ms == 0 {
+		return now.UnixMilli()
+	}
+	return ms
+}
+
 func (s *Store) decorate(e *Event) {
 	e.Self = e.Kind == "web" && e.Tag == "" && e.Status < 400 && s.self[e.Target]
 	if e.Status > 0 && e.Path != "" && (e.Kind == "web" || e.Kind == "login") {
@@ -314,6 +327,9 @@ func (s *Store) decorate(e *Event) {
 	if i := s.ips[e.IP]; i != nil {
 		v := s.view(i)
 		e.Name, e.Verdict, e.CC = v.Name, v.Verdict, v.Geo.CC
+	}
+	if box := s.boxes[e.Agent][e.IP]; box != "" && isDockerIP(e.IP) {
+		e.Name = box
 	}
 }
 
@@ -346,6 +362,7 @@ func (s *Store) Ingest(p *Payload) error {
 	var alerts []*Alert
 	var results []res
 	cef := false
+	s.setBoxes(p.Agent, p.Boxes)
 	for bi := range p.Batches {
 		b := &p.Batches[bi]
 		k := p.Agent + "|" + b.Name
@@ -361,6 +378,18 @@ func (s *Store) Ingest(p *Payload) error {
 			e, f := s.parser.Parse(p.Agent, b, ln, p.TZ, now)
 			if s.viaProxy(p.Agent, b, e) {
 				e, f = nil, webDup
+			}
+			if e == nil && f == "SSH" {
+				st.probe(ln.S, orTime(ln.T, now))
+			}
+			if e != nil && b.Source == "container" && strings.Contains(ln.S, "Auth-") && s.sources[p.Agent+"|"+appSource+e.Service] != nil {
+				e = nil // to samo logowanie jest w pliku aplikacji
+			}
+			if e != nil {
+				if box := s.boxes[p.Agent][e.IP]; box != "" && isDockerIP(e.IP) && e.Kind == "login" {
+					e.Text += ", z kontenera " + box
+				}
+				e.Held = s.hidden(p.Agent, b, e)
 			}
 			s.ownLogin(e)
 			if s.ownNoise(e) {
@@ -380,7 +409,7 @@ func (s *Store) Ingest(p *Payload) error {
 		}
 	}
 	for _, q := range p.Quiet[:min(len(p.Quiet), 300)] {
-		if q.Name = clip(q.Name, 200); q.Name == "" || q.N <= 0 {
+		if q.Name = clip(q.Name, 200); q.Name == "" || q.N < 0 {
 			continue
 		}
 		k := p.Agent + "|" + q.Name
@@ -391,6 +420,14 @@ func (s *Store) Ingest(p *Payload) error {
 			s.sources[k] = &SourceStat{Agent: p.Agent, Name: q.Name}
 		}
 		s.sources[k].Read += int64(q.N)
+		s.sources[k].Box = true
+	}
+	for _, n := range p.Offers[:min(len(p.Offers), 20)] {
+		k := p.Agent + "|" + clip(n, 200)
+		if s.sources[k] == nil {
+			s.sources[k] = &SourceStat{Agent: p.Agent, Name: clip(n, 200)}
+		}
+		s.sources[k].Offer = true
 	}
 	if p.HasConn {
 		var ev []*Event
@@ -442,6 +479,10 @@ func (s *Store) Ingest(p *Payload) error {
 		}
 	}
 	for _, e := range evs {
+		if e.Held {
+			s.hold(e)
+			continue
+		}
 		alerts = append(alerts, s.judge(e)...)
 	}
 	alerts = s.saveAlerts(alerts)
@@ -514,6 +555,9 @@ func (s *Store) judge(e *Event) []*Alert {
 		case "ok":
 			i.LoginOK++
 		}
+	}
+	if a := s.dockerCtl(e, orHost(name, e.IP), time.UnixMilli(e.Ts).Format("2006-01-02")); a != nil {
+		return []*Alert{a}
 	}
 	if trusted {
 		if e.Kind == "login" && e.Outcome == "ok" {

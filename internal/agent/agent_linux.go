@@ -31,7 +31,7 @@ func (a *Agent) authFile() string {
 
 func (a *Agent) discoverSystem() {
 	if p := a.authFile(); p != "" {
-		a.add(source{kind: "auth", name: "Logowania systemowe", path: p})
+		a.add(source{kind: "auth", name: "Logowania systemowe", path: p, want: reAuthLine})
 	}
 	for _, p := range []string{"/var/log/nginx/*access*.log", "/var/log/apache2/*access*.log", "/var/log/httpd/*access*log", "/var/log/caddy/*.log", "/var/log/traefik/*access*.log"} {
 		a.glob("file", "", a.root+p)
@@ -40,6 +40,9 @@ func (a *Agent) discoverSystem() {
 		a.qbittorrent("Panel qBittorrent", a.root+home, "/.local/share/qBittorrent/logs", "/.local/share/data/qBittorrent/logs", "/qBittorrent/data/logs", "/.var/app/org.qbittorrent.qBittorrent/data/qBittorrent/logs")
 	}
 }
+
+// W auth.log są też CRON i systemd-logind, które nic nie mówią o logowaniach.
+var reAuthLine = regexp.MustCompile(`\s(?:\S*/)?(?:sshd[\w-]*|sudo)(?:\[\d+\])?:`)
 
 type system struct {
 	a     *Agent

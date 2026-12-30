@@ -85,6 +85,12 @@ var audited = map[string]func(g func(string) string) string{
 	"POST /api/update/agents": say("Wznowiono aktualizację agentów"),
 	"POST /api/update/start":  say("Zlecono aktualizację Portiera"),
 	"POST /api/source": func(g func(string) string) string {
+		if w := g("read"); w != "" {
+			if w == "true" {
+				return "Włączono czytanie źródła " + g("name") + " na maszynie " + g("agent")
+			}
+			return "Wyłączono czytanie źródła " + g("name") + " na maszynie " + g("agent")
+		}
 		if w := g("web"); w != "" {
 			if w == "true" {
 				return "Włączono czytanie żądań WWW ze źródła " + g("name") + " na maszynie " + g("agent")

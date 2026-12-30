@@ -200,6 +200,7 @@ func (s *Store) watch(ctx context.Context) {
 		s.silent(now)
 		s.scans(now)
 		s.goneOrLog(ctx, now)
+		s.findGuests(now)
 		if err := s.foldP2P(ctx); err != nil {
 			log.Println("torrenty:", err)
 		}

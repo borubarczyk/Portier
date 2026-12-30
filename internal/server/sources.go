@@ -18,12 +18,34 @@ type pattern struct {
 	Last int64  `json:"last"`
 }
 
+// losowe identyfikatory, np. requestId, tworzyłyby z każdej linii nowy wzór
+var reToken = regexp.MustCompile(`[A-Za-z0-9_+=-]{12,}`)
+
+func blur(s string) string {
+	s = reToken.ReplaceAllStringFunc(s, func(t string) string {
+		digits, turns := 0, 0
+		for i := range len(t) {
+			if t[i] >= '0' && t[i] <= '9' {
+				digits++
+			}
+			if i > 0 && t[i-1] >= 'a' && t[i-1] <= 'z' && t[i] >= 'A' && t[i] <= 'Z' {
+				turns++
+			}
+		}
+		if digits > 1 || turns > 2 {
+			return "#"
+		}
+		return t
+	})
+	return rePattern.ReplaceAllString(s, "#")
+}
+
 var rePattern = regexp.MustCompile(`[0-9a-fA-F]{8,}|\d+`)
 
 const maxPatterns = 40
 
 func (s *SourceStat) note(line string, now int64) {
-	k := clip(rePattern.ReplaceAllString(line, "#"), 120)
+	k := clip(blur(line), 120)
 	p := s.patterns[k]
 	if p == nil {
 		if len(s.patterns) >= maxPatterns {
@@ -86,9 +108,17 @@ func (s *SourceStat) view(skipped bool) sourceView {
 	switch {
 	case skipped:
 		v.State, v.Why = "skipped", "Pomijane na Twoje życzenie. Agent nie wysyła stąd danych."
+	case s.Offer && !s.On:
+		v.State, v.Skip = "offer", false
+		v.Why = "Nexterm zapisuje, kto i skąd otworzył sesję. Serwery docelowe widzą tylko adres Nexterma, więc bez tego nie wiadomo, kto się łączył."
+		v.Hint = "To jego baza, w której są też zapisane hasła do serwerów. Dlatego czytanie włączasz samodzielnie. Agent czyta tylko tabelę audit_logs i niczego nie zapisuje."
+	case s.Offer && s.Lines == 0:
+		v.State, v.Why = "ok", "Włączone. Pojawi się tu każda nowa sesja, a przy pierwszym czytaniu także ostatnie."
+	case s.Lines == 0 && s.Read == 0 && s.Box:
+		v.State, v.Why = "silent", "Kontener działa, ale odkąd działa serwer, nic nie zapisał w logu. Nie widać więc, kto się do niego loguje."
 	case s.Lines == 0 && s.Read > 0:
 		v.State, v.Skip = "noip", false
-		v.Why = "Kontener pisze logi, ale w żadnej linii nie ma adresu IP, więc nie wiadomo, kto się łączy. Agent takich linii nie wysyła."
+		v.Why = "Kontener pisze logi, ale żadna linia nie podaje adresu gościa, więc nie wiadomo, kto się łączy. Agent takich linii nie wysyła."
 	case s.Lines == 0:
 		v.State, v.Why = "silent", "Od uruchomienia serwera nie przyszła stąd żadna linia."
 	case s.Events == 0 && s.Dup > 0:
@@ -115,7 +145,7 @@ func (s *SourceStat) view(skipped bool) sourceView {
 	}
 	if s.security() || s.Had {
 		v.Skip = false
-		if !skipped && s.Events == 0 && s.Dup == 0 && v.State != "noip" {
+		if !skipped && s.Events == 0 && s.Dup == 0 && v.State != "noip" && v.State != "offer" {
 			v.State, v.Why = "ok", "Działa, na razie nic się nie wydarzyło."
 			if s.Had {
 				v.Why = "Działa. Od restartu serwera nic się nie wydarzyło, ale starsze zdarzenia z tego źródła są w historii."
@@ -188,10 +218,12 @@ func (s *Store) skipFor(agent string) []string {
 
 func (s *Store) sourceViews() ([]sourceView, []AgentStat) {
 	src, agents := s.Sources()
+	read := s.marks(readKey)
 	skip, web := s.skipped(), s.marks(webKey)
 	out := []sourceView{}
 	s.mu.Lock()
 	for i := range src {
+		src[i].On = read[src[i].Agent+"|"+src[i].Name]
 		src[i].Had = s.hadEvents[src[i].Agent+"|"+src[i].Name]
 	}
 	s.mu.Unlock()
@@ -219,17 +251,19 @@ func (s *Server) sourceOne(r *http.Request) (any, error) {
 		}
 		s.st.mu.Lock()
 		pats := []pattern{}
+		probes := []probeView{}
 		other := 0
 		if x := s.st.sources[agent+"|"+name]; x != nil {
 			for _, p := range x.patterns {
 				pats = append(pats, *p)
 			}
 			other = x.other
+			probes = s.st.probeViews(x)
 		}
 		s.st.mu.Unlock()
 		sort.Slice(pats, func(a, b int) bool { return pats[a].N > pats[b].N })
 		ev, err := s.st.Events("agent=? AND source=?", 30, agent, name)
-		return map[string]any{"source": v, "patterns": pats, "other": other, "events": ev, "since": s.st.started.UnixMilli()}, err
+		return map[string]any{"source": v, "patterns": pats, "probes": probes, "other": other, "events": ev, "since": s.st.started.UnixMilli()}, err
 	}
 	return nil, errors.New("nie ma takiego źródła")
 }
